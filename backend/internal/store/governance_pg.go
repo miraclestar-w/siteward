@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"dcim/internal/domain"
+	"github.com/jackc/pgx/v5"
 )
 
 func DefaultRiskWeights() domain.RiskWeightsConfig {
@@ -249,7 +250,7 @@ func (s *PGStore) SaveGovernanceRiskWeights(ctx context.Context, actor string, w
 func (s *PGStore) BuildGovernanceOverview(ctx context.Context, telemetryEnabled bool, scope *domain.ScopeFilter) (*domain.GovernanceOverview, error) {
 	weights := s.GetGovernanceRiskWeights(ctx)
 
-	// Aggregate rooms cleanly by enclosing 'site' (职场) when present; otherwise fallback to room itself
+	// Aggregate rooms cleanly by enclosing 'site' (职场) when present using single-pass CTEs
 	rows, err := s.Pool.Query(ctx, `
 		WITH RECURSIVE anc AS (
 			SELECT id AS leaf_id, id, parent_id, type, code, name, is_recently_renovated, site_event_type
@@ -263,53 +264,97 @@ func (s *PGStore) BuildGovernanceOverview(ctx context.Context, telemetryEnabled 
 				r.id AS room_id,
 				r.code AS room_code,
 				r.name AS room_name,
-				COALESCE(
-					(SELECT a.id FROM anc a WHERE a.leaf_id = r.id AND a.type = 'site' LIMIT 1),
-					r.id
-				) AS gov_id,
-				COALESCE(
-					(SELECT a.code FROM anc a WHERE a.leaf_id = r.id AND a.type = 'site' LIMIT 1),
-					r.code
-				) AS gov_code,
-				COALESCE(
-					(SELECT a.name FROM anc a WHERE a.leaf_id = r.id AND a.type = 'site' LIMIT 1),
-					r.name
-				) AS gov_name,
-				COALESCE(
-					(SELECT a.type FROM anc a WHERE a.leaf_id = r.id AND a.type = 'site' LIMIT 1),
-					'room'
-				) AS gov_type,
-				COALESCE(
-					(SELECT a.name FROM anc a WHERE a.leaf_id = r.id AND a.type = 'city' LIMIT 1),
-					'未知城市'
-				) AS city_name,
+				COALESCE((SELECT a.id FROM anc a WHERE a.leaf_id = r.id AND a.type = 'site' LIMIT 1), r.id) AS gov_id,
+				COALESCE((SELECT a.code FROM anc a WHERE a.leaf_id = r.id AND a.type = 'site' LIMIT 1), r.code) AS gov_code,
+				COALESCE((SELECT a.name FROM anc a WHERE a.leaf_id = r.id AND a.type = 'site' LIMIT 1), r.name) AS gov_name,
+				COALESCE((SELECT a.type FROM anc a WHERE a.leaf_id = r.id AND a.type = 'site' LIMIT 1), 'room') AS gov_type,
+				COALESCE((SELECT a.name FROM anc a WHERE a.leaf_id = r.id AND a.type = 'city' LIMIT 1), '未知城市') AS city_name,
 				(r.is_recently_renovated OR COALESCE((SELECT bool_or(a.is_recently_renovated) FROM anc a WHERE a.leaf_id = r.id AND a.type = 'site'), false)) AS is_renovated,
 				COALESCE(NULLIF((SELECT a.site_event_type FROM anc a WHERE a.leaf_id = r.id AND a.type = 'site' LIMIT 1), ''), r.site_event_type) AS event_type
 			FROM locations r
 			WHERE r.type = 'room'
+		),
+		site_agg AS (
+			SELECT
+				rc.gov_id,
+				MIN(rc.room_id::text) AS primary_room_id,
+				rc.gov_type,
+				COUNT(DISTINCT rc.room_id) AS room_count,
+				MAX(rc.city_name) AS city_name,
+				rc.gov_code,
+				rc.gov_name,
+				bool_or(rc.is_renovated) AS is_renovated,
+				MAX(rc.event_type) AS event_type,
+				array_agg(rc.room_id::text) AS child_room_ids
+			FROM room_ctx rc
+			GROUP BY rc.gov_id, rc.gov_type, rc.gov_code, rc.gov_name
+		),
+		gov_loc_map AS (
+			SELECT DISTINCT gov_id, loc_id FROM (
+				SELECT gov_id, gov_id AS loc_id FROM site_agg
+				UNION ALL
+				SELECT gov_id, room_id AS loc_id FROM room_ctx
+			) u
+		),
+		rack_agg AS (
+			SELECT m.gov_id, count(*) AS cnt FROM racks rk JOIN gov_loc_map m ON m.loc_id = rk.room_id GROUP BY m.gov_id
+		),
+		dev_agg AS (
+			SELECT m.gov_id, count(*) AS cnt FROM devices d JOIN gov_loc_map m ON m.loc_id = d.room_id GROUP BY m.gov_id
+		),
+		rect_agg AS (
+			SELECT m.gov_id,
+				count(*) FILTER (WHERE rt.status <> 'verified') AS open_cnt,
+				count(*) FILTER (WHERE rt.status <> 'verified' AND rt.due_date < (now() AT TIME ZONE 'Asia/Shanghai')::date) AS overdue_cnt,
+				count(*) FILTER (WHERE rt.status <> 'verified' AND rt.risk_level IN ('high','critical')) AS high_cnt
+			FROM rectifications rt JOIN gov_loc_map m ON m.loc_id = rt.location_id
+			GROUP BY m.gov_id
+		),
+		inc_agg AS (
+			SELECT m.gov_id, count(*) AS cnt
+			FROM incidents inc JOIN gov_loc_map m ON m.loc_id = inc.location_id
+			WHERE inc.started_at > now() - interval '90 days'
+			GROUP BY m.gov_id
+		),
+		insp_agg AS (
+			SELECT m.gov_id, max(ins.completed_at) AS last_at
+			FROM inspections ins JOIN gov_loc_map m ON m.loc_id = ins.location_id
+			WHERE ins.status = 'completed'
+			GROUP BY m.gov_id
+		),
+		cir_agg AS (
+			SELECT m.gov_id, count(*) >= 2 AS has_dual
+			FROM circuits cir JOIN gov_loc_map m ON m.loc_id = cir.location_id
+			WHERE cir.status = 'active'
+			GROUP BY m.gov_id
 		)
 		SELECT
-			rc.gov_id::text,
-			MIN(rc.room_id::text) AS primary_room_id,
-			rc.gov_type,
-			COUNT(DISTINCT rc.room_id) AS room_count,
-			MAX(rc.city_name),
-			rc.gov_code,
-			rc.gov_name,
-			bool_or(rc.is_renovated),
-			MAX(rc.event_type),
-			COALESCE((SELECT count(*) FROM racks rk WHERE rk.room_id = ANY(array_agg(rc.room_id))), 0),
-			COALESCE((SELECT count(*) FROM devices d WHERE d.room_id = ANY(array_agg(rc.room_id))), 0),
-			COALESCE((SELECT count(*) FROM rectifications rt WHERE (rt.location_id = rc.gov_id OR rt.location_id = ANY(array_agg(rc.room_id))) AND rt.status <> 'verified'), 0),
-			COALESCE((SELECT count(*) FROM rectifications rt WHERE (rt.location_id = rc.gov_id OR rt.location_id = ANY(array_agg(rc.room_id))) AND rt.status <> 'verified' AND rt.due_date < (now() AT TIME ZONE 'Asia/Shanghai')::date), 0),
-			COALESCE((SELECT count(*) FROM rectifications rt WHERE (rt.location_id = rc.gov_id OR rt.location_id = ANY(array_agg(rc.room_id))) AND rt.status <> 'verified' AND rt.risk_level IN ('high','critical')), 0),
-			COALESCE((SELECT count(*) FROM incidents inc WHERE (inc.location_id = rc.gov_id OR inc.location_id = ANY(array_agg(rc.room_id))) AND inc.started_at > now() - interval '90 days'), 0),
-			(SELECT max(ins.completed_at) FROM inspections ins WHERE (ins.location_id = rc.gov_id OR ins.location_id = ANY(array_agg(rc.room_id))) AND ins.status = 'completed'),
-			COALESCE((SELECT count(*) >= 2 FROM circuits cir WHERE (cir.location_id = rc.gov_id OR cir.location_id = ANY(array_agg(rc.room_id))) AND cir.status = 'active'), false),
-			array_agg(rc.room_id::text)
-		FROM room_ctx rc
-		GROUP BY rc.gov_id, rc.gov_type, rc.gov_code, rc.gov_name
-		ORDER BY rc.gov_code`)
+			sa.gov_id::text,
+			sa.primary_room_id,
+			sa.gov_type,
+			sa.room_count,
+			sa.city_name,
+			sa.gov_code,
+			sa.gov_name,
+			sa.is_renovated,
+			sa.event_type,
+			COALESCE(rk.cnt, 0),
+			COALESCE(dv.cnt, 0),
+			COALESCE(rt.open_cnt, 0),
+			COALESCE(rt.overdue_cnt, 0),
+			COALESCE(rt.high_cnt, 0),
+			COALESCE(inc.cnt, 0),
+			ins.last_at,
+			COALESCE(cir.has_dual, false),
+			sa.child_room_ids
+		FROM site_agg sa
+		LEFT JOIN rack_agg rk ON rk.gov_id = sa.gov_id
+		LEFT JOIN dev_agg dv ON dv.gov_id = sa.gov_id
+		LEFT JOIN rect_agg rt ON rt.gov_id = sa.gov_id
+		LEFT JOIN inc_agg inc ON inc.gov_id = sa.gov_id
+		LEFT JOIN insp_agg ins ON ins.gov_id = sa.gov_id
+		LEFT JOIN cir_agg cir ON cir.gov_id = sa.gov_id
+		ORDER BY sa.gov_code`)
 	if err != nil {
 		return nil, err
 	}
@@ -815,27 +860,41 @@ func (s *PGStore) CreateInspection(ctx context.Context, ins *domain.Inspection) 
 	if ins.ScheduledDate == "" {
 		ins.ScheduledDate = time.Now().Format("2006-01-02")
 	}
-	if err := s.Pool.QueryRow(ctx, `
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if err := tx.QueryRow(ctx, `
 		INSERT INTO inspections (code, location_id, template_id, inspection_type, schedule_reason, status, inspector, scheduled_date, summary)
 		VALUES ($1,$2,$3,$4,COALESCE(NULLIF($5,''),'routine'),'in_progress',$6,$7::date,$8) RETURNING id, created_at`,
 		ins.Code, ins.LocationID, ins.TemplateID, ins.InspectionType, ins.ScheduleReason, ins.Inspector, ins.ScheduledDate, ins.Summary,
 	).Scan(&ins.ID, &ins.CreatedAt); err != nil {
 		return err
 	}
-	for _, sp := range specs {
-		cat := sp.Category
-		if cat == "" {
-			cat = tplCat
+	if len(specs) > 0 {
+		itemBatch := &pgx.Batch{}
+		for _, sp := range specs {
+			cat := sp.Category
+			if cat == "" {
+				cat = tplCat
+			}
+			itemBatch.Queue(`
+				INSERT INTO inspection_items (inspection_id, item_key, category, title, target, method, pass_criteria, require_photo)
+				VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+				ins.ID, sp.Key, cat, sp.Title, sp.Target, sp.Method, sp.PassCriteria, sp.RequirePhoto)
 		}
-		_, err := s.Pool.Exec(ctx, `
-			INSERT INTO inspection_items (inspection_id, item_key, category, title, target, method, pass_criteria, require_photo)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-			ins.ID, sp.Key, cat, sp.Title, sp.Target, sp.Method, sp.PassCriteria, sp.RequirePhoto)
-		if err != nil {
-			return err
+		br := tx.SendBatch(ctx, itemBatch)
+		for range specs {
+			if _, execErr := br.Exec(); execErr != nil {
+				_ = br.Close()
+				return execErr
+			}
 		}
+		_ = br.Close()
 	}
-	return nil
+	return tx.Commit(ctx)
 }
 
 // UpdateInspectionItem enforces parent inspection FOR SHARE lock against concurrent CompleteInspection,

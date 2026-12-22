@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"dcim/internal/domain"
+	"github.com/jackc/pgx/v5"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -207,19 +208,30 @@ func (s *PGStore) CreateDevice(ctx context.Context, actor string, d *domain.Devi
 		return err
 	}
 
+	ifBatch := &pgx.Batch{}
 	ifIdx := 1
+	totalPorts := 0
 	for _, pg := range portGroups {
 		for n := 0; n < pg.Count; n++ {
 			portName := fmt.Sprintf("%s%d", pg.Prefix, pg.Start+n)
-			if _, err := tx.Exec(ctx, `
+			ifBatch.Queue(`
 				INSERT INTO interfaces (device_id, name, if_index, port_category, speed_mbps, admin_status, oper_status, description, peer_label)
 				VALUES ($1,$2,$3,$4,$5,'up','up','','预留')
 				ON CONFLICT (device_id, name) DO NOTHING`,
-				d.ID, portName, ifIdx, pg.PortCategory, pg.SpeedMbps); err != nil {
-				return err
-			}
+				d.ID, portName, ifIdx, pg.PortCategory, pg.SpeedMbps)
 			ifIdx++
+			totalPorts++
 		}
+	}
+	if totalPorts > 0 {
+		br := tx.SendBatch(ctx, ifBatch)
+		for i := 0; i < totalPorts; i++ {
+			if _, execErr := br.Exec(); execErr != nil {
+				_ = br.Close()
+				return execErr
+			}
+		}
+		_ = br.Close()
 	}
 
 	if err := tx.Commit(ctx); err != nil {

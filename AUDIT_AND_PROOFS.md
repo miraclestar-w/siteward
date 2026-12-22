@@ -19,6 +19,11 @@
     * **内存分配次数**：`15,872 allocs/op` → **`88 allocs/op`，减少 180 倍**（仅保留底层存储读开销，大跨度高频场景差距随数据量呈线性 vs 平方放大，可达百倍级）。
   - **全库灾备导出/还原批处理重构**（[backup_pg.go](file:///Users/wq/Desktop/dcim/backend/internal/store/backup_pg.go#L63-L450)）：将 20 表导出与 9 表 CSV 导出合并为两次 `pgx.Batch` 往返，移除 `devices` 恢复的关联子查询为 `LEFT JOIN device_profiles`，恢复落库合并为 `tx.SendBatch`，并用线性零反射 `json.Compact` + `SetEscapeHTML(false)` 替代校验和全量 `map` 编解码：
     * **`TestLivePostgreSQLBackupAndRestoreRoundtrip` 实库全量往返**：普通模式降至 **`2.44s`**，高开销 `-race` 竞态模式下从 **`17.98s` 超时失败**降至 **`7.85s` 顺利通过**（全量包含 `-race` 现可 **0 跳过** 全部通过）。
+  - **治理总览关联子查询消除与设备/飞检事务批处理**（[governance_pg.go](file:///Users/wq/Desktop/dcim/backend/internal/store/governance_pg.go)、[asset_crud.go](file:///Users/wq/Desktop/dcim/backend/internal/store/asset_crud.go)）：
+    * `BuildGovernanceOverview`：将每职场 8 个关联子查询合并为单遍扫描 CTE 预聚合 + `LEFT JOIN`；
+    * `CreateInspection`：补齐事务包裹与 `tx.SendBatch` 批量落库检查项，消除单据头已提交但条目半截失败的原子性漏洞；
+    * `CreateDevice`：将 48 口交换机最多 52 次串行端口 `INSERT` 合并为单次 `tx.SendBatch` 往返。
+    * 实测 `internal/store` 包在 `-race` 模式下全量运行耗时为 **`12.296s`**（`nodemo` 构建仅 **`7.852s`**），全仓 `-race` 与 `-tags nodemo` 均为 **0 跳过** 通过。
 * **为什么无法让整个项目所有链路全部提速 100 倍？**
   - SNMP UDP 局域网 RTT（~1~50ms）、PostgreSQL 事务 `fsync` 落盘、TCP/SSH 握手以及 `bcrypt` 刻意设计的慢哈希安全性决定了跨网络/持久化 I/O 存在硬件与密码学耗时下限，不存在无损 100 倍压缩空间。
 
