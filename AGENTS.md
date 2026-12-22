@@ -16,12 +16,13 @@ dcim/
 ├── catalog/                 # 声明式设备物模型库（高兼容核心，非硬编码）
 │   ├── profiles/            # YAML 物模型定义（厂商型号 + 标准协议兜底模板）
 │   └── assets/              # 高清矢量 SVG 设备正面板图 & 图标资源
-├── deploy/                  # Docker Compose、Telegraf/Oxidized 模板配置
-├── backend/                 # Go 控制面、API、WebSocket、配置编译器、仿真器
+├── deploy/                  # Docker Compose、可选边缘 Telegraf/Oxidized 模板配置
+├── backend/                 # Go 控制面、API、WebSocket、配置编译器、内置采控池、仿真器
 │   ├── cmd/server/          # 服务入口
 │   ├── internal/
 │   │   ├── domain/          # 领域实体与 DTO
-│   │   ├── store/           # PostgreSQL / VictoriaMetrics / NATS 访问层
+│   │   ├── store/           # PG16 分区与微批护盾 / 内置 tstorage TSDB (或外接 VM) / LocalBus (或外接 NATS) / Excel
+│   │   ├── poller/          # 内置 16 并发 gosnmp 采集池、Trap 接收与只读 SSH 配置抓取
 │   │   ├── profile/         # YAML Profile 加载、校验、三层兼容匹配与 Telegraf 编译
 │   │   ├── simulator/       # 仿真数据与故障演练引擎（走真实写入协议）
 │   │   ├── api/             # REST + WebSocket + JWT/RBAC 路由

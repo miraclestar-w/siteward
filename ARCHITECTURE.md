@@ -1,45 +1,41 @@
 # SiteWard — 多城市职场基础设施治理与可观测平台架构设计（ARCHITECTURE）
 
-> **核心定位（双核一体 · 治理为主、监控可插拔为证）**：
-> * **主航道（日常治理闭环，最小部署仅需 Go + PostgreSQL）**：覆盖「标准（版本化验收细则） → 台账（职场/专线/供应商/机柜设备/UPS 保障工位） → 飞检与手机端现场验收 → 整改与复验闭环 → 故障复盘与跨职场同类排查 → 月报一键导出」。
-> * **可插拔插件（监控与 HA，默认可选、按需开启）**：完整保留已有 DCIM 实时监控（VictoriaMetrics 64 位计数器 + Telegraf 编译器 + NATS/WebSocket + 4 图层 2D 机房平面图 + 双节点 HA 互检），为飞检、验收和故障复盘提供自动化铁证；未启用时单靠 PostgreSQL 零负担运行。
+> **核心定位（单工程全内置 · 治理为核心、监控可插拔）**：
+> * **主航道（日常治理闭环，最小部署仅需 Go + PostgreSQL 16）**：覆盖「标准（版本化验收细则） → 台账（职场/专线/供应商/机柜设备/UPS 保障工位 + Excel `.xlsx` 双向导入导出） → 飞检与手机端现场验收 → 整改与复验闭环 → 故障复盘与跨职场同类排查 → Wiki 自动版本沉淀与月报归档」。
+> * **内置采集与时序底座（免外部 TSDB/NATS/Telegraf/Oxidized，也可按需外接）**：控制面默认内置嵌入式时序库（`tstorage`）、16 并发原生 SNMPv2c/Trap 采集池（`gosnmp`）、只读 SSH 配置对比快照（`x/crypto/ssh`）、进程内 `LocalBus` 以及防风暴 `BatchIngestor` + PG16 月度分区；当规模扩展到多中心时，填上 `VM_URL` / `NATS_URL` 即可平滑外接 VictoriaMetrics 与 NATS。
 
 ---
 
 ## 1. 系统总体架构
 
-平台采用 **分布式边缘采集 + 中心统一聚合** 架构，天然适应跨城市、多楼栋、存在 NAT/防火墙隔离的小型分散机房场景。
+平台支持 **单工程内置一体化**（零额外中间件，仅需 PostgreSQL 16）与 **分布式边缘推流 + 多节点 HA** 两种形态：
 
 ```mermaid
 flowchart LR
-    subgraph Edge["边缘机房侧（每楼栋/机房 1 个轻量节点，支持磁盘级断网续传）"]
-        NET["网络设备<br/>Huawei / Cisco / H3C / 通用RFC<br/>(SNMPv2c/v3, Trap, Syslog, SSH)"]
-        SRV["服务器<br/>Dell / Huawei / HPE<br/>(SNMP, Redfish/IPMI)"]
-        PWR["供配电<br/>UPS / Smart PDU<br/>(SNMP, Modbus TCP/RTU)"]
-        ENV["动环安防<br/>温湿度 / 水浸 / 门磁 / 烟感<br/>(Modbus RTU->网关, MQTT)"]
-
-        COL["Telegraf + vmagent (磁盘缓冲队列)<br/>+ 边缘 Oxidized (本地 SSH 脱敏推 Git)"]
-        NET & SRV & PWR & ENV <--> COL
+    subgraph Devices["多城市职场 / 机房硬件 (无需强制边缘组件)"]
+        NET["网络设备<br/>Huawei / Cisco / H3C / RFC<br/>(SNMPv2c/v3, Trap, 只读 SSH)"]
+        PWR["供配电与动环<br/>UPS 主机+电池 / PDU / 温湿度 / 水浸 / 门禁 / AP"]
     end
 
-    subgraph Center["中心平台侧（多节点高可用 + 节点互检）"]
-        VM["vmauth + VictoriaMetrics<br/>(Token鉴权 / 高频时序计数器库)"]
-        NATS["NATS JetStream<br/>(实时告警总线 / 房间级增量订阅)"]
-        PG["PostgreSQL 16<br/>(空间树 / 资产 / JSONB / 租约 / 事件)"]
-        GIT["中心 Git 仓库<br/>(接收边缘 Oxidized 配置版本与 Diff)"]
-        API["Go 核心控制面 (多节点 HA)<br/>全接口鉴权 / WS Ticket / BFF 视图 / 仿真器"]
+    subgraph Core["SiteWard 单二进制 Go 核心控制面 (多节点 HA)"]
+        POL["内置 Poller 引擎 (16并发 gosnmp + Trap)<br/>+ 内置只读 SSH 配置采集 (x/crypto/ssh)"]
+        BATCH["BatchIngestor 微批护盾<br/>(250ms/200条窗内消重 · pgx.Batch)"]
+        TSDB["内置 EmbeddedTSDB (tstorage WAL+分区)<br/>*配置 VM_URL 时可无缝切外接 VictoriaMetrics"]
+        BUS["内置 LocalBus 事件分发<br/>*配置 NATS_URL 时可无缝切 NATS"]
+        PG["PostgreSQL 16<br/>(资产 / 治理 / Wiki 版本 / 租约 / 月度分区归档)"]
+        API["REST (BFF + Excel xlsx) / RBAC / WS"]
 
-        API <--> PG & VM & NATS & GIT
+        NET & PWR <--> POL
+        POL --> TSDB & BATCH
+        BATCH --> PG & BUS
+        API <--> PG & TSDB & BUS
     end
 
     subgraph Web["现代化前端（React 19 + TS + URL 路由 + 全局抽屉）"]
-        UI["总览仪表盘 -> 4图层机房平面图 -> 2D机柜立面<br/>-> 右侧全局 Inspector (端口/流量/波动/配置Diff/属性)"]
+        UI["风险总览 -> 建筑与供电平面图 -> 2D机柜交互面板<br/>-> 右侧全局 Inspector (端口/流量/只读抓配置) / Excel 导入导出"]
     end
 
-    COL -- "HTTPS + Token (vmagent 磁盘断点续传)" --> VM
-    COL <-- "TLS / NATS (实时Trap/水浸告警 & 动态配置下发)" --> NATS
-    COL -- "HTTPS/SSH Git Push (已脱敏配置)" --> GIT
-    API <-- "REST (BFF) + WebSocket (精准增量)" --> UI
+    API <-- "REST + WebSocket + Excel(.xlsx)" --> UI
 ```
 
 ---
@@ -48,13 +44,14 @@ flowchart LR
 
 | 层级 | 组件选型 | 职责 | 选型理由（性能与扩展性） |
 | :--- | :--- | :--- | :--- |
-| **核心控制面** | **Go 1.24+ (Gin/Fiber + pgx)** | 资产 CRUD、空间下钻、物模型编排、实时指标聚合、WebSocket 推送、RBAC、采集配置编译与下发 | 内存占用极低、单二进制部署、高并发原生优势，与 Telegraf / VM / NATS 同语言生态 |
-| **边缘采集层** | **Telegraf (Go)** | 主动轮询（SNMP Bulk、Modbus TCP/RTU、Redfish/HTTP）+ 被动接收（SNMP Trap、Syslog、MQTT Consumer） | 业界最强多协议插件库，支持本地断网缓冲与 `remote_write` 批量压缩上报 |
-| **配置备份层** | **Oxidized (Docker)** | 多厂商网络设备配置自动备份（Cisco IOS/NX-OS、Huawei VRP/VRP8、H3C Comware 等）与 Git 版本 Diff | 开箱支持上百种网络操作系统，避免自研各厂商 CLI 适配 |
-| **业务与事件库** | **PostgreSQL 16+** | 存储空间层级树、机柜/设备/接口/连线、`JSONB` 扩展字段、配置快照元数据、按月分区的波动事件表 | 强关系一致性 + `JSONB` 灵活扩展条目 + 原生分区表支持海量事件检索 |
-| **时序指标库** | **VictoriaMetrics (单机版)** | 存储全部高频监控曲线（接口流量、错包、光功率、CPU/内存、UPS 电压/负载、温湿度） | 抗高基数能力极强（百万级序列仅需 2C4G），压缩率比 Prometheus 高 5~7 倍，兼容 PromQL |
-| **消息与实时缓存** | **NATS JetStream** | 实时告警事件流、边缘节点心跳与配置热下发、设备实时在线状态 KV 缓存 | 20MB 单二进制同时替代 Kafka + Redis Pub/Sub，运维复杂度极低 |
-| **现代化前端** | **React 19 + TypeScript + Vite + Tailwind CSS + shadcn/ui** | 2D 机房平面图、2D 机柜正反面 U 位、交互式端口面板、流量波动分析与配置 Diff | 搭配 ECharts（地图/流量/波动标注）、SVG/Konva（2D 可编辑画布）、Monaco DiffEditor（配置对比）；表结构预留 3D 坐标便于后续按需引入 React Three Fiber |
+| **核心控制面** | **Go 1.25 (`net/http` + `pgx/v5`)** | 资产 CRUD、治理闭环、物模型编排、实时指标查询、WebSocket、RBAC 与运行态状态面 | 单二进制零运行时依赖，高并发协程天然承载多机房采集与 API 网关 |
+| **内置采集与只读审计** | **`gosnmp` + `x/crypto/ssh` (`internal/poller`)** | Leader 独占 16 并发 SNMP 64 位计数器/Trap 采集、TCP 探测与只读 SSH 配置 Diff（内置替代 Telegraf/Oxidized） | 免去分支/中心维护独立 Telegraf 与 Oxidized 容器；仍兼容边缘 `POST /api/v1/ingest/prometheus` 上报 |
+| **防风暴微批引擎** | **`BatchIngestor` (`internal/store/batch_ingestor.go`)** | 250ms / 200 条微批聚合、同窗 `dedup_key` 消重、满队列过载丢弃计数与 `pgx.Batch` 批量落库 | 将海量突发告警与 ISP 分钟采样压缩为单次数据库往返，保护 PG 连接池（默认 `MaxConns=32`） |
+| **业务与分区归档库** | **PostgreSQL 16+** | 资产/治理台账、`JSONB` 扩展字段、Wiki 历史版本、Leader 租约与 `009_partition_and_scale.sql` 按月分区归档 | 强关系事务一致 + `events_archive` / `audit_logs_archive` 原生 Range 分区防历史膨胀 |
+| **内置时序指标库** | **`nakabonne/tstorage`（可选外接 VictoriaMetrics）** | 持久化设备流量速率、光功率、UPS 负载、温湿度，内置 Prometheus 文本入库与 PromQL 范围查询 | 单机/中小多职场集群零外部进程；配置 `VM_URL` 后无缝切换 VictoriaMetrics |
+| **事件总线与消息分发** | **`LocalBus`（可选外接 NATS）** | 实时告警广播、状态变更增量推送至 WebSocket | 默认免装 NATS 进程；多机扩展配置 `NATS_URL` 后自动切换集群总线 |
+| **报表导出与导入** | **`xuri/excelize/v2` (`internal/store/excel_pg.go`)** | 生成 6 工作表（冻结/筛选/样式）盘点工作簿及批量 `.xlsx` 专线导入 | 纯 Go 生成真实 `.xlsx` 无需外部 Office/Python 依赖 |
+| **现代化前端** | **React 19 + TypeScript + Vite + Tailwind CSS** | 2D 机房/供电路线图、2D 机柜正反面、SVG 交互端口面板、治理工作台与配置 Diff | 搭配 ECharts 与 SVG/Konva 可缩放拖拽画布；表结构预留 3D 坐标便于后续扩展 |
 
 ---
 
@@ -344,18 +341,20 @@ flowchart TB
 * **风险分计算**：综合「逾期整改数（×25）+ 未闭环高危/严重整改（×15）+ 近 90 天故障次数（×12）+ 距上次飞检超期天数（超 30 天每天 +0.5）+ 缺少双线主备（+10）」，封顶 100 分。
 * **智能排程**：首页按风险分降序排列，自动推荐「必检高风险职场」+「长期未检轮巡抽取」，并实时追踪滚动覆盖率。
 
-### 8.2 单 PG 极简模式 vs 全量监控 HA 模式
-* **极简治理模式（默认推荐）**：设置 `ENABLE_TELEMETRY=false`（无需启动 VictoriaMetrics / NATS），仅需 **1 个 Go 进程 + 1 个 PostgreSQL** 即可运行完整治理闭环与物理资产台账。
-* **全量监控 + HA 模式**：配置 `VM_URL` + `NATS_URL` + `ENABLE_TELEMETRY=true`，已有实时流量曲线、端口面板、WebSocket 推送与双节点 HA 互检无缝激活。
+### 8.2 单工程模式 vs 极简模式 vs 外接集群扩展
+* **单工程全内置模式（默认开启，`ENABLE_TELEMETRY=true` 且不配置 `VM_URL`/`NATS_URL`）**：1 个 PostgreSQL 16 + 1 个 Go 进程同时运行治理闭环、嵌入式 `tstorage` 时序库、16 并发 SNMP/SSH 采集池、`LocalBus` 与 `BatchIngestor` 微批保护。
+* **极简纯 PG 模式**：设置 `ENABLE_TELEMETRY=false`，完全跳过时序与采集调度，仅依赖 PostgreSQL 16 运行治理主航道。
+* **外接扩展 HA 模式**：填入 `VM_URL` + `NATS_URL` 即可将时序与消息总线剥离至外置 VictoriaMetrics 与 NATS 集群，业务接口与前端零修改。
 
 ---
 
-## 9. 运营口径深化与全模型扩展（Phase 2/3 · `003_enhancements.sql`）
+## 9. 运营口径深化与全模型扩展（Phase 2/3 · `003` ~ `009` 迁移）
 
 1. **统一业务时区与半开区间**：所有逾期统计与月度汇聚显式采用 `Asia/Shanghai` 自然日边界及 `[start, end)` 半开时间窗（见 `store/enhancements.go`）。
 2. **钉钉通知与个人手机自助维护**：`users.notify_phone` + `alert_rules_config` 支持个人手机号维护与钉钉 `@` 责任人推送（带节流窗口与恢复通知）。
 3. **ISP 秒级异常留存（`on_anomaly`）与 95 消峰核算**：`isp_minute_summaries` 默认仅存分钟健康摘要，触发丢包/高延迟（≥100ms）/高抖动（≥20ms）时留存 `raw_samples` 秒级现场；`circuit_peak95_reports` 按去顶 5% 核算原始峰值与计费利用率。
 4. **外部同步三态水位线保护**：`sync_job_runs` 严格记录 `success | partial | failed`，`partial` / `failed` 时不覆盖最近成功水位线 `last_success_watermark`。
-5. **事件引擎深化**：支持按 `dedup_key` 聚合开放告警（`hit_count`）、恢复事件自动消警、`maintenance_windows` 维护静默窗口，以及 `events_archive` 历史已解决事件事务迁移归档。
+5. **事件引擎、微批护盾与 PG16 声明式分区**：支持按 `dedup_key` 聚合开放告警（`hit_count`）、`BatchIngestor` `250ms/200` 条窗内消重攒批、`maintenance_windows` 维护静默窗口，并通过 `009_partition_and_scale.sql` 将 `events_archive` 与 `audit_logs_archive` 转为 PostgreSQL 16 按月分区表。
 6. **物理链路、伪双电源审计、层级索引与外设**：新增 `cables`、`patch_ports`、`power_feeds`（自动检测 A/B 双路接同一 UPS 的 `pseudo_redundant` 单点隐患）、`locations.path_ltree`（PG `ltree` GIST 索引）及 `peripheral_printers` 办公打印机可用率台账。
 7. **多楼层架构、堆叠集群与全基础设施扩展（`004` / `005` 迁移）**：支持 4 级空间树（`city -> building -> floor -> room`）与跨层祖先城市溯源；通过 `attrs.stack_group` / `is_stack_port` 声明式承载华为 CSS/iStack、Cisco vPC/StackWise 与 H3C IRF 堆叠拓扑；补充门禁主机、PoE 摄像机、NVR、无线 AP/AC、防火墙、ODF 配线架、UPS 电池扩展柜模型及 `ListRoomPowerFeeds` 供电链路路由 API。
+8. **Wiki 自动版本留痕与多 Sheet Excel 导入导出（`007` / `008` + `excelize/v2`）**：活台账与 QA 自动同步生成历史版本快照，系统设置与专线台账直接支持 6 表 `.xlsx` 下载与专线 Excel 批量导入。

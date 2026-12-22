@@ -1,15 +1,23 @@
-.PHONY: up-pg up-infra up-ha down test-backend build-frontend dev-gov dev-node1 dev-node2 dev-frontend
+.PHONY: up-pg up-single up-infra up-ha down test-backend build-frontend dev-gov dev-all dev-node1 dev-node2 dev-frontend
 
-# 0. 极简治理模式：仅启动 PostgreSQL 16 (零 VM / 零 NATS 负担)
+# 0. 极简治理模式：仅启动 PostgreSQL 16 (零监控开销)
 up-pg:
 	docker compose -f deploy/docker-compose.yml up -d postgres
+
+# 单工程全内置容器模式（仅 PostgreSQL 16 + SiteWard 单二进制：内置 tstorage/Poller/SSH/LocalBus/Excel）
+up-single:
+	docker compose -f deploy/docker-compose.yml up -d --build postgres siteward
 
 dev-gov:
 	cd backend && ENABLE_TELEMETRY=false ENABLE_SIMULATOR=false SEED_DEMO=true LISTEN_ADDR=:8081 go run ./cmd/server
 
-# 1. 启动完整监控底层基础设施 (PostgreSQL 16 + VictoriaMetrics + NATS JetStream)
+# 单工程全内置开发模式（内置 tstorage TSDB + 16并发 SNMP/SSH 采集池 + PG16 分区与微批保护）
+dev-all:
+	cd backend && ENABLE_TELEMETRY=true ENABLE_POLLER=true ENABLE_SIMULATOR=false SEED_DEMO=true LISTEN_ADDR=:8081 go run ./cmd/server
+
+# 1. 可选外接大型集群底座 (PostgreSQL 16 + VictoriaMetrics + NATS JetStream)
 up-infra:
-	docker compose -f deploy/docker-compose.yml up -d postgres victoriametrics nats
+	docker compose -f deploy/docker-compose.yml --profile external-tsdb up -d postgres victoriametrics nats
 
 # 2. 一键全容器化启动双节点高可用集群 + Nginx 负载均衡 (端口 8080)
 up-ha:
