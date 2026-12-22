@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, ChevronRight, Layers, Plus, SlidersHorizontal } from 'lucide-react'
+import { ChevronDown, ChevronRight, Layers, PencilRuler, Plus, SlidersHorizontal } from 'lucide-react'
 import { api } from '../api/client'
 import type { FloorLayer } from '../app/router'
 import type { Device, Location, Rack } from '../api/types'
 import { ArchitecturalFloorplan } from '../components/rack/ArchitecturalFloorplan'
+import { RoomFloorplanEditor } from '../components/rack/RoomFloorplanEditor'
 import { DeviceCategoryIcon } from '../components/rack/DeviceCategoryIcon'
 import { PowerRoutingMap } from '../components/rack/PowerRoutingMap'
 import { RackElevationView, type RackMetaSnapshot } from '../components/rack/RackElevationView'
@@ -103,6 +104,7 @@ export function RacksPage({
   const [actionMenuOpen, setActionMenuOpen] = useState(false)
   const [sensorsOpen, setSensorsOpen] = useState(false)
   const [mapViewMode, setMapViewMode] = useState<'floorplan' | 'power'>('floorplan')
+  const [floorEditorOpen, setFloorEditorOpen] = useState(false)
   const [rackBusy, setRackBusy] = useState(false)
   const [opNotice, setOpNotice] = useState('')
   const [undoStack, setUndoStack] = useState<RackEditOp[]>([])
@@ -751,6 +753,16 @@ export function RacksPage({
                 <span className="text-xs font-mono" style={{ color: 'var(--text-3)' }}>
                   {activeRoom?.code || ''} · {racks.length} 柜
                 </span>
+                {canEdit && activeRoom && (
+                  <button
+                    type="button"
+                    onClick={() => setFloorEditorOpen(true)}
+                    className="sw-btn-ghost py-1 px-2 text-xs inline-flex items-center gap-1"
+                  >
+                    <PencilRuler size={12} />
+                    <span>空间布局编辑</span>
+                  </button>
+                )}
               </div>
               {racks.length > 0 && (
                 <select
@@ -772,6 +784,7 @@ export function RacksPage({
             {mapViewMode === 'floorplan' ? (
               <ArchitecturalFloorplan
                 roomName={activeRoom?.name || '核心机房'}
+                floorplanCfg={activeRoom?.floorplan_cfg}
                 bgImageUrl={String((activeRoom?.floorplan_cfg as Record<string, unknown>)?.bg_image_url || '')}
                 racks={racks}
                 sensors={sensors}
@@ -905,6 +918,20 @@ export function RacksPage({
           )}
         </div>
       </div>
+
+      {floorEditorOpen && activeRoom && (
+        <RoomFloorplanEditor
+          room={activeRoom}
+          racks={racks}
+          sensors={sensors}
+          onClose={() => setFloorEditorOpen(false)}
+          onSaved={async () => {
+            setFormMsg('机房形状、面积与设备空间位置已保存')
+            await qc.invalidateQueries({ queryKey: ['locations'] })
+            await qc.invalidateQueries({ queryKey: ['room-view', activeRoomId] })
+          }}
+        />
+      )}
     </div>
   )
 }

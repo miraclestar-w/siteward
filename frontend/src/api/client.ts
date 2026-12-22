@@ -149,6 +149,8 @@ export const api = {
       mgmt_ip?: string
       u_position?: number
       mount_face?: string
+      room_pos_x?: number
+      room_pos_y?: number
       status?: string
       attrs?: JSONMap
       version?: number

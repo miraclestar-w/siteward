@@ -247,11 +247,13 @@ type DevicePatch struct {
 	AssetTag        *string `json:"asset_tag"`
 	SerialNumber    *string `json:"serial_number"`
 	MgmtIP          *string `json:"mgmt_ip"`
-	UPosition       *int    `json:"u_position"`
-	MountFace       *string `json:"mount_face"`
-	Status          *string `json:"status"`
-	Attrs           JSONMap `json:"attrs"`
-	ExpectedVersion *int    `json:"version"`
+	UPosition       *int     `json:"u_position"`
+	MountFace       *string  `json:"mount_face"`
+	RoomPosX        *float64 `json:"room_pos_x"`
+	RoomPosY        *float64 `json:"room_pos_y"`
+	Status          *string  `json:"status"`
+	Attrs           JSONMap  `json:"attrs"`
+	ExpectedVersion *int     `json:"version"`
 }
 
 type LocationPatch struct {

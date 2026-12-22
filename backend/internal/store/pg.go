@@ -344,12 +344,14 @@ func (s *PGStore) UpdateDevice(ctx context.Context, deviceID, actor string, patc
 		    mount_face = COALESCE($9, mount_face),
 		    serial_number = COALESCE($10, serial_number),
 		    status = COALESCE($11, status),
+		    room_pos_x = COALESCE($12, room_pos_x),
+		    room_pos_y = COALESCE($13, room_pos_y),
 		    version = version + 1,
 		    updated_at = now()
 		WHERE id = $1
 		  AND ($7::int IS NULL OR version = $7)`,
 		deviceID, patch.Name, patch.AssetTag, patch.MgmtIP, patch.UPosition, attrsBytes, patch.ExpectedVersion,
-		patch.RackID, patch.MountFace, patch.SerialNumber, patch.Status)
+		patch.RackID, patch.MountFace, patch.SerialNumber, patch.Status, patch.RoomPosX, patch.RoomPosY)
 	if err != nil {
 		return err
 	}
