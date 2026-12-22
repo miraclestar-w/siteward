@@ -219,15 +219,41 @@ export function LedgerPage({ canWrite, onOpenRoom, onOpenDevice }: Props) {
             机房与设备 →
           </button>
           {canWrite && tab === 'circuits' && (
-            <button
-              onClick={() => {
-                setShowCSV(!showCSV)
-                setShowAdd(false)
-              }}
-              className="sw-btn-ghost"
-            >
-              导入 CSV
-            </button>
+            <>
+              <label className="sw-btn-ghost cursor-pointer">
+                导入 Excel (.xlsx)
+                <input
+                  type="file"
+                  accept=".xlsx"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0]
+                    if (!f) return
+                    try {
+                      const res = await api.importExcelFile(f)
+                      setCsvRes(res)
+                      setShowCSV(true)
+                      void qc.invalidateQueries({ queryKey: ['gov-circuits'] })
+                      void qc.invalidateQueries({ queryKey: ['gov-overview'] })
+                    } catch (err) {
+                      setCsvRes({ applied: 0, warnings: [err instanceof Error ? err.message : '导入失败'] })
+                      setShowCSV(true)
+                    } finally {
+                      e.target.value = ''
+                    }
+                  }}
+                />
+              </label>
+              <button
+                onClick={() => {
+                  setShowCSV(!showCSV)
+                  setShowAdd(false)
+                }}
+                className="sw-btn-ghost"
+              >
+                导入 CSV
+              </button>
+            </>
           )}
           {canWrite && (
             <button

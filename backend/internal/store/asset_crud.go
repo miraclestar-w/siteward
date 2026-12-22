@@ -12,6 +12,10 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
+func (s *PGStore) RecordAudit(ctx context.Context, actor, action, entityType, entityID string, diff any) {
+	s.recordAudit(ctx, actor, action, entityType, entityID, diff)
+}
+
 func (s *PGStore) recordAudit(ctx context.Context, actor, action, entityType, entityID string, diff any) {
 	raw, _ := json.Marshal(diff)
 	_, _ = s.Pool.Exec(ctx, `

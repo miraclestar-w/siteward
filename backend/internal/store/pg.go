@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"dcim/internal/domain"
@@ -22,7 +24,14 @@ func NewPGStore(ctx context.Context, dsn string) (*PGStore, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse dsn: %w", err)
 	}
-	cfg.MaxConns = 20
+	maxConns := int32(32)
+	if raw := strings.TrimSpace(os.Getenv("PG_MAX_CONNS")); raw != "" {
+		if v, convErr := strconv.Atoi(raw); convErr == nil && v >= 8 && v <= 200 {
+			maxConns = int32(v)
+		}
+	}
+	cfg.MaxConns = maxConns
+	cfg.MinConns = 4
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("connect pg: %w", err)
@@ -32,6 +41,26 @@ func NewPGStore(ctx context.Context, dsn string) (*PGStore, error) {
 		return nil, fmt.Errorf("ping pg: %w", err)
 	}
 	return &PGStore{Pool: pool}, nil
+}
+
+// RunScaleMaintenance ensures future monthly partitions exist on events_archive & audit_logs_archive
+// and rotates aged resolved events (>30d) and audit records (>90d) out of hot operational tables.
+func (s *PGStore) RunScaleMaintenance(ctx context.Context) (eventsArchived, auditArchived int64, err error) {
+	if _, err = s.Pool.Exec(ctx, `SELECT ensure_monthly_partitions(3)`); err != nil {
+		return 0, 0, fmt.Errorf("ensure_monthly_partitions: %w", err)
+	}
+	if evCnt, evErr := s.ArchiveOldResolvedEvents(ctx, 30); evErr == nil {
+		eventsArchived = evCnt
+	}
+	cutoffAudit := time.Now().AddDate(0, 0, -90)
+	if tag, aErr := s.Pool.Exec(ctx, `
+		WITH moved AS (
+			DELETE FROM audit_logs WHERE occurred_at < $1 RETURNING *
+		)
+		INSERT INTO audit_logs_archive SELECT * FROM moved ON CONFLICT (id, occurred_at) DO NOTHING`, cutoffAudit); aErr == nil {
+		auditArchived = tag.RowsAffected()
+	}
+	return eventsArchived, auditArchived, nil
 }
 
 func (s *PGStore) Close() { s.Pool.Close() }

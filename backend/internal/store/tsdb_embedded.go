@@ -1,0 +1,548 @@
+package store
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"dcim/internal/domain"
+	"github.com/nakabonne/tstorage"
+)
+
+// EmbeddedTSDB wraps nakabonne/tstorage to store high-frequency time-series metrics inside
+// the Go binary with WAL + disk partitions (eliminating external VictoriaMetrics).
+type EmbeddedTSDB struct {
+	storage   tstorage.Storage
+	dataPath  string
+	indexPath string
+
+	mu     sync.RWMutex
+	series map[string]map[string][]tstorage.Label // metric -> canonicalKey -> labels
+	dirty  bool
+}
+
+func NewEmbeddedTSDB(dataPath string) (*EmbeddedTSDB, error) {
+	if strings.TrimSpace(dataPath) == "" {
+		return nil, fmt.Errorf("tsdb dataPath empty")
+	}
+	if err := os.MkdirAll(dataPath, 0o755); err != nil {
+		return nil, fmt.Errorf("mkdir tsdb: %w", err)
+	}
+	st, err := tstorage.NewStorage(
+		tstorage.WithDataPath(dataPath),
+		tstorage.WithTimestampPrecision(tstorage.Seconds),
+		tstorage.WithPartitionDuration(2*time.Hour),
+		tstorage.WithRetention(7*24*time.Hour),
+		tstorage.WithWALBufferedSize(4096),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("open embedded tstorage: %w", err)
+	}
+	db := &EmbeddedTSDB{
+		storage:   st,
+		dataPath:  dataPath,
+		indexPath: filepath.Join(dataPath, "series_index.json"),
+		series:    make(map[string]map[string][]tstorage.Label),
+	}
+	db.loadIndex()
+	return db, nil
+}
+
+func (e *EmbeddedTSDB) loadIndex() {
+	raw, err := os.ReadFile(e.indexPath)
+	if err != nil {
+		return
+	}
+	var saved map[string]map[string][]tstorage.Label
+	if json.Unmarshal(raw, &saved) == nil && saved != nil {
+		e.series = saved
+	}
+}
+
+func (e *EmbeddedTSDB) persistIndexIfDirty() {
+	e.mu.Lock()
+	if !e.dirty {
+		e.mu.Unlock()
+		return
+	}
+	raw, err := json.Marshal(e.series)
+	if err == nil {
+		_ = os.WriteFile(e.indexPath, raw, 0o644)
+	}
+	e.dirty = false
+	e.mu.Unlock()
+}
+
+func (e *EmbeddedTSDB) Close() error {
+	if e == nil {
+		return nil
+	}
+	e.persistIndexIfDirty()
+	if e.storage != nil {
+		return e.storage.Close()
+	}
+	return nil
+}
+
+func (e *EmbeddedTSDB) SeriesCount() int {
+	if e == nil {
+		return 0
+	}
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	cnt := 0
+	for _, m := range e.series {
+		cnt += len(m)
+	}
+	return cnt
+}
+
+func canonicalLabelsKey(labels []tstorage.Label) (string, []tstorage.Label) {
+	cp := make([]tstorage.Label, 0, len(labels))
+	for _, l := range labels {
+		if l.Name != "" && l.Value != "" {
+			cp = append(cp, l)
+		}
+	}
+	sort.Slice(cp, func(i, j int) bool { return cp[i].Name < cp[j].Name })
+	var sb strings.Builder
+	for i, l := range cp {
+		if i > 0 {
+			sb.WriteByte(',')
+		}
+		sb.WriteString(l.Name)
+		sb.WriteByte('=')
+		sb.WriteString(l.Value)
+	}
+	return sb.String(), cp
+}
+
+// InsertRows ingests structured metric samples into embedded tstorage and registers their label sets.
+func (e *EmbeddedTSDB) InsertRows(rows []tstorage.Row) error {
+	if e == nil || len(rows) == 0 {
+		return nil
+	}
+	nowSec := time.Now().Unix()
+	clean := make([]tstorage.Row, 0, len(rows))
+	newSeries := false
+
+	e.mu.Lock()
+	for _, r := range rows {
+		if r.Metric == "" {
+			continue
+		}
+		if r.Timestamp == 0 {
+			r.Timestamp = nowSec
+		}
+		key, sortedLbls := canonicalLabelsKey(r.Labels)
+		r.Labels = sortedLbls
+		if e.series[r.Metric] == nil {
+			e.series[r.Metric] = make(map[string][]tstorage.Label)
+		}
+		if _, exists := e.series[r.Metric][key]; !exists {
+			e.series[r.Metric][key] = sortedLbls
+			e.dirty = true
+			newSeries = true
+		}
+		clean = append(clean, r)
+	}
+	e.mu.Unlock()
+
+	if len(clean) == 0 {
+		return nil
+	}
+	if err := e.storage.InsertRows(clean); err != nil {
+		return err
+	}
+	if newSeries {
+		e.persistIndexIfDirty()
+	}
+	return nil
+}
+
+// ImportPrometheusLines parses Prometheus text format exposition lines and inserts them in one batch.
+func (e *EmbeddedTSDB) ImportPrometheusLines(lines string) error {
+	if e == nil {
+		return nil
+	}
+	sc := bufio.NewScanner(strings.NewReader(lines))
+	var rows []tstorage.Row
+	defaultTs := time.Now().Unix()
+
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		metric, labels, val, ts, ok := parsePromLine(line, defaultTs)
+		if !ok {
+			continue
+		}
+		rows = append(rows, tstorage.Row{
+			Metric: metric,
+			Labels: labels,
+			DataPoint: tstorage.DataPoint{
+				Timestamp: ts,
+				Value:     val,
+			},
+		})
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	return e.InsertRows(rows)
+}
+
+func parsePromLine(line string, fallbackTs int64) (string, []tstorage.Label, float64, int64, bool) {
+	var metricPart, rest string
+	var labels []tstorage.Label
+
+	if idxL := strings.IndexByte(line, '{'); idxL > 0 {
+		metricPart = strings.TrimSpace(line[:idxL])
+		idxR := strings.LastIndexByte(line, '}')
+		if idxR <= idxL {
+			return "", nil, 0, 0, false
+		}
+		lblRaw := line[idxL+1 : idxR]
+		labels = parseLabelList(lblRaw)
+		rest = strings.TrimSpace(line[idxR+1:])
+	} else {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			return "", nil, 0, 0, false
+		}
+		metricPart = fields[0]
+		rest = strings.Join(fields[1:], " ")
+	}
+
+	fields := strings.Fields(rest)
+	if len(fields) == 0 {
+		return "", nil, 0, 0, false
+	}
+	val, err := strconv.ParseFloat(fields[0], 64)
+	if err != nil {
+		return "", nil, 0, 0, false
+	}
+	ts := fallbackTs
+	if len(fields) >= 2 {
+		if rawTs, err := strconv.ParseInt(fields[1], 10, 64); err == nil {
+			if rawTs > 1e12 { // milliseconds -> seconds
+				rawTs /= 1000
+			}
+			ts = rawTs
+		}
+	}
+	return metricPart, labels, val, ts, true
+}
+
+func parseLabelList(raw string) []tstorage.Label {
+	var out []tstorage.Label
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		eq := strings.IndexByte(part, '=')
+		if eq <= 0 {
+			continue
+		}
+		k := strings.TrimSpace(part[:eq])
+		v := strings.Trim(strings.TrimSpace(part[eq+1:]), `"`)
+		if unq, err := strconv.Unquote(`"` + v + `"`); err == nil {
+			v = unq
+		}
+		if k != "" && v != "" {
+			out = append(out, tstorage.Label{Name: k, Value: v})
+		}
+	}
+	return out
+}
+
+func matchFilterLabels(seriesLabels []tstorage.Label, filter map[string]string) bool {
+	if len(filter) == 0 {
+		return true
+	}
+	matched := 0
+	for _, l := range seriesLabels {
+		if want, ok := filter[l.Name]; ok && want == l.Value {
+			matched++
+		}
+	}
+	return matched == len(filter)
+}
+
+func labelValue(labels []tstorage.Label, name string) string {
+	for _, l := range labels {
+		if l.Name == name {
+			return l.Value
+		}
+	}
+	return ""
+}
+
+func (e *EmbeddedTSDB) matchingSeries(metric string, filter map[string]string) [][]tstorage.Label {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	m := e.series[metric]
+	var out [][]tstorage.Label
+	for _, lbls := range m {
+		if matchFilterLabels(lbls, filter) {
+			out = append(out, lbls)
+		}
+	}
+	return out
+}
+
+type parsedPromExpr struct {
+	agg      string // "" | "sum" | "avg"
+	isRate   bool
+	metric   string
+	metricB  string // for sum(rate(A) + rate(B))
+	filters  map[string]string
+	winSec   int64
+	mult     float64
+}
+
+var promSelectorRe = regexp.MustCompile(`([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{([^}]*)\})?`)
+
+func parsePromExpr(expr string) parsedPromExpr {
+	s := strings.TrimSpace(expr)
+	out := parsedPromExpr{filters: make(map[string]string), winSec: 120, mult: 1}
+
+	if strings.HasPrefix(s, "sum(") {
+		out.agg = "sum"
+	} else if strings.HasPrefix(s, "avg(") {
+		out.agg = "avg"
+	}
+	if strings.Contains(s, "rate(") {
+		out.isRate = true
+	}
+	if strings.Contains(s, "* 8 / 1e9") {
+		out.mult = 8.0 / 1e9
+	} else if strings.Contains(s, "* 8 / 1e6") {
+		out.mult = 8.0 / 1e6
+	} else if strings.Contains(s, "* 8") {
+		out.mult = 8.0
+	}
+
+	// Strip outer agg & trailing arithmetic before parsing metric selectors
+	clean := s
+	for _, wrap := range []string{"sum(", "avg("} {
+		if strings.HasPrefix(clean, wrap) {
+			if idx := strings.LastIndexByte(clean, ')'); idx > len(wrap) {
+				clean = clean[len(wrap):idx]
+			}
+		}
+	}
+	if idx := strings.Index(clean, ") *"); idx > 0 {
+		clean = clean[:idx+1]
+	}
+
+	// Support A + B pattern inside sum(rate(A[2m]) + rate(B[2m]))
+	parts := strings.Split(clean, "+")
+	extractSelector := func(sub string) (string, map[string]string) {
+		sub = strings.TrimSpace(sub)
+		sub = strings.TrimPrefix(sub, "rate(")
+		sub = strings.TrimSuffix(sub, ")")
+		if bIdx := strings.IndexByte(sub, '['); bIdx > 0 {
+			sub = sub[:bIdx]
+		}
+		m := promSelectorRe.FindStringSubmatch(sub)
+		if len(m) < 2 {
+			return "", nil
+		}
+		f := make(map[string]string)
+		if len(m) >= 3 && m[2] != "" {
+			for _, l := range parseLabelList(m[2]) {
+				f[l.Name] = l.Value
+			}
+		}
+		return m[1], f
+	}
+
+	mA, fA := extractSelector(parts[0])
+	out.metric = mA
+	if fA != nil {
+		out.filters = fA
+	}
+	if len(parts) > 1 {
+		mB, _ := extractSelector(parts[1])
+		out.metricB = mB
+	}
+	return out
+}
+
+func computeCounterRate(pts []*tstorage.DataPoint, nowTs, winSec int64) (float64, bool) {
+	if len(pts) < 2 {
+		return 0, false
+	}
+	cutoff := nowTs - winSec
+	var first, last *tstorage.DataPoint
+	for _, p := range pts {
+		if p.Timestamp >= cutoff {
+			if first == nil {
+				first = p
+			}
+			last = p
+		}
+	}
+	if first == nil || last == nil || last == first {
+		first = pts[len(pts)-2]
+		last = pts[len(pts)-1]
+	}
+	dt := float64(last.Timestamp - first.Timestamp)
+	if dt <= 0 {
+		return 0, false
+	}
+	dv := last.Value - first.Value
+	if dv < 0 { // Counter reset fallback to last delta segment
+		prev := pts[len(pts)-2]
+		dt2 := float64(last.Timestamp - prev.Timestamp)
+		if dt2 > 0 && last.Value >= prev.Value {
+			return (last.Value - prev.Value) / dt2, true
+		}
+		return 0, true
+	}
+	return dv / dt, true
+}
+
+func (e *EmbeddedTSDB) QueryInstantMap(expr, labelKey string) (map[string]float64, error) {
+	if e == nil {
+		return map[string]float64{}, nil
+	}
+	p := parsePromExpr(expr)
+	now := time.Now().Unix() + 1
+	start := now - 600 // Look back up to 10m to tolerate jittered collectors
+
+	evalMetric := func(metric string) map[string]float64 {
+		res := make(map[string]float64)
+		for idx, lbls := range e.matchingSeries(metric, p.filters) {
+			pts, err := e.storage.Select(metric, lbls, start, now)
+			if err != nil || len(pts) == 0 {
+				continue
+			}
+			var val float64
+			if p.isRate {
+				r, ok := computeCounterRate(pts, now-1, p.winSec)
+				if !ok {
+					continue
+				}
+				val = r * p.mult
+			} else {
+				val = pts[len(pts)-1].Value * p.mult
+			}
+			if p.agg == "avg" || p.agg == "sum" {
+				canonKey, _ := canonicalLabelsKey(lbls)
+				if canonKey == "" {
+					canonKey = fmt.Sprintf("_s_%d", idx)
+				}
+				res[canonKey] = val
+			} else {
+				key := labelValue(lbls, labelKey)
+				res[key] += val
+			}
+		}
+		return res
+	}
+
+	if p.agg == "sum" || p.agg == "avg" {
+		mA := evalMetric(p.metric)
+		var mB map[string]float64
+		if p.metricB != "" {
+			mB = evalMetric(p.metricB)
+		}
+		sum, cnt := 0.0, 0
+		for _, v := range mA {
+			sum += v
+			cnt++
+		}
+		for _, v := range mB {
+			sum += v
+			cnt++
+		}
+		if cnt == 0 {
+			return map[string]float64{}, nil
+		}
+		if p.agg == "avg" {
+			return map[string]float64{"__avg__": sum / float64(cnt)}, nil
+		}
+		return map[string]float64{"__sum__": sum}, nil
+	}
+
+	return evalMetric(p.metric), nil
+}
+
+func (e *EmbeddedTSDB) QueryRange(expr string, start, end time.Time, stepSec int) ([]domain.TimePoint, error) {
+	if e == nil {
+		return []domain.TimePoint{}, nil
+	}
+	if stepSec <= 0 {
+		stepSec = 60
+	}
+	p := parsePromExpr(expr)
+	sUnix := start.Unix() - p.winSec
+	eUnix := end.Unix() + 1
+
+	seriesList := e.matchingSeries(p.metric, p.filters)
+	if len(seriesList) == 0 {
+		return []domain.TimePoint{}, nil
+	}
+
+	bucketSums := make(map[int64]float64)
+	bucketCnts := make(map[int64]int)
+
+	for _, lbls := range seriesList {
+		pts, err := e.storage.Select(p.metric, lbls, sUnix, eUnix)
+		if err != nil || len(pts) == 0 {
+			continue
+		}
+		for t := start.Unix(); t <= end.Unix(); t += int64(stepSec) {
+			var val float64
+			var ok bool
+			if p.isRate {
+				var sub []*tstorage.DataPoint
+				for _, pt := range pts {
+					if pt.Timestamp <= t && pt.Timestamp >= t-p.winSec-int64(stepSec) {
+						sub = append(sub, pt)
+					}
+				}
+				val, ok = computeCounterRate(sub, t, p.winSec)
+				val *= p.mult
+			} else {
+				var latest *tstorage.DataPoint
+				for _, pt := range pts {
+					if pt.Timestamp <= t {
+						latest = pt
+					}
+				}
+				if latest != nil {
+					val = latest.Value * p.mult
+					ok = true
+				}
+			}
+			if ok {
+				bucketSums[t] += val
+				bucketCnts[t]++
+			}
+		}
+	}
+
+	var out []domain.TimePoint
+	for t := start.Unix(); t <= end.Unix(); t += int64(stepSec) {
+		cnt := bucketCnts[t]
+		if cnt == 0 {
+			continue
+		}
+		val := bucketSums[t]
+		if p.agg == "avg" {
+			val /= float64(cnt)
+		}
+		out = append(out, domain.TimePoint{Ts: t, Value: val})
+	}
+	return out, nil
+}

@@ -20,6 +20,7 @@ services:
       retries: 10
 
   victoriametrics:
+    profiles: ["external-tsdb"]
     image: victoriametrics/victoria-metrics:v1.110.0
     container_name: dcim-vm
     command:
@@ -36,6 +37,7 @@ services:
       retries: 10
 
   nats:
+    profiles: ["external-tsdb"]
     image: nats:2.10-alpine
     container_name: dcim-nats
     command: ["-js", "-m", "8222", "-sd", "/data"]
@@ -49,6 +51,35 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  # Default single-binary SiteWard engine (Built-in Embedded TSDB + SNMP/SSH Poller + LocalBus + Excel):
+  # Only requires PostgreSQL; zero external TSDB/NATS/Telegraf/Oxidized containers needed.
+  siteward:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+    container_name: siteward-server
+    environment:
+      NODE_ID: siteward-main
+      LISTEN_ADDR: ":8081"
+      DATABASE_URL: postgres://dcim:dcim_dev_password@postgres:5432/dcim?sslmode=disable
+      CATALOG_DIR: /app/catalog
+      TSDB_DIR: /app/data/tsdb
+      UPLOAD_DIR: /app/data/uploads
+      ENABLE_TELEMETRY: "true"
+      ENABLE_POLLER: "true"
+      ENABLE_SIMULATOR: "false"
+      SEED_DEMO: "true"
+      ENV: development
+      JWT_SECRET: ${JWT_SECRET:-dcim-dev-ha-secret-change-in-prod}
+      CLUSTER_PEER_SECRET: ${CLUSTER_PEER_SECRET:-dcim-peer-secret-change-in-prod}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - siteward_data:/app/data
+    ports:
+      - "8081:8081"
 
   # Multi-node HA Go control plane (enabled with: docker compose --profile ha up -d --build)
   dcim-node-1:
@@ -125,5 +156,6 @@ services:
 
 volumes:
   pg_data:
+  siteward_data:
   vm_data:
   nats_data:

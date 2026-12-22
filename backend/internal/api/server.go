@@ -13,6 +13,7 @@ import (
 
 	"dcim/internal/cluster"
 	"dcim/internal/domain"
+	"dcim/internal/poller"
 	"dcim/internal/profile"
 	"dcim/internal/simulator"
 	"dcim/internal/store"
@@ -20,11 +21,13 @@ import (
 )
 
 type Server struct {
-	pg             *store.PGStore
-	vm             *store.VMClient
-	bus            *store.Bus
-	cluster        *cluster.Manager
-	sim            *simulator.Engine
+	pg               *store.PGStore
+	vm               *store.VMClient
+	bus              *store.Bus
+	batch            *store.BatchIngestor
+	collector        *poller.Collector
+	cluster          *cluster.Manager
+	sim              *simulator.Engine
 	auth           *AuthManager
 	wsHub          *WSHub
 	catalogDir       string
@@ -81,6 +84,11 @@ func NewServer(pg *store.PGStore, vm *store.VMClient, bus *store.Bus, cm *cluste
 	return s
 }
 
+func (s *Server) SetRuntimeEngines(batch *store.BatchIngestor, collector *poller.Collector) {
+	s.batch = batch
+	s.collector = collector
+}
+
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-DCIM-Node", s.cluster.NodeID())
@@ -112,6 +120,7 @@ func (s *Server) routes() {
 	s.registerBackupRoutes()
 	s.registerEnhancementRoutes()
 	s.registerAssetAndSettingsRoutes()
+	s.registerIngestAndScaleRoutes()
 
 	// Public / internal health & auth
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)

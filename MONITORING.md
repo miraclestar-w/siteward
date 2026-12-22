@@ -1,25 +1,29 @@
-# SiteWard 可选监控、边缘采集与高可用手册（MONITORING）
+# SiteWard 内置时序存储、主动采控与高可用手册（MONITORING）
 
-> **模块定位与维护边界**：监控与仿真子系统定位为**可插拔证据底座**，已进入**功能冻结（Bugfix Only）**状态；职场治理主航道不依赖时序库运行。生产部署建议使用 `-tags nodemo` 编译服务端以剥离所有演示造数代码。
-
----
-
-## 1. 启用与优雅降级开关
-
-* `ENABLE_TELEMETRY=true`（需配合 `VM_URL` 与 `NATS_URL`）：启用实时流量曲线、机房温湿度/功耗映射、WebSocket 增量推送及边缘 Telegraf 配置推送。
-* `ENABLE_TELEMETRY=false`（默认极简模式）：仅需 PostgreSQL 16，自动隐藏仿真演练并降级实时速率查询为安全空集。
-* **演示数据隔离**：`backend/cmd/server/seed_demo.go` 与 `backend/internal/store/*seed*.go` 已全部标记 `//go:build !nodemo`；生产容器（`deploy/Dockerfile.backend`）构建时携带 `-tags nodemo`。
+> **单工程免外部组件架构**：高并发采集、时序写入、只读配置快照与实时事件推送已全部内嵌至 SiteWard 单一 Go 服务端进程中，**默认仅需 PostgreSQL 16 即可运行**，无需额外部署 VictoriaMetrics、NATS、Telegraf 或 Oxidized。
 
 ---
 
-## 2. 采集规范与 NAT 边缘推送
+## 1. 内置引擎开关与平滑切换
 
-* **64 位流量计数器**：所有 SNMP 交换机/路由器模板强制使用 `IF-MIB::ifHCInOctets` 与 `ifHCOutOctets`，规避千兆/万兆口 32 位计数器溢出翻转。
-* **安全脱敏与边缘认证**：下发给边缘采集器（Telegraf / SNMP Trapd）的配置文件在返回前通过 `MaskConfigSecrets` 自动遮蔽明文密钥，并通过 `X-Collector-Token` 对边缘心跳与拉取配置进行鉴权。
+* **`ENABLE_TELEMETRY=true`（默认开启，内置单机闭环）**：
+  * `VM_URL` 留空时，自动启动内置嵌入式 TSDB（`github.com/nakabonne/tstorage`，数据落盘于 `TSDB_DIR` / `data/tsdb`，2 小时分区 + WAL 缓冲），零外部进程消耗。
+  * `NATS_URL` 留空时，自动启用进程内 `LocalBus` 通配符事件分发，实时驱动前端 WebSocket。
+  * `ENABLE_POLLER=true`（需 Leader 租约）启动 16 并发原生 Go SNMPv2c/Trap 轮询池（`github.com/gosnmp/gosnmp`），并支持设备抽屉内触发基于 `golang.org/x/crypto/ssh` 的只读配置对比采集。
+* **`VM_URL` / `NATS_URL` 显式配置**：多机超大集群可通过 `docker compose --profile external-tsdb up` 外接 VictoriaMetrics 与 NATS，业务接口零修改。
+* **`ENABLE_TELEMETRY=false`**：纯 PG 治理降级模式。
+
+---
+
+## 2. 高并发写入保护与 PG16 分区归档
+
+* **高并发微批护盾（`BatchIngestor`）**：对 SNMP Trap、批量事件与专线分钟质量采样（`POST /api/v1/governance/adapters/telemetry-batch`）实行 250ms / 200 条微批攒批、窗内 `dedup_key` 消重与满队列丢弃保护，并通过 `pgx.Batch` 单往返落库（连接池默认上限 `PG_MAX_CONNS=32`）。
+* **PG16 声明式按月分区（`009_partition_and_scale.sql`）**：`events_archive` 与 `audit_logs_archive` 按 `occurred_at` 月度分区（`ensure_monthly_partitions(3)` 自动预建未来 3 个月分区），启动维护自动将超 30 天已恢复告警与超 90 天审计日志迁入历史分区表。
+* **64 位流量计数器与只读配置审计**：SNMP 模板强制优先使用 `IF-MIB::ifHCInOctets` 与 `ifHCOutOctets`；只读 SSH 仅执行 `display current-configuration` / `show running-config`，并在 `MaskConfigSecrets` 脱敏且校验和变化时才保存新版本。
 
 ---
 
 ## 3. 多节点高可用与主动互检
 
-* **Leader 租约与安全退位**：后台定时同步与告警引擎由 `cluster_leases` 租约保护；租约续期连续失败时触发自动降级（Step Down）回调，消除双主脑裂。
-* **10 秒内故障切换**：节点间基于 `PeerHealthProbe` 维持周期性心跳互检，并在 `node_offline` 时主动接管租约与事件推送。
+* **Leader 租约与安全退位**：后台采集器、仿真演练与告警引擎受 `cluster_leases` 租约保护；租约续期连续失败时触发自动降级（Step Down），消除双主脑裂。
+* **10 秒内故障切换**：节点间基于 `PeerHealthProbe` 维持周期性心跳互检，并在 `node_offline` 时主动接管租约。

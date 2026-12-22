@@ -558,15 +558,8 @@ type CircuitImportRow struct {
 	LastFailoverSec *float64
 }
 
-// ParseCircuitsCSV parses CSV lines: location_code,carrier,circuit_code,role,bandwidth_mbps,status,last_failover_sec
-func ParseCircuitsCSV(raw string) ([]CircuitImportRow, []string) {
-	r := csv.NewReader(strings.NewReader(strings.TrimSpace(raw)))
-	r.FieldsPerRecord = -1
-	r.TrimLeadingSpace = true
-	records, err := r.ReadAll()
-	if err != nil {
-		return nil, []string{"CSV 解析失败: " + err.Error()}
-	}
+// ParseCircuitRecords normalizes 2D tabular rows (CSV or Excel) into CircuitImportRow records.
+func ParseCircuitRecords(records [][]string) ([]CircuitImportRow, []string) {
 	var rows []CircuitImportRow
 	var errs []string
 	for idx, rec := range records {
@@ -617,9 +610,20 @@ func ParseCircuitsCSV(raw string) ([]CircuitImportRow, []string) {
 	return rows, errs
 }
 
-// ImportCircuitsCSV batch-upserts carrier circuits and external failover telemetry into PostgreSQL.
-func (s *PGStore) ImportCircuitsCSV(ctx context.Context, rawCSV string) (int, []string, error) {
-	parsed, errs := ParseCircuitsCSV(rawCSV)
+// ParseCircuitsCSV parses CSV lines: location_code,carrier,circuit_code,role,bandwidth_mbps,status,last_failover_sec
+func ParseCircuitsCSV(raw string) ([]CircuitImportRow, []string) {
+	r := csv.NewReader(strings.NewReader(strings.TrimSpace(raw)))
+	r.FieldsPerRecord = -1
+	r.TrimLeadingSpace = true
+	records, err := r.ReadAll()
+	if err != nil {
+		return nil, []string{"CSV 解析失败: " + err.Error()}
+	}
+	return ParseCircuitRecords(records)
+}
+
+// ImportCircuitRows upserts parsed circuit rows against PostgreSQL rooms matched by location code.
+func (s *PGStore) ImportCircuitRows(ctx context.Context, parsed []CircuitImportRow, errs []string) (int, []string, error) {
 	if len(parsed) == 0 {
 		return 0, errs, nil
 	}
@@ -661,6 +665,12 @@ func (s *PGStore) ImportCircuitsCSV(ctx context.Context, rawCSV string) (int, []
 		applied++
 	}
 	return applied, errs, nil
+}
+
+// ImportCircuitsCSV batch-upserts carrier circuits and external failover telemetry into PostgreSQL.
+func (s *PGStore) ImportCircuitsCSV(ctx context.Context, rawCSV string) (int, []string, error) {
+	parsed, errs := ParseCircuitsCSV(rawCSV)
+	return s.ImportCircuitRows(ctx, parsed, errs)
 }
 
 func (s *PGStore) ResolveRoomIDByCode(ctx context.Context, code string) (string, error) {

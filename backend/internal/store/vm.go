@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"dcim/internal/domain"
@@ -17,8 +18,10 @@ import (
 type VMClient struct {
 	baseURL string
 	http    *http.Client
+	tsdb    *EmbeddedTSDB
 }
 
+// NewVMClient connects to an external VictoriaMetrics server when baseURL is non-empty.
 func NewVMClient(baseURL string) *VMClient {
 	if baseURL == "" {
 		return nil
@@ -29,10 +32,41 @@ func NewVMClient(baseURL string) *VMClient {
 	}
 }
 
-func (v *VMClient) Enabled() bool { return v != nil && v.baseURL != "" }
+// NewMetricsClient returns external VictoriaMetrics if vmURL is set, otherwise opens built-in embedded tstorage TSDB.
+func NewMetricsClient(vmURL, tsdbDataDir string) (*VMClient, error) {
+	if strings.TrimSpace(vmURL) != "" {
+		return NewVMClient(vmURL), nil
+	}
+	db, err := NewEmbeddedTSDB(tsdbDataDir)
+	if err != nil {
+		return nil, err
+	}
+	return &VMClient{tsdb: db}, nil
+}
+
+func (v *VMClient) IsEmbedded() bool { return v != nil && v.tsdb != nil }
+
+func (v *VMClient) SeriesCount() int {
+	if v == nil || v.tsdb == nil {
+		return 0
+	}
+	return v.tsdb.SeriesCount()
+}
+
+func (v *VMClient) Close() error {
+	if v != nil && v.tsdb != nil {
+		return v.tsdb.Close()
+	}
+	return nil
+}
+
+func (v *VMClient) Enabled() bool { return v != nil && (v.baseURL != "" || v.tsdb != nil) }
 
 func (v *VMClient) Ping(ctx context.Context) error {
 	if !v.Enabled() {
+		return nil
+	}
+	if v.tsdb != nil {
 		return nil
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.baseURL+"/health", nil)
@@ -50,10 +84,13 @@ func (v *VMClient) Ping(ctx context.Context) error {
 	return nil
 }
 
-// ImportPrometheus pushes standard Prometheus text exposition lines into VictoriaMetrics.
+// ImportPrometheus pushes Prometheus exposition lines into embedded TSDB or remote VictoriaMetrics.
 func (v *VMClient) ImportPrometheus(ctx context.Context, lines string) error {
 	if !v.Enabled() {
 		return nil
+	}
+	if v.tsdb != nil {
+		return v.tsdb.ImportPrometheusLines(lines)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, v.baseURL+"/api/v1/import/prometheus", bytes.NewBufferString(lines))
 	if err != nil {
@@ -96,6 +133,9 @@ func (v *VMClient) QueryRange(ctx context.Context, promQL string, start, end tim
 	if !v.Enabled() {
 		return []domain.TimePoint{}, nil
 	}
+	if v.tsdb != nil {
+		return v.tsdb.QueryRange(promQL, start, end, stepSec)
+	}
 	u := fmt.Sprintf("%s/api/v1/query_range?query=%s&start=%d&end=%d&step=%ds",
 		v.baseURL, url.QueryEscape(promQL), start.Unix(), end.Unix(), stepSec)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
@@ -130,6 +170,9 @@ func (v *VMClient) QueryRange(ctx context.Context, promQL string, start, end tim
 func (v *VMClient) QueryInstantMap(ctx context.Context, promQL, labelKey string) (map[string]float64, error) {
 	if !v.Enabled() {
 		return map[string]float64{}, nil
+	}
+	if v.tsdb != nil {
+		return v.tsdb.QueryInstantMap(promQL, labelKey)
 	}
 	u := fmt.Sprintf("%s/api/v1/query?query=%s", v.baseURL, url.QueryEscape(promQL))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)

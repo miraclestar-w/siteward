@@ -73,11 +73,17 @@ export function SettingsPage({
   const [uVendorId, setUVendorId] = useState('')
   const [uScopes, setUScopes] = useState<string[]>([])
 
-  // Audit Logs + Full Backup/Restore
+  // Audit Logs + Runtime Telemetry + Full Backup/Restore
   const { data: auditData, refetch: refetchAudit } = useQuery({
     queryKey: ['system-audit-logs'],
     queryFn: api.auditLogs,
     enabled: canAudit && tab === 'audit',
+  })
+  const { data: runtimeData } = useQuery({
+    queryKey: ['telemetry-runtime'],
+    queryFn: api.telemetryRuntime,
+    enabled: canAudit && tab === 'audit',
+    refetchInterval: 10000,
   })
   const [backupBusy, setBackupBusy] = useState(false)
   const [backupRes, setBackupRes] = useState<BackupRestoreResult | null>(null)
@@ -613,6 +619,61 @@ export function SettingsPage({
             </div>
           </div>
 
+          {runtimeData && (
+            <div className="dcim-card p-5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold">内置采集与时序引擎运行状态（单进程免外部组件）</h2>
+                <span className="font-mono text-[11px]" style={{ color: 'var(--text-3)' }}>
+                  Node: {runtimeData.served_by}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono tabular-nums text-[11px]">
+                <div className="dcim-subcard p-3">
+                  <div style={{ color: 'var(--text-3)' }}>TSDB 时序引擎</div>
+                  <div className="font-semibold mt-1">
+                    {runtimeData.tsdb_mode === 'embedded_tstorage'
+                      ? '内置 tstorage'
+                      : runtimeData.tsdb_mode === 'external_vm'
+                        ? '外部 VictoriaMetrics'
+                        : '已关闭'}
+                  </div>
+                  <div className="mt-0.5" style={{ color: 'var(--text-3)' }}>
+                    索引序列: {runtimeData.tsdb_series_count}
+                  </div>
+                </div>
+                <div className="dcim-subcard p-3">
+                  <div style={{ color: 'var(--text-3)' }}>SNMP 轮询池</div>
+                  <div className="font-semibold mt-1">
+                    {runtimeData.poller?.enabled ? `${runtimeData.poller.worker_count} 并发 (${runtimeData.poller.interval_sec}s)` : '未启用'}
+                  </div>
+                  <div className="mt-0.5" style={{ color: 'var(--text-3)' }}>
+                    周期 {runtimeData.poller?.cycles_total ?? 0} · 样本 {runtimeData.poller?.samples_written ?? 0}
+                  </div>
+                </div>
+                <div className="dcim-subcard p-3">
+                  <div style={{ color: 'var(--text-3)' }}>PG 批量攒批保护</div>
+                  <div className="font-semibold mt-1">连接池上限 {runtimeData.batch_ingestor?.max_pool_conns ?? 32}</div>
+                  <div className="mt-0.5" style={{ color: 'var(--text-3)' }}>
+                    落盘 {runtimeData.batch_ingestor?.flushed_events ?? 0} · 窗内去重 {runtimeData.batch_ingestor?.deduped_in_batch ?? 0}
+                  </div>
+                </div>
+                <div className="dcim-subcard p-3">
+                  <div style={{ color: 'var(--text-3)' }}>事件广播总线</div>
+                  <div className="font-semibold mt-1">
+                    {runtimeData.pubsub_mode === 'local_bus'
+                      ? '内置 LocalBus'
+                      : runtimeData.pubsub_mode === 'external_nats'
+                        ? '外部 NATS'
+                        : '未启用'}
+                  </div>
+                  <div className="mt-0.5" style={{ color: 'var(--text-3)' }}>
+                    丢弃保护: {runtimeData.batch_ingestor?.dropped_overload ?? 0}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           {isAdmin && (
             <div className="dcim-card p-6 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -623,7 +684,10 @@ export function SettingsPage({
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <a href="/api/v1/system/backup/export.zip" className="sw-btn py-1.5 px-3">
+                  <a href="/api/v1/system/backup/export.xlsx" className="sw-btn py-1.5 px-3">
+                    导出多 Sheet Excel (.xlsx)
+                  </a>
+                  <a href="/api/v1/system/backup/export.zip" className="sw-btn-ghost py-1.5 px-3">
                     下载全量灾备包 (.zip)
                   </a>
                   <a href="/api/v1/system/backup/export.json" className="sw-btn-ghost py-1.5 px-3">

@@ -7,12 +7,14 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"dcim/internal/api"
 	"dcim/internal/cluster"
+	"dcim/internal/poller"
 	"dcim/internal/profile"
 	"dcim/internal/simulator"
 	"dcim/internal/store"
@@ -38,9 +40,17 @@ func main() {
 	enableTelemetry := envOr("ENABLE_TELEMETRY", "true") == "true"
 	vmURL := ""
 	natsURL := ""
+	tsdbDir := envOr("TSDB_DIR", filepath.Join("data", "tsdb"))
+	trapListenAddr := envOr("TRAP_LISTEN_ADDR", "")
+	enablePoller := enableTelemetry && envOr("ENABLE_POLLER", "true") == "true"
+	pollIntervalSec := 15
+	if v, convErr := strconv.Atoi(envOr("POLL_INTERVAL_SEC", "15")); convErr == nil && v >= 5 && v <= 300 {
+		pollIntervalSec = v
+	}
 	if enableTelemetry {
-		vmURL = envOr("VM_URL", "http://127.0.0.1:8428")
-		natsURL = envOr("NATS_URL", "nats://127.0.0.1:4222")
+		// Built-in embedded tstorage TSDB + in-process LocalBus are used by default when VM_URL / NATS_URL are empty.
+		vmURL = strings.TrimSpace(os.Getenv("VM_URL"))
+		natsURL = strings.TrimSpace(os.Getenv("NATS_URL"))
 	}
 	catalogDir := envOr("CATALOG_DIR", filepath.Join("..", "catalog"))
 	uploadDir := envOr("UPLOAD_DIR", filepath.Join("data", "uploads"))
@@ -84,9 +94,15 @@ func main() {
 		"006_governance_v2.sql",
 		"007_wiki_knowledge.sql",
 		"008_wiki_page_versions.sql",
+		"009_partition_and_scale.sql",
 	}
 	if err := pg.RunMigrations(ctx, migrationsDir, migFiles); err != nil {
 		log.Fatalf("[%s] %v", nodeID, err)
+	}
+	if evArch, auArch, maintErr := pg.RunScaleMaintenance(ctx); maintErr != nil {
+		log.Printf("[%s] scale maintenance warn: %v", nodeID, maintErr)
+	} else if evArch > 0 || auArch > 0 {
+		log.Printf("[%s] scale maintenance archived %d events and %d audit logs", nodeID, evArch, auArch)
 	}
 	profilesDir := filepath.Join(catalogDir, "profiles")
 	reg, err := profile.LoadDir(profilesDir)
@@ -100,20 +116,44 @@ func main() {
 		runDemoSeeds(ctx, pg, nodeID)
 	}
 
-	vm := store.NewVMClient(vmURL)
-	var bus *store.Bus
-	if natsURL != "" {
-		b, err := store.NewBus(natsURL)
-		if err != nil {
-			log.Printf("[%s] warning: nats unavailable (%v), continuing without pubsub", nodeID, err)
+	var vm *store.VMClient
+	if enableTelemetry {
+		var tsdbErr error
+		vm, tsdbErr = store.NewMetricsClient(vmURL, tsdbDir)
+		if tsdbErr != nil {
+			log.Printf("[%s] warning: metrics store init failed (%v), continuing degraded", nodeID, tsdbErr)
 		} else {
-			bus = b
-			defer bus.Close()
+			defer func() { _ = vm.Close() }()
 		}
+	}
+
+	var bus *store.Bus
+	if enableTelemetry {
+		if natsURL != "" {
+			b, err := store.NewBus(natsURL)
+			if err != nil {
+				log.Printf("[%s] warning: external nats unavailable (%v), falling back to embedded LocalBus", nodeID, err)
+				bus = store.NewLocalBus()
+			} else {
+				bus = b
+			}
+		} else {
+			bus = store.NewLocalBus()
+		}
+		defer bus.Close()
 	}
 
 	cm := cluster.NewManager(nodeID, advertiseURL, peerURLs, peerSecret, pg, vm, bus)
 	go cm.Start(ctx)
+
+	batch := store.NewBatchIngestor(pg, bus, nodeID)
+	defer batch.Close()
+
+	var collector *poller.Collector
+	if enablePoller {
+		collector = poller.NewCollector(pg, vm, bus, batch, cm, pollIntervalSec, trapListenAddr)
+		go collector.Start(ctx)
+	}
 
 	sim := simulator.NewEngine(pg, vm, bus, cm, webhookURL)
 	if enableSim {
@@ -122,6 +162,7 @@ func main() {
 
 	auth := api.NewAuthManager(jwtSecret, peerSecret)
 	srv := api.NewServer(pg, vm, bus, cm, sim, auth, catalogDir, uploadDir, enableSim, enableTelemetry, allowedOrigins)
+	srv.SetRuntimeEngines(batch, collector)
 
 	httpSrv := &http.Server{
 		Addr:              listenAddr,

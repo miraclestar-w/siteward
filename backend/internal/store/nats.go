@@ -3,13 +3,29 @@ package store
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/nats-io/nats.go"
 )
 
+type localSub struct {
+	prefix string
+	exact  string
+	fn     func(raw []byte)
+}
+
+type BusSubscription struct {
+	natsSub *nats.Subscription
+}
+
+// Bus provides unified PubSub messaging backed either by external NATS or an embedded in-process Go broker.
 type Bus struct {
-	conn *nats.Conn
+	conn     *nats.Conn
+	embedded bool
+	mu       sync.RWMutex
+	subs     []localSub
 }
 
 type BusMessage struct {
@@ -20,6 +36,9 @@ type BusMessage struct {
 }
 
 func NewBus(natsURL string) (*Bus, error) {
+	if strings.TrimSpace(natsURL) == "" {
+		return NewLocalBus(), nil
+	}
 	nc, err := nats.Connect(natsURL,
 		nats.MaxReconnects(-1),
 		nats.ReconnectWait(2*time.Second),
@@ -31,18 +50,39 @@ func NewBus(natsURL string) (*Bus, error) {
 	return &Bus{conn: nc}, nil
 }
 
+// NewLocalBus starts an in-process non-blocking PubSub hub requiring zero external NATS daemon.
+func NewLocalBus() *Bus {
+	return &Bus{embedded: true}
+}
+
+func (b *Bus) IsEmbedded() bool {
+	return b != nil && b.embedded
+}
+
 func (b *Bus) Close() {
-	if b != nil && b.conn != nil {
+	if b == nil {
+		return
+	}
+	if b.conn != nil {
 		b.conn.Close()
 	}
+	b.mu.Lock()
+	b.subs = nil
+	b.mu.Unlock()
 }
 
 func (b *Bus) Healthy() bool {
-	return b != nil && b.conn != nil && b.conn.IsConnected()
+	if b == nil {
+		return false
+	}
+	if b.embedded {
+		return true
+	}
+	return b.conn != nil && b.conn.IsConnected()
 }
 
 func (b *Bus) Publish(subject string, msg BusMessage) error {
-	if b == nil || b.conn == nil {
+	if b == nil {
 		return nil
 	}
 	if msg.Ts == 0 {
@@ -52,14 +92,54 @@ func (b *Bus) Publish(subject string, msg BusMessage) error {
 	if err != nil {
 		return err
 	}
-	return b.conn.Publish(subject, raw)
+	if b.conn != nil {
+		return b.conn.Publish(subject, raw)
+	}
+	if !b.embedded {
+		return nil
+	}
+
+	b.mu.RLock()
+	targets := make([]func([]byte), 0, len(b.subs))
+	for _, s := range b.subs {
+		if (s.prefix != "" && strings.HasPrefix(subject, s.prefix)) || s.exact == subject || s.exact == ">" {
+			targets = append(targets, s.fn)
+		}
+	}
+	b.mu.RUnlock()
+
+	for _, fn := range targets {
+		fn(raw)
+	}
+	return nil
 }
 
-func (b *Bus) Subscribe(subject string, handler func(raw []byte)) (*nats.Subscription, error) {
-	if b == nil || b.conn == nil {
-		return nil, fmt.Errorf("nats not connected")
+func (b *Bus) Subscribe(subject string, handler func(raw []byte)) (*BusSubscription, error) {
+	if b == nil {
+		return nil, fmt.Errorf("bus nil")
 	}
-	return b.conn.Subscribe(subject, func(m *nats.Msg) {
-		handler(m.Data)
-	})
+	if b.conn != nil {
+		ns, err := b.conn.Subscribe(subject, func(m *nats.Msg) {
+			handler(m.Data)
+		})
+		if err != nil {
+			return nil, err
+		}
+		return &BusSubscription{natsSub: ns}, nil
+	}
+	if !b.embedded {
+		return nil, fmt.Errorf("bus disabled")
+	}
+	sub := localSub{fn: handler}
+	if strings.HasSuffix(subject, ".>") {
+		sub.prefix = strings.TrimSuffix(subject, ">")
+	} else if strings.HasSuffix(subject, ">") {
+		sub.prefix = strings.TrimSuffix(subject, ">")
+	} else {
+		sub.exact = subject
+	}
+	b.mu.Lock()
+	b.subs = append(b.subs, sub)
+	b.mu.Unlock()
+	return &BusSubscription{}, nil
 }

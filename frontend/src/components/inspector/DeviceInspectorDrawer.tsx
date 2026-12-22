@@ -42,6 +42,8 @@ export function DeviceInspectorDrawer({
   const [copiedKey, setCopiedKey] = useState('')
   const [stackCfgOpen, setStackCfgOpen] = useState(false)
   const [customAttrsOpen, setCustomAttrsOpen] = useState(false)
+  const [collectBusy, setCollectBusy] = useState(false)
+  const [collectMsg, setCollectMsg] = useState('')
 
   // Single BFF request for device + live interfaces + configs + recent events
   const { data, isLoading } = useQuery({
@@ -1401,16 +1403,44 @@ export function DeviceInspectorDrawer({
                     </button>
                   )}
                 </div>
-                {cfgSubTab === 'telegraf' && telegrafData?.telegraf_toml && (
-                  <button
-                    onClick={() => copyText('toml', telegrafData.telegraf_toml)}
-                    className="sw-btn-ghost py-1 px-2 inline-flex items-center gap-1"
-                  >
-                    {copiedKey === 'toml' ? <Check size={11} className="text-emerald-400" /> : <Copy size={11} />}
-                    <span>复制配置</span>
-                  </button>
-                )}
+                <div className="flex items-center gap-1.5">
+                  {canEdit && dev?.mgmt_ip && (
+                    <button
+                      disabled={collectBusy}
+                      onClick={async () => {
+                        setCollectBusy(true)
+                        setCollectMsg('')
+                        try {
+                          const res = await api.collectDeviceConfig(deviceId)
+                          setCollectMsg(res.changed ? '已采集并保存新版本快照' : '配置无变更（仅核对校验和）')
+                          void qc.invalidateQueries({ queryKey: ['device-view', deviceId] })
+                        } catch (err) {
+                          setCollectMsg(err instanceof Error ? err.message : 'SSH 只读采集失败')
+                        } finally {
+                          setCollectBusy(false)
+                        }
+                      }}
+                      className="sw-btn-ghost py-1 px-2"
+                    >
+                      {collectBusy ? '采集中...' : 'SSH 只读抓配置'}
+                    </button>
+                  )}
+                  {cfgSubTab === 'telegraf' && telegrafData?.telegraf_toml && (
+                    <button
+                      onClick={() => copyText('toml', telegrafData.telegraf_toml)}
+                      className="sw-btn-ghost py-1 px-2 inline-flex items-center gap-1"
+                    >
+                      {copiedKey === 'toml' ? <Check size={11} className="text-emerald-400" /> : <Copy size={11} />}
+                      <span>复制配置</span>
+                    </button>
+                  )}
+                </div>
               </div>
+              {collectMsg && (
+                <div className="dcim-subcard px-3 py-1.5 font-mono text-[11px]" style={{ color: 'var(--text-2)' }}>
+                  {collectMsg}
+                </div>
+              )}
 
               {cfgSubTab === 'diff' && (
                 latestCfg ? (

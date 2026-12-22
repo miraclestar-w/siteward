@@ -34,24 +34,24 @@
 
 ## 快速启动
 
-### 模式一：极简职场治理模式（仅 PostgreSQL 16 + Go，零监控运维负担）
+### 模式一：单进程全内置模式（仅需 PostgreSQL 16，免额外 TSDB/NATS/Telegraf/Oxidized）
 
 ```bash
 # 1. 启动 PostgreSQL 16
 make up-pg
 
-# 2. 启动纯 PG 治理后端（自动执行 001~007 迁移；生产编译可加 -tags nodemo 剥离演示数据）
-make dev-gov
+# 2. 启动内置 TSDB (tstorage) + SNMP/SSH 采集池 + PG 微批保护的 SiteWard 服务端
+cd backend && SEED_DEMO=true ENABLE_TELEMETRY=true ENABLE_POLLER=true go run ./cmd/server
 
 # 3. 启动前端开发服务（工作台: http://localhost:5173/ ，系统门户: http://localhost:5173/welcome）
 make dev-frontend
 ```
 
-### 模式二：全量实时监控 + 双节点 HA 互检模式
+### 模式二：外接 VictoriaMetrics + NATS + 双节点 HA 互检集群
 
 ```bash
-# 1. 一键拉起 PG16 + VictoriaMetrics + NATS + 双节点 Go HA 集群 + Nginx(:8080)
-make up-ha
+# 1. 拉起 PG16 + VictoriaMetrics + NATS + 双节点 Go HA 集群 + Nginx(:8080)
+cd deploy && docker compose --profile external-tsdb --profile ha up -d --build
 
 # 2. 启动前端（代理至 http://127.0.0.1:8080）
 cd frontend && npm run dev

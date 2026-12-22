@@ -33,6 +33,7 @@ import type {
   Rectification,
   RoomViewPayload,
   SyncJobRun,
+  TelemetryRuntimeStatus,
   TelemetrySeries,
   UserAccount,
   Vendor,
@@ -422,6 +423,23 @@ export const api = {
     })
     if (!resp.ok) throw new Error(await resp.text())
     return (await resp.json()) as BackupRestoreResult
+  },
+  telemetryRuntime: () => request<TelemetryRuntimeStatus>('/api/v1/system/telemetry-runtime'),
+  collectDeviceConfig: (deviceId: string, ssh?: { ssh_user?: string; ssh_password?: string }) =>
+    request<{ snapshot: ConfigSnapshot; changed: boolean }>(
+      `/api/v1/devices/${encodeURIComponent(deviceId)}/collect-config`,
+      { method: 'POST', body: JSON.stringify(ssh ?? {}) },
+    ),
+  importExcelFile: async (file: File) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    const resp = await fetch('/api/v1/governance/adapters/excel-import', {
+      method: 'POST',
+      credentials: 'include',
+      body: fd,
+    })
+    if (!resp.ok) throw new Error(await resp.text())
+    return (await resp.json()) as { applied: number; warnings?: string[] }
   },
 }
 

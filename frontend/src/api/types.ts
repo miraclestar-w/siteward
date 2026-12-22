@@ -764,3 +764,29 @@ export interface BackupRestoreResult {
   imported_rows: Record<string, number>
   total_applied: number
 }
+
+export interface TelemetryRuntimeStatus {
+  telemetry_enabled: boolean
+  tsdb_mode: 'embedded_tstorage' | 'external_vm' | 'disabled'
+  tsdb_series_count: number
+  pubsub_mode: 'local_bus' | 'external_nats' | 'disabled'
+  poller?: {
+    enabled: boolean
+    interval_sec: number
+    worker_count: number
+    trap_addr: string
+    cycles_total: number
+    samples_written: number
+    traps_received: number
+    last_cycle_at?: string
+  } | null
+  batch_ingestor?: {
+    queued_events: number
+    flushed_events: number
+    deduped_in_batch: number
+    dropped_overload: number
+    flushed_isp: number
+    max_pool_conns: number
+  } | null
+  served_by: string
+}
