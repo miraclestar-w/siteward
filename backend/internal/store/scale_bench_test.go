@@ -86,3 +86,41 @@ func BenchmarkRenderExcelWorkbook6Sheets(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkEmbeddedTSDBQueryRange720Steps(b *testing.B) {
+	dir := b.TempDir()
+	db, err := NewEmbeddedTSDB(dir)
+	if err != nil {
+		b.Fatalf("open tsdb: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	baseTs := int64(1700000000)
+	// Seed 2,000 samples across 10 interfaces (200 points each @ 15s intervals -> 50 minutes)
+	var rows []tstorage.Row
+	for s := 0; s < 10; s++ {
+		for k := 0; k < 200; k++ {
+			rows = append(rows, tstorage.Row{
+				Metric: "dcim_if_in_octets_total",
+				Labels: []tstorage.Label{
+					{Name: "device_id", Value: "dev-bench"},
+					{Name: "if_name", Value: fmt.Sprintf("25GE1/0/%d", s+1)},
+				},
+				DataPoint: tstorage.DataPoint{Timestamp: baseTs + int64(k*15), Value: float64(1000000 + k*125000)},
+			})
+		}
+	}
+	if err := db.InsertRows(rows); err != nil {
+		b.Fatalf("seed tsdb: %v", err)
+	}
+	start := time.Unix(baseTs+60, 0)
+	end := time.Unix(baseTs+60+719*5, 0) // 720 buckets @ 5s step
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		pts, err := db.QueryRange(`sum(rate(dcim_if_in_octets_total{device_id="dev-bench"}[30s])) * 8 / 1e6`, start, end, 5)
+		if err != nil || len(pts) == 0 {
+			b.Fatalf("query range failed: err=%v len=%d", err, len(pts))
+		}
+	}
+}

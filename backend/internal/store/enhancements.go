@@ -695,7 +695,7 @@ func (s *PGStore) ListPrinters(ctx context.Context, scope *domain.ScopeFilter) (
 	return out, rows.Err()
 }
 
-var secretCfgRegex = regexp.MustCompile(`(?i)((?:password|cipher|community|pre-shared-key|secret|auth-key|priv-key)\s+(?:cipher|simple|plain|md5|sha)?\s*)([^\s\r\n]+)`)
+var secretCfgRegex = regexp.MustCompile(`(?i)((?:password|cipher|community|pre-shared-key|secret|auth-key|priv-key)\s+(?:(?:read|write|cipher|simple|plain|md5|sha|[0-9])\s+)*)([^\s\r\n]+)`)
 
 // MaskConfigSecrets redacts passwords, SNMP communities, and pre-shared keys from pushed device configs.
 func MaskConfigSecrets(raw string) string {

@@ -838,11 +838,17 @@ func (s *PGStore) CreateInspection(ctx context.Context, ins *domain.Inspection) 
 	return nil
 }
 
-// UpdateInspectionItem enforces parent inspection lock, prevents cross-inspection IDOR,
-// and uses pointer fields so omitted inputs never overwrite measured_value/notes/scanned_code.
+// UpdateInspectionItem enforces parent inspection FOR SHARE lock against concurrent CompleteInspection,
+// prevents cross-inspection IDOR, and uses pointer fields so omitted inputs preserve existing values.
 func (s *PGStore) UpdateInspectionItem(ctx context.Context, inspectionID, itemID string, patch domain.InspectionItemPatch) error {
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
 	var parentStatus string
-	if err := s.Pool.QueryRow(ctx, `SELECT status FROM inspections WHERE id = $1`, inspectionID).Scan(&parentStatus); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT status FROM inspections WHERE id = $1 FOR SHARE`, inspectionID).Scan(&parentStatus); err != nil {
 		return fmt.Errorf("inspection not found")
 	}
 	if parentStatus == "completed" {
@@ -852,7 +858,7 @@ func (s *PGStore) UpdateInspectionItem(ctx context.Context, inspectionID, itemID
 	if patch.PhotoURLs != nil {
 		photosJSON, _ = json.Marshal(*patch.PhotoURLs)
 	}
-	tag, err := s.Pool.Exec(ctx, `
+	tag, err := tx.Exec(ctx, `
 		UPDATE inspection_items
 		SET result = COALESCE(NULLIF($3,''), result),
 		    measured_value = COALESCE($4, measured_value),
@@ -868,7 +874,7 @@ func (s *PGStore) UpdateInspectionItem(ctx context.Context, inspectionID, itemID
 	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("inspection item not found in this inspection")
 	}
-	return nil
+	return tx.Commit(ctx)
 }
 
 // CompleteInspection enforces completion preconditions (no pending items; required photos present),

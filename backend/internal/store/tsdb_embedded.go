@@ -558,6 +558,15 @@ func (e *EmbeddedTSDB) QueryInstantMap(expr, labelKey string) (map[string]float6
 	return evalMetric(p.metric), nil
 }
 
+func ensureSortedPoints(pts []*tstorage.DataPoint) {
+	for i := 1; i < len(pts); i++ {
+		if pts[i].Timestamp < pts[i-1].Timestamp {
+			sort.Slice(pts, func(a, b int) bool { return pts[a].Timestamp < pts[b].Timestamp })
+			return
+		}
+	}
+}
+
 func (e *EmbeddedTSDB) QueryRange(expr string, start, end time.Time, stepSec int) ([]domain.TimePoint, error) {
 	if e == nil {
 		return []domain.TimePoint{}, nil
@@ -565,65 +574,71 @@ func (e *EmbeddedTSDB) QueryRange(expr string, start, end time.Time, stepSec int
 	if stepSec <= 0 {
 		stepSec = 60
 	}
+	sTs := start.Unix()
+	eTs := end.Unix()
+	if eTs < sTs {
+		return []domain.TimePoint{}, nil
+	}
+	nSteps := int((eTs-sTs)/int64(stepSec)) + 1
+
 	p := parsePromExpr(expr)
-	sUnix := start.Unix() - p.winSec
-	eUnix := end.Unix() + 1
+	sUnix := sTs - p.winSec - int64(stepSec)
+	eUnix := eTs + 1
 
 	seriesList := e.matchingSeries(p.metric, p.filters)
 	if len(seriesList) == 0 {
 		return []domain.TimePoint{}, nil
 	}
 
-	bucketSums := make(map[int64]float64)
-	bucketCnts := make(map[int64]int)
+	// Pre-allocated flat accumulator arrays eliminate per-step map hashing and slice allocations: O(T + N).
+	bucketSums := make([]float64, nSteps)
+	bucketCnts := make([]int, nSteps)
 
 	for _, lbls := range seriesList {
 		pts, err := e.storage.Select(p.metric, lbls, sUnix, eUnix)
 		if err != nil || len(pts) == 0 {
 			continue
 		}
-		for t := start.Unix(); t <= end.Unix(); t += int64(stepSec) {
+		ensureSortedPoints(pts)
+		left, right := 0, 0
+		nPts := len(pts)
+
+		for idx := 0; idx < nSteps; idx++ {
+			t := sTs + int64(idx)*int64(stepSec)
+			for right < nPts && pts[right].Timestamp <= t {
+				right++
+			}
 			var val float64
 			var ok bool
 			if p.isRate {
-				var sub []*tstorage.DataPoint
-				for _, pt := range pts {
-					if pt.Timestamp <= t && pt.Timestamp >= t-p.winSec-int64(stepSec) {
-						sub = append(sub, pt)
-					}
+				winFloor := t - p.winSec - int64(stepSec)
+				for left < right && pts[left].Timestamp < winFloor {
+					left++
 				}
-				val, ok = computeCounterRate(sub, t, p.winSec)
+				val, ok = computeCounterRate(pts[left:right], t, p.winSec)
 				val *= p.mult
-			} else {
-				var latest *tstorage.DataPoint
-				for _, pt := range pts {
-					if pt.Timestamp <= t {
-						latest = pt
-					}
-				}
-				if latest != nil {
-					val = latest.Value * p.mult
-					ok = true
-				}
+			} else if right > 0 {
+				val = pts[right-1].Value * p.mult
+				ok = true
 			}
 			if ok {
-				bucketSums[t] += val
-				bucketCnts[t]++
+				bucketSums[idx] += val
+				bucketCnts[idx]++
 			}
 		}
 	}
 
-	var out []domain.TimePoint
-	for t := start.Unix(); t <= end.Unix(); t += int64(stepSec) {
-		cnt := bucketCnts[t]
+	out := make([]domain.TimePoint, 0, nSteps)
+	for idx := 0; idx < nSteps; idx++ {
+		cnt := bucketCnts[idx]
 		if cnt == 0 {
 			continue
 		}
-		val := bucketSums[t]
+		val := bucketSums[idx]
 		if p.agg == "avg" {
 			val /= float64(cnt)
 		}
-		out = append(out, domain.TimePoint{Ts: t, Value: val})
+		out = append(out, domain.TimePoint{Ts: sTs + int64(idx)*int64(stepSec), Value: val})
 	}
 	return out, nil
 }

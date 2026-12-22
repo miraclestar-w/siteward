@@ -45,9 +45,10 @@ type Manager struct {
 	bus          *store.Bus
 	httpClient   *http.Client
 
-	isLeader        atomic.Bool
-	term            atomic.Int64
-	leaseDeadlineNs atomic.Int64
+	isLeader          atomic.Bool
+	term              atomic.Int64
+	leaseDeadlineNs   atomic.Int64
+	leaseMonoDeadline atomic.Int64
 
 	mu          sync.Mutex
 	failStreaks map[string]int
@@ -79,17 +80,24 @@ func (m *Manager) NodeID() string    { return m.nodeID }
 func (m *Manager) PeerSecret() string { return m.peerSecret }
 func (m *Manager) Term() int64       { return m.term.Load() }
 
-// IsLeader enforces local leaseDeadline with safety margin to prevent split-brain when PG is unreachable.
+// IsLeader enforces both monotonic local leaseMonoDeadline (immune to NTP jumps) and wall leaseDeadlineNs with safety margin.
 func (m *Manager) IsLeader() bool {
 	if !m.isLeader.Load() {
 		return false
 	}
-	deadline := time.Unix(0, m.leaseDeadlineNs.Load())
-	if time.Now().Add(LeaseSafetyMargin).After(deadline) {
-		m.isLeader.Store(false)
-		return false
+	if mono := m.leaseMonoDeadline.Load(); mono > 0 && !m.startedAt.IsZero() {
+		if time.Since(m.startedAt)+LeaseSafetyMargin > time.Duration(mono) {
+			m.isLeader.Store(false)
+			return false
+		}
 	}
-	return true
+	if wall := m.leaseDeadlineNs.Load(); wall > 0 {
+		if time.Now().Add(LeaseSafetyMargin).After(time.Unix(0, wall)) {
+			m.isLeader.Store(false)
+			return false
+		}
+	}
+	return m.leaseDeadlineNs.Load() > 0 || m.leaseMonoDeadline.Load() > 0
 }
 
 func (m *Manager) SelfHealth(ctx context.Context) PeerHealthPayload {
@@ -127,23 +135,28 @@ func (m *Manager) Start(ctx context.Context) {
 }
 
 func (m *Manager) tick(ctx context.Context) {
-	// 1. Leader election / lease renewal with strict step-down on error or expired deadline
+	// 1. Leader election / lease renewal with strict step-down on error or expired monotonic deadline
 	wasLeader := m.IsLeader()
 	attemptStart := time.Now()
+	attemptOffset := time.Since(m.startedAt)
 	won, term, _, err := m.pg.TryAcquireOrRenewLease(ctx, LeaderLeaseKey, m.nodeID, LeaseTTL)
 	if err != nil {
 		// Step down immediately if lease cannot be renewed before safety margin
-		if wasLeader && time.Now().Add(LeaseSafetyMargin).After(time.Unix(0, m.leaseDeadlineNs.Load())) {
+		expiredMono := m.leaseMonoDeadline.Load() > 0 && time.Since(m.startedAt)+LeaseSafetyMargin > time.Duration(m.leaseMonoDeadline.Load())
+		expiredWall := time.Now().Add(LeaseSafetyMargin).After(time.Unix(0, m.leaseDeadlineNs.Load()))
+		if wasLeader && (expiredMono || expiredWall) {
 			log.Printf("[cluster] node %s stepping down from LEADER (lease renewal error: %v)", m.nodeID, err)
 			m.isLeader.Store(false)
 		}
 	} else {
 		if won {
 			m.leaseDeadlineNs.Store(attemptStart.Add(LeaseTTL).UnixNano())
+			m.leaseMonoDeadline.Store(int64(attemptOffset + LeaseTTL))
 			m.isLeader.Store(true)
 		} else {
 			m.isLeader.Store(false)
 			m.leaseDeadlineNs.Store(0)
+			m.leaseMonoDeadline.Store(0)
 		}
 		prevTerm := m.term.Swap(term)
 		if won && !wasLeader {

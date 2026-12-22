@@ -869,25 +869,34 @@ func MaskSecrets(cfg domain.JSONMap) {
 	maskMapAny(cfg)
 }
 
+func maskAny(v any) {
+	switch nested := v.(type) {
+	case map[string]any:
+		maskMapAny(nested)
+	case domain.JSONMap:
+		maskMapAny(nested)
+	case []any:
+		for _, elem := range nested {
+			maskAny(elem)
+		}
+	}
+}
+
 func maskMapAny(m map[string]any) {
 	for k, v := range m {
 		if isSensitiveKey(k) {
 			m[k] = "******"
 			continue
 		}
-		switch nested := v.(type) {
-		case map[string]any:
-			maskMapAny(nested)
-		case domain.JSONMap:
-			maskMapAny(nested)
-		}
+		maskAny(v)
 	}
 }
 
 func isSensitiveKey(k string) bool {
-	switch k {
-	case "community", "auth_pass", "priv_pass", "password", "ssh_password", "token", "secret", "api_key":
+	low := strings.ToLower(strings.TrimSpace(k))
+	switch low {
+	case "community", "auth_pass", "priv_pass", "password", "ssh_password", "token", "secret", "api_key", "machine_token", "webhook_secret":
 		return true
 	}
-	return false
+	return strings.Contains(low, "password") || strings.Contains(low, "secret")
 }

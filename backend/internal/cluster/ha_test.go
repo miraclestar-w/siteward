@@ -38,4 +38,13 @@ func TestLeaderAutoStepsDownBeforeLeaseExpiry(t *testing.T) {
 	if m.IsLeader() {
 		t.Fatal("expected IsLeader=false when inside safety margin before expiry")
 	}
+
+	// Monotonic deadline step-down MUST fire even if wall-clock deadline appears 10s in future (simulating NTP backward jump)
+	m2 := &Manager{startedAt: time.Now().Add(-10 * time.Second)}
+	m2.isLeader.Store(true)
+	m2.leaseDeadlineNs.Store(time.Now().Add(10 * time.Second).UnixNano())
+	m2.leaseMonoDeadline.Store(int64(10*time.Second + 500*time.Millisecond))
+	if m2.IsLeader() {
+		t.Fatal("expected monotonic lease deadline to force step-down even when wall clock stepped backward")
+	}
 }

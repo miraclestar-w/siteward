@@ -22,6 +22,8 @@
 | 文档 | 内容说明 |
 | :--- | :--- |
 | [GOVERNANCE.md](./GOVERNANCE.md) | **主航道手册**：职场级风险聚合、可审计月度飞检计划、整改状态机、Wiki 知识库同步与不可变月报 |
+| [FLY_INSPECTION_GUIDE.md](./FLY_INSPECTION_GUIDE.md) | **飞检 SOP 与测试脚本**：6 步现场飞检操作指引、Windows/macOS 现场网络测试脚本及工程验收脚本 |
+| [AUDIT_AND_PROOFS.md](./AUDIT_AND_PROOFS.md) | **代码审计与不变量报告**：性能重构实测、基于属性的测试（PBT）、形式化不变量证明与反例修复 |
 | [PORTFOLIO_PITCH.md](./PORTFOLIO_PITCH.md) | **面试展示套件**：面向招聘方的一页核心说明、4 条防走过场设计亮点与 3 分钟演示路线 |
 | [docs/showcase/siteward_portfolio.html](./docs/showcase/siteward_portfolio.html) | **可打印 PDF 展示页**：包含 4 张实拍系统截图的单页作品集概览（浏览器 `Cmd+P` 存 PDF） |
 | [MONITORING.md](./MONITORING.md) | **可选监控手册**：`ENABLE_TELEMETRY=false` 降级模式、64 位 SNMP 采集、边缘认证与多节点 HA |
