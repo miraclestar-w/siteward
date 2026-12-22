@@ -3,8 +3,11 @@ package store
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
+	"os"
 	"testing"
+	"time"
 )
 
 func TestParseBackupPayloadValidationAndZIPExtraction(t *testing.T) {
@@ -51,5 +54,45 @@ func TestParseBackupPayloadValidationAndZIPExtraction(t *testing.T) {
 	badBytes, _ := json.Marshal(bundle)
 	if _, err := ParseBackupPayload(badBytes); err == nil {
 		t.Fatalf("expected checksum mismatch error on tampered backup")
+	}
+}
+
+func TestLivePostgreSQLBackupAndRestoreRoundtrip(t *testing.T) {
+	dsn := os.Getenv("PG_DSN")
+	if dsn == "" {
+		dsn = "postgres://dcim:dcim@127.0.0.1:5432/dcim?sslmode=disable"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	pg, err := NewPGStore(ctx, dsn)
+	if err != nil {
+		t.Skipf("live postgres unavailable (%v), skipping roundtrip test", err)
+		return
+	}
+	defer pg.Close()
+
+	// 1. Export JSON bundle
+	bundle, err := pg.ExportFullBackup(ctx, "test-runner")
+	if err != nil {
+		t.Fatalf("ExportFullBackup failed: %v", err)
+	}
+	if bundle.Counts["locations"] == 0 || bundle.Counts["devices"] == 0 {
+		t.Fatalf("expected non-empty locations and devices in backup, got %+v", bundle.Counts)
+	}
+
+	// 2. Build Full ZIP bundle (manifest + CSVs + Wiki MD)
+	zipBytes, err := pg.BuildFullBackupZIPBytes(ctx, "test-runner", false)
+	if err != nil {
+		t.Fatalf("BuildFullBackupZIPBytes failed: %v", err)
+	}
+
+	// 3. Safe idempotent restore from ZIP bundle
+	res, err := pg.RestoreBackupBundle(ctx, zipBytes, "test-runner")
+	if err != nil {
+		t.Fatalf("RestoreBackupBundle failed: %v", err)
+	}
+	if res.TotalApplied == 0 {
+		t.Fatalf("expected >0 upserted rows during roundtrip restore, got 0")
 	}
 }

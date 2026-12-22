@@ -40,7 +40,7 @@ var backupTablesSpec = []tableExportSpec{
 	{"vendors", `SELECT id, code, name, service_type, contact_name, contact_phone, sla_hours, attrs, created_at FROM vendors ORDER BY code`},
 	{"racks", `SELECT id, room_id, code, name, u_height, width_mm, depth_mm, rated_power_w, pos_x, pos_y, pos_z, rotation_deg, attrs FROM racks ORDER BY code`},
 	{"devices", `SELECT d.id, d.room_id, d.rack_id, d.u_position, d.mount_face, d.room_pos_x, d.room_pos_y, d.profile_id, dp.slug AS profile_slug, d.collector_id, d.name, d.asset_tag, d.serial_number, d.mgmt_ip, d.status, d.version, d.attrs, d.created_at, d.updated_at FROM devices d LEFT JOIN device_profiles dp ON dp.id = d.profile_id ORDER BY d.name`},
-	{"interfaces", `SELECT id, device_id, name, if_index, speed_mbps, port_type, admin_status, oper_status, description, peer_device_id, peer_port_name, attrs FROM interfaces ORDER BY device_id, name`},
+	{"interfaces", `SELECT id, device_id, name, if_index, port_category, speed_mbps, admin_status, oper_status, mac_address, ip_addresses, vlan_info, description, peer_interface_id, peer_label, cable_type, cable_color, attrs FROM interfaces ORDER BY device_id, name`},
 	{"circuits", `SELECT id, location_id, vendor_id, carrier, circuit_code, role, bandwidth_mbps, gateway_device_id, gateway_interface, contract_expire, last_failover_sec, last_failover_tested, status, attrs, created_at FROM circuits ORDER BY circuit_code`},
 	{"workplace_zones", `SELECT id, location_id, name, workstation_count, ups_device_id, target_runtime_min, actual_runtime_min, attrs FROM workplace_zones ORDER BY name`},
 	{"checklist_templates", `SELECT id, code, name, category, version, status, description, items, created_by, approved_by, approved_at, created_at FROM checklist_templates ORDER BY code, version`},
@@ -54,7 +54,7 @@ var backupTablesSpec = []tableExportSpec{
 	{"wiki_sync_pages", `SELECT doc_key, section, title, content_hash, markdown, external_url, current_version, last_synced_at, synced_by FROM wiki_sync_pages ORDER BY doc_key`},
 	{"wiki_page_versions", `SELECT id, doc_key, version, section, title, content_hash, markdown, synced_by, change_summary, created_at FROM wiki_page_versions ORDER BY doc_key, version`},
 	{"cables", `SELECT id, label, cable_type, color, a_device_id, a_port_name, b_device_id, b_port_name, length_m, verified_in_field, notes, created_at FROM cables ORDER BY label`},
-	{"power_feeds", `SELECT id, device_id, feed_slot, upstream_ups_id, upstream_pdu_id, circuit_breaker, attrs, created_at FROM power_feeds ORDER BY device_id, feed_slot`},
+	{"power_feeds", `SELECT id, device_id, feed_slot, upstream_ups_id, upstream_pdu_id, circuit_breaker FROM power_feeds ORDER BY device_id, feed_slot`},
 	{"peripheral_printers", `SELECT id, location_id, name, model, ip_address, fault_count_30d, jam_count_30d, offline_minutes_30d, availability_pct, status, last_checked_at FROM peripheral_printers ORDER BY name`},
 }
 
@@ -69,7 +69,18 @@ func computeTablesChecksum(tables map[string]json.RawMessage) string {
 	for _, k := range keys {
 		h.Write([]byte(k))
 		h.Write([]byte(":"))
-		h.Write(tables[k])
+		var parsed any
+		dec := json.NewDecoder(bytes.NewReader(tables[k]))
+		dec.UseNumber()
+		if dec.Decode(&parsed) == nil {
+			if canon, err := json.Marshal(parsed); err == nil {
+				h.Write(canon)
+			} else {
+				h.Write(tables[k])
+			}
+		} else {
+			h.Write(tables[k])
+		}
 		h.Write([]byte("\n"))
 	}
 	return hex.EncodeToString(h.Sum(nil))
@@ -320,10 +331,10 @@ func (s *PGStore) RestoreBackupBundle(ctx context.Context, raw []byte, actor str
 			FROM json_array_elements($1::json) AS r
 			ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, asset_tag = EXCLUDED.asset_tag, mgmt_ip = EXCLUDED.mgmt_ip, attrs = EXCLUDED.attrs, updated_at = now()`},
 		{"interfaces", `
-			INSERT INTO interfaces (id, device_id, name, if_index, speed_mbps, port_type, admin_status, oper_status, description, peer_device_id, peer_port_name, attrs)
-			SELECT id, device_id, name, if_index, speed_mbps, port_type, admin_status, oper_status, description, peer_device_id, peer_port_name, COALESCE(attrs,'{}'::jsonb)
+			INSERT INTO interfaces (id, device_id, name, if_index, port_category, speed_mbps, admin_status, oper_status, mac_address, ip_addresses, vlan_info, description, peer_interface_id, peer_label, cable_type, cable_color, attrs)
+			SELECT id, device_id, name, COALESCE(if_index,0), COALESCE(NULLIF(port_category,''),'ethernet'), COALESCE(speed_mbps,0), COALESCE(NULLIF(admin_status,''),'up'), COALESCE(NULLIF(oper_status,''),'up'), COALESCE(mac_address,''), COALESCE(ip_addresses,'[]'::jsonb), COALESCE(vlan_info,'{}'::jsonb), COALESCE(description,''), NULL, COALESCE(peer_label,''), COALESCE(cable_type,''), COALESCE(cable_color,''), COALESCE(attrs,'{}'::jsonb)
 			FROM json_populate_recordset(NULL::interfaces, $1::json)
-			ON CONFLICT (id) DO UPDATE SET description = EXCLUDED.description, peer_device_id = EXCLUDED.peer_device_id, peer_port_name = EXCLUDED.peer_port_name`},
+			ON CONFLICT (id) DO UPDATE SET description = EXCLUDED.description, peer_label = EXCLUDED.peer_label, cable_type = EXCLUDED.cable_type`},
 		{"circuits", `
 			INSERT INTO circuits (id, location_id, vendor_id, carrier, circuit_code, role, bandwidth_mbps, gateway_device_id, gateway_interface, contract_expire, last_failover_sec, last_failover_tested, status, attrs, created_at)
 			SELECT id, location_id, vendor_id, carrier, circuit_code, role, bandwidth_mbps, gateway_device_id, gateway_interface, contract_expire, last_failover_sec, last_failover_tested, status, COALESCE(attrs,'{}'::jsonb), COALESCE(created_at,now())
@@ -390,8 +401,8 @@ func (s *PGStore) RestoreBackupBundle(ctx context.Context, raw []byte, actor str
 			FROM json_populate_recordset(NULL::cables, $1::json)
 			ON CONFLICT (id) DO UPDATE SET verified_in_field = EXCLUDED.verified_in_field, notes = EXCLUDED.notes`},
 		{"power_feeds", `
-			INSERT INTO power_feeds (id, device_id, feed_slot, upstream_ups_id, upstream_pdu_id, circuit_breaker, attrs, created_at)
-			SELECT id, device_id, feed_slot, upstream_ups_id, upstream_pdu_id, circuit_breaker, COALESCE(attrs,'{}'::jsonb), COALESCE(created_at,now())
+			INSERT INTO power_feeds (id, device_id, feed_slot, upstream_ups_id, upstream_pdu_id, circuit_breaker)
+			SELECT id, device_id, feed_slot, upstream_ups_id, upstream_pdu_id, COALESCE(circuit_breaker,'')
 			FROM json_populate_recordset(NULL::power_feeds, $1::json)
 			ON CONFLICT (id) DO NOTHING`},
 		{"peripheral_printers", `
@@ -408,6 +419,15 @@ func (s *PGStore) RestoreBackupBundle(ctx context.Context, raw []byte, actor str
 		}
 		res.ImportedRows[step.name] = n
 		res.TotalApplied += n
+	}
+
+	// Second pass for self-referencing peer_interface_id links on interfaces
+	if rawIfs, ok := bundle.Tables["interfaces"]; ok && len(rawIfs) > 0 && string(rawIfs) != "[]" {
+		_, _ = tx.Exec(ctx, `
+			UPDATE interfaces i
+			SET peer_interface_id = NULLIF(r->>'peer_interface_id','')::uuid
+			FROM json_array_elements($1::json) AS r
+			WHERE i.id = (r->>'id')::uuid AND NULLIF(r->>'peer_interface_id','') IS NOT NULL`, string(rawIfs))
 	}
 
 	diffBytes, _ := json.Marshal(map[string]any{"total_applied": res.TotalApplied, "tables": len(res.ImportedRows)})
