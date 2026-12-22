@@ -20,13 +20,15 @@ import (
 // EmbeddedTSDB wraps nakabonne/tstorage to store high-frequency time-series metrics inside
 // the Go binary with WAL + disk partitions (eliminating external VictoriaMetrics).
 type EmbeddedTSDB struct {
-	storage   tstorage.Storage
-	dataPath  string
-	indexPath string
+	storage       tstorage.Storage
+	dataPath      string
+	indexPath     string
+	retentionDays int
 
-	mu     sync.RWMutex
-	series map[string]map[string][]tstorage.Label // metric -> canonicalKey -> labels
-	dirty  bool
+	mu       sync.RWMutex
+	series   map[string]map[string][]tstorage.Label // metric -> canonicalKey -> labels
+	dirty    bool
+	indexGen uint64
 
 	stopOnce sync.Once
 	stopCh   chan struct{}
@@ -34,8 +36,23 @@ type EmbeddedTSDB struct {
 }
 
 func NewEmbeddedTSDB(dataPath string) (*EmbeddedTSDB, error) {
+	days := 7
+	if raw := strings.TrimSpace(os.Getenv("TSDB_RETENTION_DAYS")); raw != "" {
+		if v, err := strconv.Atoi(raw); err == nil && v >= 1 && v <= 365 {
+			days = v
+		}
+	}
+	return NewEmbeddedTSDBWithRetention(dataPath, days)
+}
+
+func NewEmbeddedTSDBWithRetention(dataPath string, retentionDays int) (*EmbeddedTSDB, error) {
 	if strings.TrimSpace(dataPath) == "" {
 		return nil, fmt.Errorf("tsdb dataPath empty")
+	}
+	if retentionDays < 1 {
+		retentionDays = 7
+	} else if retentionDays > 365 {
+		retentionDays = 365
 	}
 	if err := os.MkdirAll(dataPath, 0o755); err != nil {
 		return nil, fmt.Errorf("mkdir tsdb: %w", err)
@@ -44,23 +61,31 @@ func NewEmbeddedTSDB(dataPath string) (*EmbeddedTSDB, error) {
 		tstorage.WithDataPath(dataPath),
 		tstorage.WithTimestampPrecision(tstorage.Seconds),
 		tstorage.WithPartitionDuration(2*time.Hour),
-		tstorage.WithRetention(7*24*time.Hour),
+		tstorage.WithRetention(time.Duration(retentionDays)*24*time.Hour),
 		tstorage.WithWALBufferedSize(4096),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("open embedded tstorage: %w", err)
 	}
 	db := &EmbeddedTSDB{
-		storage:   st,
-		dataPath:  dataPath,
-		indexPath: filepath.Join(dataPath, "series_index.json"),
-		series:    make(map[string]map[string][]tstorage.Label),
-		stopCh:    make(chan struct{}),
+		storage:       st,
+		dataPath:      dataPath,
+		indexPath:     filepath.Join(dataPath, "series_index.json"),
+		retentionDays: retentionDays,
+		series:        make(map[string]map[string][]tstorage.Label),
+		stopCh:        make(chan struct{}),
 	}
 	db.loadIndex()
 	db.wg.Add(1)
 	go db.indexFlusher()
 	return db, nil
+}
+
+func (e *EmbeddedTSDB) RetentionDays() int {
+	if e == nil {
+		return 0
+	}
+	return e.retentionDays
 }
 
 func (e *EmbeddedTSDB) indexFlusher() {
@@ -94,6 +119,7 @@ func (e *EmbeddedTSDB) persistIndexIfDirty() {
 		e.mu.RUnlock()
 		return
 	}
+	snapGen := e.indexGen
 	raw, err := json.Marshal(e.series)
 	e.mu.RUnlock()
 	if err != nil {
@@ -101,10 +127,14 @@ func (e *EmbeddedTSDB) persistIndexIfDirty() {
 	}
 	tmpPath := e.indexPath + ".tmp"
 	if writeErr := os.WriteFile(tmpPath, raw, 0o644); writeErr == nil {
-		_ = os.Rename(tmpPath, e.indexPath)
-		e.mu.Lock()
-		e.dirty = false
-		e.mu.Unlock()
+		if renameErr := os.Rename(tmpPath, e.indexPath); renameErr == nil {
+			e.mu.Lock()
+			// Only clear dirty flag if no concurrent InsertRows registered new series during marshal/write
+			if e.indexGen == snapGen {
+				e.dirty = false
+			}
+			e.mu.Unlock()
+		}
 	}
 }
 
@@ -194,6 +224,7 @@ func (e *EmbeddedTSDB) InsertRows(rows []tstorage.Row) error {
 		if _, exists := e.series[r.Metric][key]; !exists {
 			e.series[r.Metric][key] = sortedLbls
 			e.dirty = true
+			e.indexGen++
 		}
 		clean = append(clean, r)
 	}
@@ -346,10 +377,23 @@ type parsedPromExpr struct {
 }
 
 var promSelectorRe = regexp.MustCompile(`([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{([^}]*)\})?`)
+var promWinRe = regexp.MustCompile(`\[(\d+)([smh])\]`)
 
 func parsePromExpr(expr string) parsedPromExpr {
 	s := strings.TrimSpace(expr)
 	out := parsedPromExpr{filters: make(map[string]string), winSec: 120, mult: 1}
+	if wm := promWinRe.FindStringSubmatch(s); len(wm) == 3 {
+		if n, err := strconv.ParseInt(wm[1], 10, 64); err == nil && n > 0 {
+			switch wm[2] {
+			case "s":
+				out.winSec = n
+			case "m":
+				out.winSec = n * 60
+			case "h":
+				out.winSec = n * 3600
+			}
+		}
+	}
 
 	if strings.HasPrefix(s, "sum(") {
 		out.agg = "sum"

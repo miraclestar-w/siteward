@@ -44,6 +44,8 @@ export function DeviceInspectorDrawer({
   const [customAttrsOpen, setCustomAttrsOpen] = useState(false)
   const [collectBusy, setCollectBusy] = useState(false)
   const [collectMsg, setCollectMsg] = useState('')
+  const [telMinutes, setTelMinutes] = useState<15 | 45 | 180>(45)
+  const [telStepSec, setTelStepSec] = useState<5 | 15 | 60>(60)
 
   // Single BFF request for device + live interfaces + configs + recent events
   const { data, isLoading } = useQuery({
@@ -96,10 +98,10 @@ export function DeviceInspectorDrawer({
     allLocalIfaces[0]
 
   const { data: ifTel } = useQuery({
-    queryKey: ['if-telemetry', activeIf?.id],
-    queryFn: () => api.interfaceTelemetry(activeIf!.id, 45),
+    queryKey: ['if-telemetry', activeIf?.id, telMinutes, telStepSec],
+    queryFn: () => api.interfaceTelemetry(activeIf!.id, telMinutes, telStepSec),
     enabled: Boolean(activeIf?.id) && tab === 'ports' && telemetryEnabled,
-    refetchInterval: 15000,
+    refetchInterval: telStepSec <= 15 ? 5000 : 15000,
   })
 
   // Fetch connected peer switch full profile + SVG faceplate + ports + peer stack members
@@ -1189,7 +1191,38 @@ export function DeviceInspectorDrawer({
                         )}
 
                         {telemetryEnabled && (
-                          <EChartsAreaChart series={ifTel?.series ?? []} events={ifTel?.events ?? []} height={160} isDark={isDark} />
+                          <div className="space-y-1.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                              <span style={{ color: 'var(--text-3)' }}>
+                                速率粒度 ({ifTel?.granularity_sec ?? telStepSec}s/点)
+                              </span>
+                              <div className="flex items-center gap-2">
+                                <div className="inline-flex items-center gap-0.5">
+                                  {([5, 15, 60] as const).map((s) => (
+                                    <button
+                                      key={s}
+                                      onClick={() => setTelStepSec(s)}
+                                      className={`sw-tab py-0.5 px-1.5 ${telStepSec === s ? 'sw-tab-active' : ''}`}
+                                    >
+                                      {s}s
+                                    </button>
+                                  ))}
+                                </div>
+                                <div className="inline-flex items-center gap-0.5">
+                                  {([15, 45, 180] as const).map((m) => (
+                                    <button
+                                      key={m}
+                                      onClick={() => setTelMinutes(m)}
+                                      className={`sw-tab py-0.5 px-1.5 ${telMinutes === m ? 'sw-tab-active' : ''}`}
+                                    >
+                                      {m >= 60 ? `${m / 60}h` : `${m}m`}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            </div>
+                            <EChartsAreaChart series={ifTel?.series ?? []} events={ifTel?.events ?? []} height={160} isDark={isDark} />
+                          </div>
                         )}
                       </div>
 

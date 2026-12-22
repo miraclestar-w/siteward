@@ -72,4 +72,18 @@ dcim_if_in_octets_total{device_id="dev-1",if_name="Gi0/0/1"} 1125000000 %d
 	case <-time.After(time.Second):
 		t.Fatalf("local bus did not deliver message")
 	}
+
+	// Verify fine-grained PromQL window parser & custom retention days
+	p30 := parsePromExpr(`rate(dcim_if_in_octets_total{device_id="d1"}[30s]) * 8 / 1e6`)
+	if p30.winSec != 30 || !p30.isRate || p30.metric != "dcim_if_in_octets_total" {
+		t.Fatalf("expected winSec=30 parsed from [30s], got %+v", p30)
+	}
+	vm30, err := NewMetricsClientWithConfig("", t.TempDir(), 30)
+	if err != nil {
+		t.Fatalf("NewMetricsClientWithConfig 30d error: %v", err)
+	}
+	defer func() { _ = vm30.Close() }()
+	if vm30.RetentionDays() != 30 {
+		t.Fatalf("expected RetentionDays()=30, got %d", vm30.RetentionDays())
+	}
 }

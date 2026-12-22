@@ -638,7 +638,8 @@ export function SettingsPage({
                         : '已关闭'}
                   </div>
                   <div className="mt-0.5" style={{ color: 'var(--text-3)' }}>
-                    索引序列: {runtimeData.tsdb_series_count} · 占用 {((runtimeData.tsdb_disk_bytes ?? 0) / 1024 / 1024).toFixed(2)} MB
+                    序列 {runtimeData.tsdb_series_count} · 占用 {((runtimeData.tsdb_disk_bytes ?? 0) / 1024 / 1024).toFixed(2)} MB · 留存{' '}
+                    {runtimeData.tsdb_retention_days ?? 7} 天
                   </div>
                 </div>
                 <div className="dcim-subcard p-3">

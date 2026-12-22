@@ -34,10 +34,20 @@ func NewVMClient(baseURL string) *VMClient {
 
 // NewMetricsClient returns external VictoriaMetrics if vmURL is set, otherwise opens built-in embedded tstorage TSDB.
 func NewMetricsClient(vmURL, tsdbDataDir string) (*VMClient, error) {
+	return NewMetricsClientWithConfig(vmURL, tsdbDataDir, 0)
+}
+
+func NewMetricsClientWithConfig(vmURL, tsdbDataDir string, retentionDays int) (*VMClient, error) {
 	if strings.TrimSpace(vmURL) != "" {
 		return NewVMClient(vmURL), nil
 	}
-	db, err := NewEmbeddedTSDB(tsdbDataDir)
+	var db *EmbeddedTSDB
+	var err error
+	if retentionDays > 0 {
+		db, err = NewEmbeddedTSDBWithRetention(tsdbDataDir, retentionDays)
+	} else {
+		db, err = NewEmbeddedTSDB(tsdbDataDir)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -45,6 +55,13 @@ func NewMetricsClient(vmURL, tsdbDataDir string) (*VMClient, error) {
 }
 
 func (v *VMClient) IsEmbedded() bool { return v != nil && v.tsdb != nil }
+
+func (v *VMClient) RetentionDays() int {
+	if v == nil || v.tsdb == nil {
+		return 0
+	}
+	return v.tsdb.RetentionDays()
+}
 
 func (v *VMClient) SeriesCount() int {
 	if v == nil || v.tsdb == nil {

@@ -266,14 +266,15 @@ func (s *Server) handleTelemetryRuntime(w http.ResponseWriter, r *http.Request) 
 		batchStats = &st
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"telemetry_enabled": s.telemetryEnabled,
-		"tsdb_mode":         tsdbMode,
-		"tsdb_series_count": s.vm.SeriesCount(),
-		"tsdb_disk_bytes":   s.vm.DiskUsageBytes(),
-		"pubsub_mode":       pubsubMode,
-		"poller":            pollerStats,
-		"batch_ingestor":    batchStats,
-		"served_by":         s.cluster.NodeID(),
+		"telemetry_enabled":   s.telemetryEnabled,
+		"tsdb_mode":           tsdbMode,
+		"tsdb_series_count":   s.vm.SeriesCount(),
+		"tsdb_disk_bytes":     s.vm.DiskUsageBytes(),
+		"tsdb_retention_days": s.vm.RetentionDays(),
+		"pubsub_mode":         pubsubMode,
+		"poller":              pollerStats,
+		"batch_ingestor":      batchStats,
+		"served_by":           s.cluster.NodeID(),
 	})
 }
 

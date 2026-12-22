@@ -179,9 +179,9 @@ export const api = {
       body: JSON.stringify(body),
     }),
 
-  interfaceTelemetry: (id: string, minutes = 45) =>
-    request<{ series: TelemetrySeries[]; events: EventItem[] }>(
-      `/api/v1/interfaces/${encodeURIComponent(id)}/telemetry?minutes=${minutes}`,
+  interfaceTelemetry: (id: string, minutes = 45, step = 60) =>
+    request<{ granularity_sec?: number; minutes?: number; series: TelemetrySeries[]; events: EventItem[] }>(
+      `/api/v1/interfaces/${encodeURIComponent(id)}/telemetry?minutes=${minutes}&step=${step}`,
     ),
 
   events: (severity?: string, limit = 60) => {

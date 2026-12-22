@@ -770,6 +770,7 @@ export interface TelemetryRuntimeStatus {
   tsdb_mode: 'embedded_tstorage' | 'external_vm' | 'disabled'
   tsdb_series_count: number
   tsdb_disk_bytes?: number
+  tsdb_retention_days?: number
   pubsub_mode: 'local_bus' | 'external_nats' | 'disabled'
   poller?: {
     enabled: boolean

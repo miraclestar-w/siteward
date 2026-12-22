@@ -345,11 +345,16 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	runAsync(func() { avgTemp, _ = s.vm.QueryScalar(ctx, `avg(dcim_env_temp_c)`) })
 	runAsync(func() { avgHumi, _ = s.vm.QueryScalar(ctx, `avg(dcim_env_humi_pct)`) })
 	runAsync(func() { leakSum, _ = s.vm.QueryScalar(ctx, `sum(dcim_env_water_leak)`) })
+	stepSec := 60
+	if rawStep, _ := strconv.Atoi(r.URL.Query().Get("step")); rawStep == 15 || rawStep == 30 || rawStep == 60 || rawStep == 300 {
+		stepSec = rawStep
+	}
+	rateWin := rateWindowForStep(stepSec)
 	runAsync(func() {
-		inPts, _ = s.vm.QueryRange(ctx, fmt.Sprintf(`sum(rate(%s[2m])) * 8 / 1e9`, profile.MetricIfInOctetsTotal), start, end, 60)
+		inPts, _ = s.vm.QueryRange(ctx, fmt.Sprintf(`sum(rate(%s[%s])) * 8 / 1e9`, profile.MetricIfInOctetsTotal, rateWin), start, end, stepSec)
 	})
 	runAsync(func() {
-		outPts, _ = s.vm.QueryRange(ctx, fmt.Sprintf(`sum(rate(%s[2m])) * 8 / 1e9`, profile.MetricIfOutOctetsTotal), start, end, 60)
+		outPts, _ = s.vm.QueryRange(ctx, fmt.Sprintf(`sum(rate(%s[%s])) * 8 / 1e9`, profile.MetricIfOutOctetsTotal, rateWin), start, end, stepSec)
 	})
 	wg.Wait()
 
@@ -828,6 +833,25 @@ func (s *Server) handleInterfaceTelemetry(w http.ResponseWriter, r *http.Request
 	if mins <= 0 || mins > 1440 {
 		mins = 45
 	}
+	stepSec := 60
+	if rawStep, _ := strconv.Atoi(r.URL.Query().Get("step")); rawStep == 5 || rawStep == 10 || rawStep == 15 || rawStep == 30 || rawStep == 60 || rawStep == 300 {
+		stepSec = rawStep
+	}
+	// Guard chart payload density to <= 720 points regardless of long range + fine step combination
+	for (mins*60)/stepSec > 720 && stepSec < 300 {
+		switch {
+		case stepSec < 15:
+			stepSec = 15
+		case stepSec < 30:
+			stepSec = 30
+		case stepSec < 60:
+			stepSec = 60
+		default:
+			stepSec = 300
+		}
+	}
+	rateWin := rateWindowForStep(stepSec)
+
 	end := time.Now()
 	start := end.Add(-time.Duration(mins) * time.Minute)
 	var (
@@ -839,13 +863,13 @@ func (s *Server) handleInterfaceTelemetry(w http.ResponseWriter, r *http.Request
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
-		inPts, _ = s.vm.QueryRange(ctx, fmt.Sprintf(`rate(%s{%s=%q,%s=%q}[2m]) * 8 / 1e6`,
-			profile.MetricIfInOctetsTotal, profile.LabelDeviceID, ifc.DeviceID, profile.LabelIfName, ifc.Name), start, end, 60)
+		inPts, _ = s.vm.QueryRange(ctx, fmt.Sprintf(`rate(%s{%s=%q,%s=%q}[%s]) * 8 / 1e6`,
+			profile.MetricIfInOctetsTotal, profile.LabelDeviceID, ifc.DeviceID, profile.LabelIfName, ifc.Name, rateWin), start, end, stepSec)
 	}()
 	go func() {
 		defer wg.Done()
-		outPts, _ = s.vm.QueryRange(ctx, fmt.Sprintf(`rate(%s{%s=%q,%s=%q}[2m]) * 8 / 1e6`,
-			profile.MetricIfOutOctetsTotal, profile.LabelDeviceID, ifc.DeviceID, profile.LabelIfName, ifc.Name), start, end, 60)
+		outPts, _ = s.vm.QueryRange(ctx, fmt.Sprintf(`rate(%s{%s=%q,%s=%q}[%s]) * 8 / 1e6`,
+			profile.MetricIfOutOctetsTotal, profile.LabelDeviceID, ifc.DeviceID, profile.LabelIfName, ifc.Name, rateWin), start, end, stepSec)
 	}()
 	go func() {
 		defer wg.Done()
@@ -854,12 +878,27 @@ func (s *Server) handleInterfaceTelemetry(w http.ResponseWriter, r *http.Request
 	wg.Wait()
 
 	writeJSON(w, http.StatusOK, map[string]any{
+		"granularity_sec": stepSec,
+		"minutes":         mins,
 		"series": []domain.TelemetrySeries{
 			{Name: "入方向速率", Unit: "Mbps", Points: inPts},
 			{Name: "出方向速率", Unit: "Mbps", Points: outPts},
 		},
 		"events": events,
 	})
+}
+
+func rateWindowForStep(stepSec int) string {
+	switch {
+	case stepSec <= 10:
+		return "30s"
+	case stepSec <= 30:
+		return "1m"
+	case stepSec >= 300:
+		return "5m"
+	default:
+		return "2m"
+	}
 }
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {

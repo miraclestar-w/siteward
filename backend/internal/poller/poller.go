@@ -56,6 +56,7 @@ type Collector struct {
 
 	failMu   sync.Mutex
 	failures map[string]hostBackoff
+	nextPoll map[string]time.Time
 }
 
 func NewCollector(pg *store.PGStore, vm *store.VMClient, bus *store.Bus, batch *store.BatchIngestor, cm *cluster.Manager, intervalSec int, trapAddr string) *Collector {
@@ -72,6 +73,7 @@ func NewCollector(pg *store.PGStore, vm *store.VMClient, bus *store.Bus, batch *
 		workers:     32,
 		trapAddr:    trapAddr,
 		failures:    make(map[string]hostBackoff),
+		nextPoll:    make(map[string]time.Time),
 	}
 }
 
@@ -104,7 +106,12 @@ func (c *Collector) Start(ctx context.Context) {
 	if c.trapAddr != "" {
 		go c.listenTraps(ctx)
 	}
-	ticker := time.NewTicker(time.Duration(c.intervalSec) * time.Second)
+	// Tick every 5s so devices with finer per-device/per-profile intervals (5s..300s) schedule accurately.
+	tickStep := 5 * time.Second
+	if c.intervalSec > 0 && c.intervalSec < 5 {
+		tickStep = time.Duration(c.intervalSec) * time.Second
+	}
+	ticker := time.NewTicker(tickStep)
 	defer ticker.Stop()
 
 	for {
@@ -115,13 +122,68 @@ func (c *Collector) Start(ctx context.Context) {
 			if c.cluster != nil && !c.cluster.IsLeader() {
 				continue
 			}
-			c.runCycle(ctx)
+			c.runScheduledCycle(ctx, false)
 		}
 	}
 }
 
 func (c *Collector) RunOnce(ctx context.Context) {
-	c.runCycle(ctx)
+	c.runScheduledCycle(ctx, true)
+}
+
+func clampIntervalSec(v int) int {
+	if v < 5 {
+		return 5
+	}
+	if v > 3600 {
+		return 3600
+	}
+	return v
+}
+
+func toInt(raw any) (int, bool) {
+	switch t := raw.(type) {
+	case int:
+		return t, true
+	case int64:
+		return int(t), true
+	case float64:
+		return int(t), true
+	}
+	return 0, false
+}
+
+// ResolvePollIntervalSec returns per-device poll cadence in seconds:
+// device.ProtocolCfg["poll_interval_sec"] -> profile.CollectTemplate["poll_interval_sec"] -> globalSec.
+func ResolvePollIntervalSec(d domain.Device, prof domain.DeviceProfile, globalSec int) int {
+	if d.ProtocolCfg != nil {
+		if v, ok := toInt(d.ProtocolCfg["poll_interval_sec"]); ok && v > 0 {
+			return clampIntervalSec(v)
+		}
+	}
+	if prof.CollectTemplate != nil {
+		if v, ok := toInt(prof.CollectTemplate["poll_interval_sec"]); ok && v > 0 {
+			return clampIntervalSec(v)
+		}
+	}
+	if globalSec <= 0 {
+		globalSec = 15
+	}
+	return clampIntervalSec(globalSec)
+}
+
+func (c *Collector) isDueForPoll(deviceID string, now time.Time) bool {
+	c.failMu.Lock()
+	defer c.failMu.Unlock()
+	due, ok := c.nextPoll[deviceID]
+	return !ok || !now.Before(due)
+}
+
+func (c *Collector) scheduleNextPoll(deviceID string, cycleBase time.Time, intervalSec int) {
+	c.failMu.Lock()
+	defer c.failMu.Unlock()
+	// Subtract 500ms slack so ticker jitter never misses the exact N-second cadence slot
+	c.nextPoll[deviceID] = cycleBase.Add(time.Duration(clampIntervalSec(intervalSec))*time.Second - 500*time.Millisecond)
 }
 
 func (c *Collector) isCoolingDown(deviceID string, now time.Time) bool {
@@ -152,7 +214,7 @@ func (c *Collector) recordPollOutcome(deviceID string, ok bool) {
 	c.failures[deviceID] = b
 }
 
-func (c *Collector) runCycle(ctx context.Context) {
+func (c *Collector) runScheduledCycle(ctx context.Context, forceAll bool) {
 	if c.pg == nil || c.vm == nil || !c.vm.Enabled() {
 		return
 	}
@@ -178,6 +240,9 @@ func (c *Collector) runCycle(ctx context.Context) {
 			cooldownCnt++
 			continue
 		}
+		if !forceAll && !c.isDueForPoll(d.ID, now) {
+			continue
+		}
 		jobs <- d
 	}
 	close(jobs)
@@ -200,8 +265,10 @@ func (c *Collector) runCycle(ctx context.Context) {
 			defer wg.Done()
 			for d := range jobs {
 				prof := profMap[d.ProfileSlug]
+				effInterval := ResolvePollIntervalSec(d, prof, c.intervalSec)
 				lines, nSamples, ok := c.pollDevice(ctx, d, prof)
 				c.recordPollOutcome(d.ID, ok)
+				c.scheduleNextPoll(d.ID, cycleStart, effInterval)
 				if nSamples > 0 {
 					c.samplesWritten.Add(int64(nSamples))
 					sbMu.Lock()

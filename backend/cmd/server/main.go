@@ -41,6 +41,10 @@ func main() {
 	vmURL := ""
 	natsURL := ""
 	tsdbDir := envOr("TSDB_DIR", filepath.Join("data", "tsdb"))
+	tsdbRetentionDays := 7
+	if v, convErr := strconv.Atoi(envOr("TSDB_RETENTION_DAYS", "7")); convErr == nil && v >= 1 && v <= 365 {
+		tsdbRetentionDays = v
+	}
 	trapListenAddr := envOr("TRAP_LISTEN_ADDR", "")
 	enablePoller := enableTelemetry && envOr("ENABLE_POLLER", "true") == "true"
 	pollIntervalSec := 15
@@ -121,7 +125,7 @@ func main() {
 	var vm *store.VMClient
 	if enableTelemetry {
 		var tsdbErr error
-		vm, tsdbErr = store.NewMetricsClient(vmURL, tsdbDir)
+		vm, tsdbErr = store.NewMetricsClientWithConfig(vmURL, tsdbDir, tsdbRetentionDays)
 		if tsdbErr != nil {
 			log.Printf("[%s] warning: metrics store init failed (%v), continuing degraded", nodeID, tsdbErr)
 		} else {
