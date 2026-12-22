@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
-import type { AuthUser, Location } from '../api/types'
+import type { AuthUser, BackupRestoreResult, Location } from '../api/types'
 import { StatusBadge } from '../components/ui/StatusBadge'
 
 interface Props {
@@ -73,12 +73,15 @@ export function SettingsPage({
   const [uVendorId, setUVendorId] = useState('')
   const [uScopes, setUScopes] = useState<string[]>([])
 
-  // Audit Logs
+  // Audit Logs + Full Backup/Restore
   const { data: auditData, refetch: refetchAudit } = useQuery({
     queryKey: ['system-audit-logs'],
     queryFn: api.auditLogs,
     enabled: canAudit && tab === 'audit',
   })
+  const [backupBusy, setBackupBusy] = useState(false)
+  const [backupRes, setBackupRes] = useState<BackupRestoreResult | null>(null)
+  const [backupErr, setBackupErr] = useState('')
 
   useEffect(() => {
     setDisplayName(user.display_name || '')
@@ -609,6 +612,74 @@ export function SettingsPage({
               </div>
             </div>
           </div>
+
+          {isAdmin && (
+            <div className="dcim-card p-6 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold">全量数据备份、Excel 报表与安全还原</h2>
+                  <div className="text-[11px] font-mono mt-0.5" style={{ color: 'var(--text-3)' }}>
+                    全量导出涵盖职场、专线、机柜设备、飞检整改、故障 QA 与 Wiki 历史版本（已剥离账号密码与设备密钥）
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <a href="/api/v1/system/backup/export.zip" className="sw-btn py-1.5 px-3">
+                    下载全量灾备包 (.zip)
+                  </a>
+                  <a href="/api/v1/system/backup/export.json" className="sw-btn-ghost py-1.5 px-3">
+                    导出 JSON 迁移清单
+                  </a>
+                  <label className="sw-btn-ghost py-1.5 px-3 cursor-pointer">
+                    {backupBusy ? '正在校验并还原...' : '导入备份包还原 (.zip/.json)'}
+                    <input
+                      type="file"
+                      accept=".zip,.json,application/zip,application/json"
+                      className="hidden"
+                      disabled={backupBusy}
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0]
+                        if (!f) return
+                        setBackupBusy(true)
+                        setBackupErr('')
+                        setBackupRes(null)
+                        try {
+                          const r = await api.importBackupFile(f)
+                          setBackupRes(r)
+                          void qc.invalidateQueries()
+                        } catch (err) {
+                          setBackupErr(err instanceof Error ? err.message : '还原失败')
+                        } finally {
+                          setBackupBusy(false)
+                          e.target.value = ''
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+              {backupErr && (
+                <div className="px-3 py-2 border border-rose-500/45 bg-rose-500/12 text-rose-400 font-mono">
+                  还原校验失败：{backupErr}
+                </div>
+              )}
+              {backupRes && (
+                <div className="dcim-subcard p-3 space-y-2 font-mono text-[11px]">
+                  <div className="text-emerald-400 font-semibold">
+                    增量安全还原完成（{backupRes.schema_version}）：累计处理 {backupRes.total_applied} 条记录，历史冲突已自动跳过/合并
+                  </div>
+                  <div className="flex flex-wrap gap-2" style={{ color: 'var(--text-2)' }}>
+                    {Object.entries(backupRes.imported_rows || {})
+                      .filter(([, cnt]) => cnt > 0)
+                      .map(([tbl, cnt]) => (
+                        <span key={tbl} className="px-2 py-0.5 dcim-card">
+                          {tbl}: {cnt}
+                        </span>
+                      ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="dcim-card p-6 space-y-3">
             <div className="flex items-center justify-between">

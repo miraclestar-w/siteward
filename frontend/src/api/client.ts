@@ -37,10 +37,12 @@ import type {
   UserAccount,
   Vendor,
   WikiOverviewPayload,
+  WikiPageVersion,
   WikiSyncConfig,
   WikiSyncRun,
   WorkplaceZone,
   KnowledgeQA,
+  BackupRestoreResult,
 } from './types'
 
 export class AuthError extends Error {
@@ -391,6 +393,8 @@ export const api = {
   auditLogs: () => request<{ items: AuditLogItem[] }>('/api/v1/system/audit-logs'),
 
   wikiOverview: () => request<WikiOverviewPayload>('/api/v1/governance/wiki/overview'),
+  wikiPageVersions: (docKey: string) =>
+    request<{ items: WikiPageVersion[] }>(`/api/v1/governance/wiki/pages/versions?doc_key=${encodeURIComponent(docKey)}`),
   wikiSync: () => request<WikiSyncRun>('/api/v1/governance/wiki/sync', { method: 'POST' }),
   wikiConfig: () => request<WikiSyncConfig>('/api/v1/governance/wiki/config'),
   saveWikiConfig: (body: Partial<WikiSyncConfig>) =>
@@ -406,6 +410,17 @@ export const api = {
     request<KnowledgeQA>('/api/v1/governance/qa', { method: 'POST', body: JSON.stringify(body) }),
   promoteIncidentToQA: (incidentId: string) =>
     request<KnowledgeQA>(`/api/v1/governance/incidents/${encodeURIComponent(incidentId)}/promote-qa`, { method: 'POST' }),
+  importBackupFile: async (file: File) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    const resp = await fetch('/api/v1/system/backup/import', {
+      method: 'POST',
+      credentials: 'include',
+      body: fd,
+    })
+    if (!resp.ok) throw new Error(await resp.text())
+    return (await resp.json()) as BackupRestoreResult
+  },
 }
 
 export function formatBps(bps?: number): string {

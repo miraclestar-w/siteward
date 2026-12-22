@@ -158,6 +158,7 @@ func (s *Server) handleCreateVendor(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	s.autoSyncWikiAsync(ClaimsFromContext(r.Context()), "vendor_created")
 	writeJSON(w, http.StatusCreated, v)
 }
 
@@ -194,6 +195,7 @@ func (s *Server) handleCreateCircuit(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	s.autoSyncWikiAsync(cClaim, "circuit_created")
 	writeJSON(w, http.StatusCreated, c)
 }
 
@@ -350,10 +352,12 @@ func (s *Server) handleCreateChecklist(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleApproveChecklist(w http.ResponseWriter, r *http.Request) {
-	if err := s.pg.ApproveChecklist(r.Context(), r.PathValue("id"), ClaimsFromContext(r.Context()).Username); err != nil {
+	c := ClaimsFromContext(r.Context())
+	if err := s.pg.ApproveChecklist(r.Context(), r.PathValue("id"), c.Username); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	s.autoSyncWikiAsync(c, "checklist_approved")
 	writeJSON(w, http.StatusOK, map[string]string{"status": "approved"})
 }
 
@@ -462,10 +466,11 @@ func (s *Server) handleCompleteInspection(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	s.autoSyncWikiAsync(c, "inspection_completed")
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status":               "completed",
-		"score_pct":            score,
-		"auto_rectifications":  autoRects,
+		"status":              "completed",
+		"score_pct":           score,
+		"auto_rectifications": autoRects,
 	})
 }
 
@@ -586,10 +591,12 @@ func (s *Server) handleVerifyRectification(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
 		return
 	}
-	if err := s.pg.VerifyRectification(r.Context(), r.PathValue("id"), ClaimsFromContext(r.Context()).Username, body.Decision, body.VerifyNotes); err != nil {
+	c := ClaimsFromContext(r.Context())
+	if err := s.pg.VerifyRectification(r.Context(), r.PathValue("id"), c.Username, body.Decision, body.VerifyNotes); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	s.autoSyncWikiAsync(c, "rectification_"+body.Decision)
 	writeJSON(w, http.StatusOK, map[string]string{"status": body.Decision})
 }
 
@@ -627,6 +634,7 @@ func (s *Server) handleCreateIncident(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	s.autoSyncWikiAsync(c, "incident_created")
 	writeJSON(w, http.StatusCreated, inc)
 }
 
@@ -683,6 +691,7 @@ func (s *Server) handleArchiveMonthlyReport(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	s.autoSyncWikiAsync(c, "monthly_report_archived")
 	writeJSON(w, http.StatusCreated, snap)
 }
 

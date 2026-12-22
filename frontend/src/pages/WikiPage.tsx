@@ -27,6 +27,7 @@ export function WikiPage({ canWrite, canApprove, isAdmin }: Props) {
   const qc = useQueryClient()
   const [tab, setTab] = useState<'docs' | 'qa' | 'sync'>('docs')
   const [selectedDocKey, setSelectedDocKey] = useState('')
+  const [selectedVersion, setSelectedVersion] = useState<number | null>(null)
   const [copiedKey, setCopiedKey] = useState('')
   const [syncNotice, setSyncNotice] = useState('')
 
@@ -161,8 +162,8 @@ export function WikiPage({ canWrite, canApprove, isAdmin }: Props) {
           <div>
             <h2 className="text-sm font-semibold">Wiki 知识库、活台账存档与 QA 手册</h2>
             <div className="text-[11px] font-mono mt-0.5" style={{ color: 'var(--text-3)' }}>
-              平台作为唯一事实源 · 实时渲染 5 大知识目录 · 共 {pages.length} 篇活文档 · {qas.length} 条标准 QA
-              {lastRun ? ` · 最近同步：${lastRun.pages_updated} 更新 / ${lastRun.pages_skipped} 跳过` : ''}
+              变更自动触发增量同步与历史版本留存 · 共 {pages.length} 篇活文档 · {qas.length} 条标准 QA
+              {lastRun ? ` · 最近（${lastRun.trigger_mode}）：${lastRun.pages_updated} 更新 / ${lastRun.pages_skipped} 跳过` : ''}
             </div>
           </div>
 
@@ -245,7 +246,10 @@ export function WikiPage({ canWrite, canApprove, isAdmin }: Props) {
                       <button
                         key={p.doc_key}
                         type="button"
-                        onClick={() => setSelectedDocKey(p.doc_key)}
+                        onClick={() => {
+                          setSelectedDocKey(p.doc_key)
+                          setSelectedVersion(null)
+                        }}
                         className="w-full text-left px-2.5 py-2 text-xs border transition cursor-pointer flex items-center justify-between gap-2"
                         style={{
                           background: isSel ? 'var(--surface-2)' : 'transparent',
@@ -255,7 +259,7 @@ export function WikiPage({ canWrite, canApprove, isAdmin }: Props) {
                       >
                         <span className="truncate">{p.title}</span>
                         <span className="text-[10px] font-mono shrink-0" style={{ color: 'var(--text-3)' }}>
-                          {p.content_hash.slice(0, 6)}
+                          v{p.current_version ?? 1} · {p.content_hash.slice(0, 6)}
                         </span>
                       </button>
                     )
@@ -265,55 +269,17 @@ export function WikiPage({ canWrite, canApprove, isAdmin }: Props) {
             </div>
           </div>
 
-          <div className="dcim-card p-5 lg:col-span-8 space-y-3">
-            {activeDoc ? (
-              <>
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b" style={{ borderColor: 'var(--border)' }}>
-                  <div>
-                    <div className="text-sm font-semibold">{activeDoc.title}</div>
-                    <div className="text-[11px] font-mono mt-0.5" style={{ color: 'var(--text-3)' }}>
-                      文档路径: {activeDoc.doc_key}.md · Hash: {activeDoc.content_hash.slice(0, 12)}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void navigator.clipboard.writeText(activeDoc.markdown)
-                        setCopiedKey(activeDoc.doc_key)
-                        setTimeout(() => setCopiedKey(''), 1800)
-                      }}
-                      className="sw-btn-ghost py-1 px-2.5 inline-flex items-center gap-1"
-                    >
-                      <Copy size={12} />
-                      <span>{copiedKey === activeDoc.doc_key ? '已复制 Markdown' : '复制文档'}</span>
-                    </button>
-                    {activeDoc.external_url && (
-                      <a
-                        href={activeDoc.external_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="sw-btn-ghost py-1 px-2.5 inline-flex items-center gap-1 text-sky-400"
-                      >
-                        <ExternalLink size={12} />
-                        <span>外链 Wiki</span>
-                      </a>
-                    )}
-                  </div>
-                </div>
-                <pre
-                  className="dcim-subcard p-4 text-xs font-mono leading-relaxed overflow-auto max-h-[62vh] m-0 whitespace-pre-wrap"
-                  style={{ color: 'var(--text-2)' }}
-                >
-                  {activeDoc.markdown}
-                </pre>
-              </>
-            ) : (
-              <div className="p-8 text-center text-xs" style={{ color: 'var(--text-3)' }}>
-                暂无可预览的文档页面
-              </div>
-            )}
-          </div>
+          <WikiPageDocViewer
+            activeDoc={activeDoc}
+            selectedVersion={selectedVersion}
+            onSelectVersion={setSelectedVersion}
+            copiedKey={copiedKey}
+            onCopy={(md, key) => {
+              void navigator.clipboard.writeText(md)
+              setCopiedKey(key)
+              setTimeout(() => setCopiedKey(''), 1800)
+            }}
+          />
         </div>
       )}
 
@@ -591,6 +557,109 @@ export function WikiPage({ canWrite, canApprove, isAdmin }: Props) {
               </table>
             </div>
           </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function WikiPageDocViewer({
+  activeDoc,
+  selectedVersion,
+  onSelectVersion,
+  copiedKey,
+  onCopy,
+}: {
+  activeDoc?: WikiSyncPage
+  selectedVersion: number | null
+  onSelectVersion: (v: number | null) => void
+  copiedKey: string
+  onCopy: (md: string, key: string) => void
+}) {
+  const { data: verData } = useQuery({
+    queryKey: ['wiki-page-versions', activeDoc?.doc_key],
+    queryFn: () => api.wikiPageVersions(activeDoc!.doc_key),
+    enabled: Boolean(activeDoc?.doc_key),
+  })
+  const versions = verData?.items ?? []
+  const pickedVer = selectedVersion !== null ? versions.find((v) => v.version === selectedVersion) : undefined
+  const displayedMD = pickedVer ? pickedVer.markdown : activeDoc?.markdown || ''
+  const copyToken = pickedVer ? `${activeDoc?.doc_key}@v${pickedVer.version}` : activeDoc?.doc_key || ''
+
+  return (
+    <div className="dcim-card p-5 lg:col-span-8 space-y-3">
+      {activeDoc ? (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b" style={{ borderColor: 'var(--border)' }}>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-sm font-semibold">{activeDoc.title}</span>
+                <span className="px-2 py-0.5 dcim-subcard font-mono text-[11px] text-sky-400">
+                  {pickedVer ? `历史快照 v${pickedVer.version}` : `当前版本 v${activeDoc.current_version ?? 1}`}
+                </span>
+              </div>
+              <div className="text-[11px] font-mono mt-0.5" style={{ color: 'var(--text-3)' }}>
+                路径: {activeDoc.doc_key}.md · Hash: {(pickedVer?.content_hash || activeDoc.content_hash).slice(0, 12)}
+                {pickedVer ? ` · 同步于 ${new Date(pickedVer.created_at).toLocaleString()} (${pickedVer.synced_by} / ${pickedVer.change_summary})` : ''}
+              </div>
+            </div>
+            <div className="flex items-center gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => onCopy(displayedMD, copyToken)}
+                className="sw-btn-ghost py-1 px-2.5 inline-flex items-center gap-1"
+              >
+                <Copy size={12} />
+                <span>{copiedKey === copyToken ? '已复制 Markdown' : '复制文档'}</span>
+              </button>
+              {activeDoc.external_url && (
+                <a
+                  href={activeDoc.external_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="sw-btn-ghost py-1 px-2.5 inline-flex items-center gap-1 text-sky-400"
+                >
+                  <ExternalLink size={12} />
+                  <span>外链 Wiki</span>
+                </a>
+              )}
+            </div>
+          </div>
+
+          {versions.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+              <span style={{ color: 'var(--text-3)' }}>历史版本：</span>
+              <button
+                type="button"
+                onClick={() => onSelectVersion(null)}
+                className={`sw-tab py-0.5 px-2 ${selectedVersion === null ? 'sw-tab-active' : ''}`}
+              >
+                实时最新
+              </button>
+              {versions.map((v) => (
+                <button
+                  key={v.id}
+                  type="button"
+                  onClick={() => onSelectVersion(v.version)}
+                  title={`${new Date(v.created_at).toLocaleString()} · ${v.synced_by} (${v.change_summary})`}
+                  className={`sw-tab py-0.5 px-2 ${selectedVersion === v.version ? 'sw-tab-active' : ''}`}
+                >
+                  v{v.version} ({v.change_summary.startsWith('auto:') ? '自动' : v.change_summary})
+                </button>
+              ))}
+            </div>
+          )}
+
+          <pre
+            className="dcim-subcard p-4 text-xs font-mono leading-relaxed overflow-auto max-h-[60vh] m-0 whitespace-pre-wrap"
+            style={{ color: 'var(--text-2)' }}
+          >
+            {displayedMD}
+          </pre>
+        </>
+      ) : (
+        <div className="p-8 text-center text-xs" style={{ color: 'var(--text-3)' }}>
+          暂无可预览的文档页面
         </div>
       )}
     </div>

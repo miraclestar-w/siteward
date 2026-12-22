@@ -718,10 +718,24 @@ export interface WikiSyncPage {
   section: string
   title: string
   content_hash: string
+  current_version?: number
   markdown: string
   external_url: string
   last_synced_at: string
   synced_by: string
+}
+
+export interface WikiPageVersion {
+  id: string
+  doc_key: string
+  version: number
+  section: string
+  title: string
+  content_hash: string
+  markdown: string
+  synced_by: string
+  change_summary: string
+  created_at: string
 }
 
 export interface WikiSyncRun {
@@ -741,4 +755,12 @@ export interface WikiOverviewPayload {
   pages: WikiSyncPage[]
   qas: KnowledgeQA[]
   runs: WikiSyncRun[]
+}
+
+export interface BackupRestoreResult {
+  schema_version: string
+  restored_at: string
+  restored_by: string
+  imported_rows: Record<string, number>
+  total_applied: number
 }

@@ -1,9 +1,11 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
+	"time"
 
 	"dcim/internal/domain"
 	"dcim/internal/store"
@@ -22,6 +24,7 @@ func (s *Server) registerWikiRoutes() {
 	}
 
 	s.mux.HandleFunc("GET /api/v1/governance/wiki/overview", anyAuth(s.handleWikiOverview))
+	s.mux.HandleFunc("GET /api/v1/governance/wiki/pages/versions", anyAuth(s.handleListWikiPageVersions))
 	s.mux.HandleFunc("GET /api/v1/governance/wiki/export.zip", anyAuth(s.handleWikiExportZIP))
 	s.mux.HandleFunc("POST /api/v1/governance/wiki/sync", reviewAuth(s.handleWikiSync))
 	s.mux.HandleFunc("GET /api/v1/governance/wiki/config", adminAuth(s.handleGetWikiConfig))
@@ -31,6 +34,62 @@ func (s *Server) registerWikiRoutes() {
 	s.mux.HandleFunc("POST /api/v1/governance/qa", govWrite(s.handleCreateQA))
 	s.mux.HandleFunc("PATCH /api/v1/governance/qa/{id}", govWrite(s.handleUpdateQA))
 	s.mux.HandleFunc("POST /api/v1/governance/incidents/{id}/promote-qa", govWrite(s.handlePromoteIncidentToQA))
+}
+
+func (s *Server) autoSyncWikiAsync(c *Claims, reason string) {
+	if s.pg == nil {
+		return
+	}
+	actor := "system"
+	if c != nil && c.Username != "" {
+		actor = c.Username
+	}
+	go func() {
+		bgCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		cfg, err := s.pg.GetWikiConfig(bgCtx)
+		if err != nil || cfg == nil || !cfg.Enabled || !cfg.AutoSyncOnClose {
+			return
+		}
+		_, _ = s.pg.SyncWiki(bgCtx, "admin", "global", nil, actor, "auto:"+reason, s.telemetryEnabled)
+	}()
+}
+
+func (s *Server) handleListWikiPageVersions(w http.ResponseWriter, r *http.Request) {
+	docKey := strings.TrimSpace(r.URL.Query().Get("doc_key"))
+	if docKey == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "doc_key is required"})
+		return
+	}
+	ctx := r.Context()
+	c := ClaimsFromContext(ctx)
+	scope := s.resolveGovernanceScope(ctx, c)
+	role := ""
+	if c != nil {
+		role = c.Role
+	}
+	pages, err := s.pg.BuildWikiDocuments(ctx, role, s.reportScopeKey(c), scope, s.telemetryEnabled)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	allowed := false
+	for _, p := range pages {
+		if p.DocKey == docKey {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权查看该文档历史版本"})
+		return
+	}
+	items, err := s.pg.ListWikiPageVersions(ctx, docKey)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 func (s *Server) handleWikiOverview(w http.ResponseWriter, r *http.Request) {
@@ -164,6 +223,7 @@ func (s *Server) handleCreateQA(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	s.autoSyncWikiAsync(ClaimsFromContext(r.Context()), "qa_created")
 	writeJSON(w, http.StatusCreated, body)
 }
 
@@ -182,13 +242,15 @@ func (s *Server) handleUpdateQA(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor := "admin"
-	if c := ClaimsFromContext(r.Context()); c != nil {
+	c := ClaimsFromContext(r.Context())
+	if c != nil {
 		actor = c.Username
 	}
 	if err := s.pg.UpdateQA(r.Context(), id, body.Category, body.Question, body.AnswerMD, body.DeviceModel, body.Carrier, body.Tags, actor); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	s.autoSyncWikiAsync(c, "qa_updated")
 	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
 }
 
@@ -212,5 +274,6 @@ func (s *Server) handlePromoteIncidentToQA(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, status, map[string]string{"error": err.Error()})
 		return
 	}
+	s.autoSyncWikiAsync(c, "incident_promoted_qa")
 	writeJSON(w, http.StatusCreated, qa)
 }

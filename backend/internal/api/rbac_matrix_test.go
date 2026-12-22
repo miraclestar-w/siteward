@@ -51,6 +51,9 @@ func TestFiveRoleRBACMatrixAndAttachmentSniffing(t *testing.T) {
 		{"POST", "/api/v1/governance/wiki/sync", map[string]bool{"admin": true, "reviewer": true}},
 		{"POST", "/api/v1/governance/qa", map[string]bool{"admin": true, "reviewer": true, "site_owner": true}},
 		{"POST", "/api/v1/governance/incidents/inc1/promote-qa", map[string]bool{"admin": true, "reviewer": true, "site_owner": true}},
+		{"GET", "/api/v1/system/backup/export.zip", map[string]bool{"admin": true}},
+		{"GET", "/api/v1/system/backup/export.json", map[string]bool{"admin": true}},
+		{"POST", "/api/v1/system/backup/import", map[string]bool{"admin": true}},
 	}
 
 	for _, tc := range cases {

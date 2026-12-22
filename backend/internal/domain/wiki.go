@@ -31,14 +31,28 @@ type WikiSyncConfig struct {
 }
 
 type WikiSyncPage struct {
-	DocKey       string    `json:"doc_key"`
-	Section      string    `json:"section"`
-	Title        string    `json:"title"`
-	ContentHash  string    `json:"content_hash"`
-	Markdown     string    `json:"markdown"`
-	ExternalURL  string    `json:"external_url"`
-	LastSyncedAt time.Time `json:"last_synced_at"`
-	SyncedBy     string    `json:"synced_by"`
+	DocKey         string    `json:"doc_key"`
+	Section        string    `json:"section"`
+	Title          string    `json:"title"`
+	ContentHash    string    `json:"content_hash"`
+	CurrentVersion int       `json:"current_version"`
+	Markdown       string    `json:"markdown"`
+	ExternalURL    string    `json:"external_url"`
+	LastSyncedAt   time.Time `json:"last_synced_at"`
+	SyncedBy       string    `json:"synced_by"`
+}
+
+type WikiPageVersion struct {
+	ID            string    `json:"id"`
+	DocKey        string    `json:"doc_key"`
+	Version       int       `json:"version"`
+	Section       string    `json:"section"`
+	Title         string    `json:"title"`
+	ContentHash   string    `json:"content_hash"`
+	Markdown      string    `json:"markdown"`
+	SyncedBy      string    `json:"synced_by"`
+	ChangeSummary string    `json:"change_summary"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 
 type WikiSyncRun struct {

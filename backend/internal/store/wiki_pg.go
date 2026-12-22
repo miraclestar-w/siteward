@@ -232,16 +232,17 @@ func sha256Hex(s string) string {
 
 func (s *PGStore) buildPageMeta(ctx context.Context, actor string) map[string]domain.WikiSyncPage {
 	out := make(map[string]domain.WikiSyncPage)
-	rows, err := s.Pool.Query(ctx, `SELECT doc_key, external_url, last_synced_at, synced_by FROM wiki_sync_pages`)
+	rows, err := s.Pool.Query(ctx, `SELECT doc_key, external_url, last_synced_at, synced_by, COALESCE(current_version, 1) FROM wiki_sync_pages`)
 	if err != nil {
 		return out
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var k, extURL, by string
+		var curVer int
 		var ts time.Time
-		if rows.Scan(&k, &extURL, &ts, &by) == nil {
-			out[k] = domain.WikiSyncPage{DocKey: k, ExternalURL: extURL, LastSyncedAt: ts, SyncedBy: by}
+		if rows.Scan(&k, &extURL, &ts, &by, &curVer) == nil {
+			out[k] = domain.WikiSyncPage{DocKey: k, ExternalURL: extURL, LastSyncedAt: ts, SyncedBy: by, CurrentVersion: curVer}
 		}
 	}
 	return out
@@ -255,18 +256,22 @@ func (s *PGStore) BuildWikiDocuments(ctx context.Context, role, scopeKey string,
 
 	appendPage := func(key, section, title, md string) {
 		p := domain.WikiSyncPage{
-			DocKey:       key,
-			Section:      section,
-			Title:        title,
-			ContentHash:  sha256Hex(md),
-			Markdown:     md,
-			LastSyncedAt: time.Now(),
-			SyncedBy:     "live",
+			DocKey:         key,
+			Section:        section,
+			Title:          title,
+			ContentHash:    sha256Hex(md),
+			CurrentVersion: 1,
+			Markdown:       md,
+			LastSyncedAt:   time.Now(),
+			SyncedBy:       "live",
 		}
 		if m, ok := meta[key]; ok {
 			p.ExternalURL = m.ExternalURL
 			p.LastSyncedAt = m.LastSyncedAt
 			p.SyncedBy = m.SyncedBy
+			if m.CurrentVersion > 0 {
+				p.CurrentVersion = m.CurrentVersion
+			}
 		}
 		pages = append(pages, p)
 	}
@@ -458,27 +463,51 @@ func (s *PGStore) SyncWiki(ctx context.Context, role, scopeKey string, scope *do
 	updated, skipped := 0, 0
 	for _, doc := range docs {
 		var prevHash string
-		_ = s.Pool.QueryRow(ctx, `SELECT content_hash FROM wiki_sync_pages WHERE doc_key = $1`, doc.DocKey).Scan(&prevHash)
-		if prevHash == doc.ContentHash {
+		var prevVer int
+		_ = s.Pool.QueryRow(ctx, `SELECT content_hash, COALESCE(current_version, 1) FROM wiki_sync_pages WHERE doc_key = $1`, doc.DocKey).Scan(&prevHash, &prevVer)
+
+		var verCount int
+		_ = s.Pool.QueryRow(ctx, `SELECT count(*) FROM wiki_page_versions WHERE doc_key = $1`, doc.DocKey).Scan(&verCount)
+
+		if prevHash == doc.ContentHash && verCount > 0 {
 			skipped++
 			continue
 		}
+
+		nextVer := prevVer + 1
+		if verCount == 0 {
+			nextVer = 1
+		}
+		var maxVer int
+		_ = s.Pool.QueryRow(ctx, `SELECT COALESCE(MAX(version), 0) FROM wiki_page_versions WHERE doc_key = $1`, doc.DocKey).Scan(&maxVer)
+		if maxVer+1 > nextVer {
+			nextVer = maxVer + 1
+		}
+
+		if _, err := s.Pool.Exec(ctx, `
+			INSERT INTO wiki_page_versions (doc_key, version, section, title, content_hash, markdown, synced_by, change_summary)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+			doc.DocKey, nextVer, doc.Section, doc.Title, doc.ContentHash, doc.Markdown, actor, triggerMode); err != nil {
+			return nil, err
+		}
+
 		extURL := doc.ExternalURL
 		if extURL == "" && cfg.BaseURL != "" && cfg.SpaceKey != "" {
 			extURL = strings.TrimRight(cfg.BaseURL, "/") + "/" + cfg.SpaceKey + "/" + doc.DocKey
 		}
 		if _, err := s.Pool.Exec(ctx, `
-			INSERT INTO wiki_sync_pages (doc_key, section, title, content_hash, markdown, external_url, last_synced_at, synced_by)
-			VALUES ($1,$2,$3,$4,$5,$6,now(),$7)
+			INSERT INTO wiki_sync_pages (doc_key, section, title, content_hash, markdown, external_url, current_version, last_synced_at, synced_by)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,now(),$8)
 			ON CONFLICT (doc_key) DO UPDATE SET
 				section = EXCLUDED.section,
 				title = EXCLUDED.title,
 				content_hash = EXCLUDED.content_hash,
 				markdown = EXCLUDED.markdown,
 				external_url = CASE WHEN EXCLUDED.external_url <> '' THEN EXCLUDED.external_url ELSE wiki_sync_pages.external_url END,
+				current_version = EXCLUDED.current_version,
 				last_synced_at = now(),
 				synced_by = EXCLUDED.synced_by`,
-			doc.DocKey, doc.Section, doc.Title, doc.ContentHash, doc.Markdown, extURL, actor); err != nil {
+			doc.DocKey, doc.Section, doc.Title, doc.ContentHash, doc.Markdown, extURL, nextVer, actor); err != nil {
 			return nil, err
 		}
 		updated++
@@ -546,6 +575,29 @@ func (s *PGStore) ListWikiRuns(ctx context.Context, limit int) ([]domain.WikiSyn
 			return nil, err
 		}
 		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// ListWikiPageVersions returns immutable historical revisions of a specific Wiki document (newest first).
+func (s *PGStore) ListWikiPageVersions(ctx context.Context, docKey string) ([]domain.WikiPageVersion, error) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT id::text, doc_key, version, section, title, content_hash, markdown, synced_by, change_summary, created_at
+		FROM wiki_page_versions
+		WHERE doc_key = $1
+		ORDER BY version DESC
+		LIMIT 30`, docKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]domain.WikiPageVersion, 0)
+	for rows.Next() {
+		var v domain.WikiPageVersion
+		if err := rows.Scan(&v.ID, &v.DocKey, &v.Version, &v.Section, &v.Title, &v.ContentHash, &v.Markdown, &v.SyncedBy, &v.ChangeSummary, &v.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
 	}
 	return out, rows.Err()
 }

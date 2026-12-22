@@ -109,6 +109,7 @@ func (s *Server) routes() {
 
 	s.registerGovernanceRoutes()
 	s.registerWikiRoutes()
+	s.registerBackupRoutes()
 	s.registerEnhancementRoutes()
 	s.registerAssetAndSettingsRoutes()
 
