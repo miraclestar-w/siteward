@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 type BackupBundle struct {
@@ -59,34 +61,28 @@ var backupTablesSpec = []tableExportSpec{
 }
 
 func computeTablesChecksum(tables map[string]json.RawMessage) string {
-	var keys []string
-	for _, spec := range backupTablesSpec {
-		if _, ok := tables[spec.name]; ok {
-			keys = append(keys, spec.name)
-		}
-	}
 	h := sha256.New()
-	for _, k := range keys {
-		h.Write([]byte(k))
+	var compactBuf bytes.Buffer
+	for _, spec := range backupTablesSpec {
+		raw, ok := tables[spec.name]
+		if !ok {
+			continue
+		}
+		h.Write([]byte(spec.name))
 		h.Write([]byte(":"))
-		var parsed any
-		dec := json.NewDecoder(bytes.NewReader(tables[k]))
-		dec.UseNumber()
-		if dec.Decode(&parsed) == nil {
-			if canon, err := json.Marshal(parsed); err == nil {
-				h.Write(canon)
-			} else {
-				h.Write(tables[k])
-			}
+		compactBuf.Reset()
+		if json.Compact(&compactBuf, raw) == nil {
+			h.Write(compactBuf.Bytes())
 		} else {
-			h.Write(tables[k])
+			h.Write(raw)
 		}
 		h.Write([]byte("\n"))
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// ExportFullBackup creates a complete, credential-sanitized JSON snapshot of all DCIM & governance tables.
+// ExportFullBackup creates a complete, credential-sanitized JSON snapshot of all DCIM & governance tables
+// using a single pgx.Batch roundtrip instead of 20 sequential queries.
 func (s *PGStore) ExportFullBackup(ctx context.Context, exportedBy string) (*BackupBundle, error) {
 	bundle := &BackupBundle{
 		SchemaVersion: "siteward-backup-v2",
@@ -96,54 +92,36 @@ func (s *PGStore) ExportFullBackup(ctx context.Context, exportedBy string) (*Bac
 		Tables:        make(map[string]json.RawMessage),
 	}
 
+	batch := &pgx.Batch{}
+	for _, spec := range backupTablesSpec {
+		q := fmt.Sprintf(`SELECT COALESCE(json_agg(t), '[]'::json)::text, count(*) FROM (%s) t`, spec.sql)
+		batch.Queue(q)
+	}
+	br := s.Pool.SendBatch(ctx, batch)
+	defer func() { _ = br.Close() }()
+
 	for _, spec := range backupTablesSpec {
 		var rawStr string
-		q := fmt.Sprintf(`SELECT COALESCE(json_agg(t), '[]'::json)::text FROM (%s) t`, spec.sql)
-		if err := s.Pool.QueryRow(ctx, q).Scan(&rawStr); err != nil {
+		var cnt int
+		if err := br.QueryRow().Scan(&rawStr, &cnt); err != nil {
 			return nil, fmt.Errorf("export table %s: %w", spec.name, err)
 		}
-		var arr []json.RawMessage
-		if err := json.Unmarshal([]byte(rawStr), &arr); err != nil {
-			arr = []json.RawMessage{}
-		}
-		bundle.Counts[spec.name] = len(arr)
+		bundle.Counts[spec.name] = cnt
 		bundle.Tables[spec.name] = json.RawMessage(rawStr)
 	}
 	bundle.SHA256 = computeTablesChecksum(bundle.Tables)
 	return bundle, nil
 }
 
-func (s *PGStore) queryCSVBytes(ctx context.Context, headers []string, sql string) ([]byte, error) {
+// EncodeBackupJSON serializes BackupBundle without HTML-escaping <, >, & so compacted table checksums stay byte-exact.
+func EncodeBackupJSON(bundle *BackupBundle) ([]byte, error) {
 	var buf bytes.Buffer
-	buf.Write([]byte{0xEF, 0xBB, 0xBF}) // UTF-8 BOM for direct Excel compatibility
-	w := csv.NewWriter(&buf)
-	if err := w.Write(headers); err != nil {
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(bundle); err != nil {
 		return nil, err
 	}
-	rows, err := s.Pool.Query(ctx, sql)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		vals, err := rows.Values()
-		if err != nil {
-			return nil, err
-		}
-		rec := make([]string, len(vals))
-		for i, v := range vals {
-			if v == nil {
-				rec[i] = ""
-			} else {
-				rec[i] = fmt.Sprint(v)
-			}
-		}
-		if err := w.Write(rec); err != nil {
-			return nil, err
-		}
-	}
-	w.Flush()
-	return buf.Bytes(), rows.Err()
+	return buf.Bytes(), nil
 }
 
 // BuildFullBackupZIPBytes generates an all-in-one disaster recovery + spreadsheet + Markdown Wiki archive.
@@ -152,7 +130,7 @@ func (s *PGStore) BuildFullBackupZIPBytes(ctx context.Context, exportedBy string
 	if err != nil {
 		return nil, err
 	}
-	manifestJSON, err := json.MarshalIndent(bundle, "", "  ")
+	manifestJSON, err := EncodeBackupJSON(bundle)
 	if err != nil {
 		return nil, err
 	}
@@ -191,19 +169,46 @@ func (s *PGStore) BuildFullBackupZIPBytes(ctx context.Context, exportedBy string
 			`SELECT l.name, p.name, p.model, p.ip_address, p.jam_count_30d, p.availability_pct, p.status FROM peripheral_printers p JOIN locations l ON l.id = p.location_id ORDER BY p.name`},
 	}
 
+	csvBatch := &pgx.Batch{}
 	for _, cd := range csvDefs {
-		csvBytes, err := s.queryCSVBytes(ctx, cd.headers, cd.sql)
-		if err != nil {
+		csvBatch.Queue(cd.sql)
+	}
+	csvBR := s.Pool.SendBatch(ctx, csvBatch)
+	for _, cd := range csvDefs {
+		rows, qErr := csvBR.Query()
+		if qErr != nil {
 			continue
 		}
+		var cbuf bytes.Buffer
+		cbuf.Write([]byte{0xEF, 0xBB, 0xBF})
+		cw := csv.NewWriter(&cbuf)
+		_ = cw.Write(cd.headers)
+		for rows.Next() {
+			vals, vErr := rows.Values()
+			if vErr != nil {
+				continue
+			}
+			rec := make([]string, len(vals))
+			for i, v := range vals {
+				if v != nil {
+					rec[i] = fmt.Sprint(v)
+				}
+			}
+			_ = cw.Write(rec)
+		}
+		rows.Close()
+		cw.Flush()
 		w, err := zw.Create(cd.file)
 		if err != nil {
+			_ = csvBR.Close()
 			return nil, err
 		}
-		if _, err := w.Write(csvBytes); err != nil {
+		if _, err := w.Write(cbuf.Bytes()); err != nil {
+			_ = csvBR.Close()
 			return nil, err
 		}
 	}
+	_ = csvBR.Close()
 
 	docs, err := s.BuildWikiDocuments(ctx, "admin", "global", nil, telemetryEnabled)
 	if err == nil {
@@ -281,18 +286,6 @@ func (s *PGStore) RestoreBackupBundle(ctx context.Context, raw []byte, actor str
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	upsertTable := func(table string, sqlStmt string) (int, error) {
-		rawTbl, ok := bundle.Tables[table]
-		if !ok || len(rawTbl) == 0 || string(rawTbl) == "[]" || string(rawTbl) == "null" {
-			return 0, nil
-		}
-		tag, err := tx.Exec(ctx, sqlStmt, string(rawTbl))
-		if err != nil {
-			return 0, fmt.Errorf("restore %s: %w", table, err)
-		}
-		return int(tag.RowsAffected()), nil
-	}
-
 	res := &BackupRestoreResult{
 		SchemaVersion: bundle.SchemaVersion,
 		RestoredAt:    time.Now().In(ShanghaiLoc).Format(time.RFC3339),
@@ -324,11 +317,12 @@ func (s *PGStore) RestoreBackupBundle(ctx context.Context, raw []byte, actor str
 			SELECT
 				(r->>'id')::uuid, (r->>'room_id')::uuid, NULLIF(r->>'rack_id','')::uuid, NULLIF(r->>'u_position','')::int,
 				COALESCE(NULLIF(r->>'mount_face',''),'front'), COALESCE((r->>'room_pos_x')::double precision,0), COALESCE((r->>'room_pos_y')::double precision,0),
-				COALESCE((SELECT dp.id FROM device_profiles dp WHERE dp.slug = r->>'profile_slug' LIMIT 1), NULLIF(r->>'profile_id','')::uuid),
+				COALESCE(dp.id, NULLIF(r->>'profile_id','')::uuid),
 				NULLIF(r->>'collector_id','')::uuid, r->>'name', COALESCE(r->>'asset_tag',''), COALESCE(r->>'serial_number',''),
 				COALESCE(r->>'mgmt_ip',''), COALESCE(NULLIF(r->>'status',''),'online'), COALESCE((r->>'version')::int,1),
 				COALESCE((r->'attrs')::jsonb,'{}'::jsonb), COALESCE((r->>'created_at')::timestamptz,now()), COALESCE((r->>'updated_at')::timestamptz,now())
 			FROM json_array_elements($1::json) AS r
+			LEFT JOIN device_profiles dp ON dp.slug = r->>'profile_slug'
 			ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, asset_tag = EXCLUDED.asset_tag, mgmt_ip = EXCLUDED.mgmt_ip, attrs = EXCLUDED.attrs, updated_at = now()`},
 		{"interfaces", `
 			INSERT INTO interfaces (id, device_id, name, if_index, port_category, speed_mbps, admin_status, oper_status, mac_address, ip_addresses, vlan_info, description, peer_interface_id, peer_label, cable_type, cable_color, attrs)
@@ -412,25 +406,44 @@ func (s *PGStore) RestoreBackupBundle(ctx context.Context, raw []byte, actor str
 			ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, availability_pct = EXCLUDED.availability_pct`},
 	}
 
+	type queuedStep struct {
+		name string
+	}
+	var queued []queuedStep
+	restoreBatch := &pgx.Batch{}
 	for _, step := range restorePlan {
-		n, err := upsertTable(step.name, step.sql)
-		if err != nil {
-			return nil, err
+		rawTbl, ok := bundle.Tables[step.name]
+		if !ok || len(rawTbl) == 0 || string(rawTbl) == "[]" || string(rawTbl) == "null" {
+			res.ImportedRows[step.name] = 0
+			continue
 		}
-		res.ImportedRows[step.name] = n
-		res.TotalApplied += n
+		restoreBatch.Queue(step.sql, string(rawTbl))
+		queued = append(queued, queuedStep{name: step.name})
+	}
+	if len(queued) > 0 {
+		br := tx.SendBatch(ctx, restoreBatch)
+		for _, qs := range queued {
+			tag, execErr := br.Exec()
+			if execErr != nil {
+				_ = br.Close()
+				return nil, fmt.Errorf("restore %s: %w", qs.name, execErr)
+			}
+			n := int(tag.RowsAffected())
+			res.ImportedRows[qs.name] = n
+			res.TotalApplied += n
+		}
+		_ = br.Close()
 	}
 
-	// Second pass for self-referencing peer_interface_id links on interfaces
+	// Second pass for self-referencing peer_interface_id links + sequence advances + audit in 1 batch
+	postBatch := &pgx.Batch{}
 	if rawIfs, ok := bundle.Tables["interfaces"]; ok && len(rawIfs) > 0 && string(rawIfs) != "[]" {
-		_, _ = tx.Exec(ctx, `
+		postBatch.Queue(`
 			UPDATE interfaces i
 			SET peer_interface_id = NULLIF(r->>'peer_interface_id','')::uuid
 			FROM json_array_elements($1::json) AS r
 			WHERE i.id = (r->>'id')::uuid AND NULLIF(r->>'peer_interface_id','') IS NOT NULL`, string(rawIfs))
 	}
-
-	// Advance business code sequences past restored counts to prevent same-day code collisions on fresh DBs
 	for _, seq := range []struct {
 		seqName string
 		tbl     string
@@ -441,13 +454,14 @@ func (s *PGStore) RestoreBackupBundle(ctx context.Context, raw []byte, actor str
 		{"seq_qa_code", "knowledge_qa"},
 		{"seq_plan_code", "inspection_plans"},
 	} {
-		_, _ = tx.Exec(ctx, fmt.Sprintf(
+		postBatch.Queue(fmt.Sprintf(
 			`SELECT setval('%s', GREATEST((SELECT last_value FROM %s), 1001 + (SELECT count(*) FROM %s)::bigint))`,
 			seq.seqName, seq.seqName, seq.tbl))
 	}
-
 	diffBytes, _ := json.Marshal(map[string]any{"total_applied": res.TotalApplied, "tables": len(res.ImportedRows)})
-	_, _ = tx.Exec(ctx, `INSERT INTO audit_logs (actor, action, entity_type, entity_id, diff) VALUES ($1, 'backup_restored', 'system', 'backup_manifest', $2)`, actor, diffBytes)
+	postBatch.Queue(`INSERT INTO audit_logs (actor, action, entity_type, entity_id, diff) VALUES ($1, 'backup_restored', 'system', 'backup_manifest', $2)`, actor, diffBytes)
+	postBR := tx.SendBatch(ctx, postBatch)
+	_ = postBR.Close()
 
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err

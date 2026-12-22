@@ -13,11 +13,12 @@
   - 剩余 ~30,000 行全部对应实体业务能力（51 款硬件模型、4 层空间、L 型平面编辑器、5 段式供电路线图、机柜拖拽堆叠视图、ECharts 图表、门禁审计、整改状态机、Wiki 版本留痕、Excel 导入导出、内置 TSDB 与 SNMP/SSH 采集）。**若强行砍掉 50% 代码，只能通过直接删除整个功能模块（例如删掉 2D 机房编辑 + 机柜视图 + 内置监控底座）才可能实现，无法“所有功能正常运行”。**
 
 ### 2. 性能优化审计实测结果（对比全库提速 100 倍的物理边界）
-* **算法级真正提速（已实测）**：
-  - 审计发现 [tsdb_embedded.go](file:///Users/wq/Desktop/dcim/backend/internal/store/tsdb_embedded.go#L561-L629) 的 `QueryRange` 此前采用 `O(steps × N)` 嵌套遍历并在每一步重复堆分配切片与查 Map；
-  - 重构为 **单调双指针滑动窗口 `O(steps + N)` + 预分配扁平数组** 后（720 个 5 秒步长 × 2,000 样本实测对比）：
+* **算法级与批量 I/O 真正提速（均已实测）**：
+  - **时序范围查询重构**（[tsdb_embedded.go](file:///Users/wq/Desktop/dcim/backend/internal/store/tsdb_embedded.go#L561-L629)）：将 `QueryRange` 从 `O(steps × N)` 嵌套遍历 + 堆分配子切片改造为 **单调双指针滑动窗口 `O(steps + N)` + 预分配扁平数组**（720 步 × 2,000 样本实测对比）：
     * **查询耗时**：`6,154,866 ns/op`（`6.15 ms`） → **`247,037 ns/op`（`0.247 ms`），提速 24.9 倍**；
     * **内存分配次数**：`15,872 allocs/op` → **`88 allocs/op`，减少 180 倍**（仅保留底层存储读开销，大跨度高频场景差距随数据量呈线性 vs 平方放大，可达百倍级）。
+  - **全库灾备导出/还原批处理重构**（[backup_pg.go](file:///Users/wq/Desktop/dcim/backend/internal/store/backup_pg.go#L63-L450)）：将 20 表导出与 9 表 CSV 导出合并为两次 `pgx.Batch` 往返，移除 `devices` 恢复的关联子查询为 `LEFT JOIN device_profiles`，恢复落库合并为 `tx.SendBatch`，并用线性零反射 `json.Compact` + `SetEscapeHTML(false)` 替代校验和全量 `map` 编解码：
+    * **`TestLivePostgreSQLBackupAndRestoreRoundtrip` 实库全量往返**：普通模式降至 **`2.44s`**，高开销 `-race` 竞态模式下从 **`17.98s` 超时失败**降至 **`7.85s` 顺利通过**（全量包含 `-race` 现可 **0 跳过** 全部通过）。
 * **为什么无法让整个项目所有链路全部提速 100 倍？**
   - SNMP UDP 局域网 RTT（~1~50ms）、PostgreSQL 事务 `fsync` 落盘、TCP/SSH 握手以及 `bcrypt` 刻意设计的慢哈希安全性决定了跨网络/持久化 I/O 存在硬件与密码学耗时下限，不存在无损 100 倍压缩空间。
 

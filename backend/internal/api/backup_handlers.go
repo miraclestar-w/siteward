@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -48,7 +47,11 @@ func (s *Server) handleExportBackupJSON(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	raw, _ := json.MarshalIndent(bundle, "", "  ")
+	raw, err := store.EncodeBackupJSON(bundle)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
 	fn := "siteward-backup-" + time.Now().Format("20060102-1504") + ".json"
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+fn+`"`)
