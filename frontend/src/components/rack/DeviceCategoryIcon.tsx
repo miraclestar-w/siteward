@@ -51,8 +51,9 @@ export function categoryMeta(category?: string): {
     case 'water_leak':
       return { label: '水浸', color: '#f43f5e', bg: 'rgba(244,63,94,0.16)', Icon: Droplets }
     case 'io_module':
-    case 'gateway':
       return { label: '动环IO', color: '#2dd4bf', bg: 'rgba(45,212,191,0.14)', Icon: Cpu }
+    case 'gateway':
+      return { label: '协议网关', color: '#22d3ee', bg: 'rgba(34,211,238,0.14)', Icon: Cpu }
     case 'access_control':
       return { label: '门禁', color: '#c084fc', bg: 'rgba(192,132,252,0.14)', Icon: KeyRound }
     case 'camera':
