@@ -27,6 +27,10 @@ type EmbeddedTSDB struct {
 	mu     sync.RWMutex
 	series map[string]map[string][]tstorage.Label // metric -> canonicalKey -> labels
 	dirty  bool
+
+	stopOnce sync.Once
+	stopCh   chan struct{}
+	wg       sync.WaitGroup
 }
 
 func NewEmbeddedTSDB(dataPath string) (*EmbeddedTSDB, error) {
@@ -51,9 +55,26 @@ func NewEmbeddedTSDB(dataPath string) (*EmbeddedTSDB, error) {
 		dataPath:  dataPath,
 		indexPath: filepath.Join(dataPath, "series_index.json"),
 		series:    make(map[string]map[string][]tstorage.Label),
+		stopCh:    make(chan struct{}),
 	}
 	db.loadIndex()
+	db.wg.Add(1)
+	go db.indexFlusher()
 	return db, nil
+}
+
+func (e *EmbeddedTSDB) indexFlusher() {
+	defer e.wg.Done()
+	t := time.NewTicker(5 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-e.stopCh:
+			return
+		case <-t.C:
+			e.persistIndexIfDirty()
+		}
+	}
 }
 
 func (e *EmbeddedTSDB) loadIndex() {
@@ -68,28 +89,52 @@ func (e *EmbeddedTSDB) loadIndex() {
 }
 
 func (e *EmbeddedTSDB) persistIndexIfDirty() {
-	e.mu.Lock()
+	e.mu.RLock()
 	if !e.dirty {
-		e.mu.Unlock()
+		e.mu.RUnlock()
 		return
 	}
 	raw, err := json.Marshal(e.series)
-	if err == nil {
-		_ = os.WriteFile(e.indexPath, raw, 0o644)
+	e.mu.RUnlock()
+	if err != nil {
+		return
 	}
-	e.dirty = false
-	e.mu.Unlock()
+	tmpPath := e.indexPath + ".tmp"
+	if writeErr := os.WriteFile(tmpPath, raw, 0o644); writeErr == nil {
+		_ = os.Rename(tmpPath, e.indexPath)
+		e.mu.Lock()
+		e.dirty = false
+		e.mu.Unlock()
+	}
 }
 
 func (e *EmbeddedTSDB) Close() error {
 	if e == nil {
 		return nil
 	}
+	e.stopOnce.Do(func() { close(e.stopCh) })
+	e.wg.Wait()
 	e.persistIndexIfDirty()
 	if e.storage != nil {
 		return e.storage.Close()
 	}
 	return nil
+}
+
+func (e *EmbeddedTSDB) DiskUsageBytes() int64 {
+	if e == nil || e.dataPath == "" {
+		return 0
+	}
+	var total int64
+	_ = filepath.WalkDir(e.dataPath, func(_ string, d os.DirEntry, err error) error {
+		if err == nil && d != nil && !d.IsDir() {
+			if info, iErr := d.Info(); iErr == nil {
+				total += info.Size()
+			}
+		}
+		return nil
+	})
+	return total
 }
 
 func (e *EmbeddedTSDB) SeriesCount() int {
@@ -132,7 +177,6 @@ func (e *EmbeddedTSDB) InsertRows(rows []tstorage.Row) error {
 	}
 	nowSec := time.Now().Unix()
 	clean := make([]tstorage.Row, 0, len(rows))
-	newSeries := false
 
 	e.mu.Lock()
 	for _, r := range rows {
@@ -150,7 +194,6 @@ func (e *EmbeddedTSDB) InsertRows(rows []tstorage.Row) error {
 		if _, exists := e.series[r.Metric][key]; !exists {
 			e.series[r.Metric][key] = sortedLbls
 			e.dirty = true
-			newSeries = true
 		}
 		clean = append(clean, r)
 	}
@@ -159,13 +202,7 @@ func (e *EmbeddedTSDB) InsertRows(rows []tstorage.Row) error {
 	if len(clean) == 0 {
 		return nil
 	}
-	if err := e.storage.InsertRows(clean); err != nil {
-		return err
-	}
-	if newSeries {
-		e.persistIndexIfDirty()
-	}
-	return nil
+	return e.storage.InsertRows(clean)
 }
 
 // ImportPrometheusLines parses Prometheus text format exposition lines and inserts them in one batch.

@@ -18,14 +18,21 @@ import (
 )
 
 type CollectorStats struct {
-	Enabled       bool   `json:"enabled"`
-	IntervalSec   int    `json:"interval_sec"`
-	WorkerCount   int    `json:"worker_count"`
-	TrapAddr      string `json:"trap_addr"`
-	CyclesTotal   int64  `json:"cycles_total"`
-	SamplesWritten int64 `json:"samples_written"`
-	TrapsReceived int64  `json:"traps_received"`
-	LastCycleAt   string `json:"last_cycle_at,omitempty"`
+	Enabled         bool   `json:"enabled"`
+	IntervalSec     int    `json:"interval_sec"`
+	WorkerCount     int    `json:"worker_count"`
+	TrapAddr        string `json:"trap_addr"`
+	CyclesTotal     int64  `json:"cycles_total"`
+	SamplesWritten  int64  `json:"samples_written"`
+	TrapsReceived   int64  `json:"traps_received"`
+	LastCycleMs     int64  `json:"last_cycle_ms"`
+	CooldownDevices int    `json:"cooldown_devices"`
+	LastCycleAt     string `json:"last_cycle_at,omitempty"`
+}
+
+type hostBackoff struct {
+	streak int
+	until  time.Time
 }
 
 // Collector embeds native SNMPv2c/v3 polling, 64-bit counter collection, SNMP Trap ingestion,
@@ -43,7 +50,12 @@ type Collector struct {
 	cyclesTotal    atomic.Int64
 	samplesWritten atomic.Int64
 	trapsReceived  atomic.Int64
+	lastCycleMs    atomic.Int64
+	cooldownCount  atomic.Int32
 	lastCycleAt    atomic.Value
+
+	failMu   sync.Mutex
+	failures map[string]hostBackoff
 }
 
 func NewCollector(pg *store.PGStore, vm *store.VMClient, bus *store.Bus, batch *store.BatchIngestor, cm *cluster.Manager, intervalSec int, trapAddr string) *Collector {
@@ -57,8 +69,15 @@ func NewCollector(pg *store.PGStore, vm *store.VMClient, bus *store.Bus, batch *
 		batch:       batch,
 		cluster:     cm,
 		intervalSec: intervalSec,
-		workers:     16,
+		workers:     32,
 		trapAddr:    trapAddr,
+		failures:    make(map[string]hostBackoff),
+	}
+}
+
+func (c *Collector) SetWorkers(n int) {
+	if n >= 4 && n <= 256 {
+		c.workers = n
 	}
 }
 
@@ -68,14 +87,16 @@ func (c *Collector) Stats() CollectorStats {
 		lastStr, _ = v.(string)
 	}
 	return CollectorStats{
-		Enabled:        true,
-		IntervalSec:    c.intervalSec,
-		WorkerCount:    c.workers,
-		TrapAddr:       c.trapAddr,
-		CyclesTotal:    c.cyclesTotal.Load(),
-		SamplesWritten: c.samplesWritten.Load(),
-		TrapsReceived:  c.trapsReceived.Load(),
-		LastCycleAt:    lastStr,
+		Enabled:         true,
+		IntervalSec:     c.intervalSec,
+		WorkerCount:     c.workers,
+		TrapAddr:        c.trapAddr,
+		CyclesTotal:     c.cyclesTotal.Load(),
+		SamplesWritten:  c.samplesWritten.Load(),
+		TrapsReceived:   c.trapsReceived.Load(),
+		LastCycleMs:     c.lastCycleMs.Load(),
+		CooldownDevices: int(c.cooldownCount.Load()),
+		LastCycleAt:     lastStr,
 	}
 }
 
@@ -99,10 +120,43 @@ func (c *Collector) Start(ctx context.Context) {
 	}
 }
 
+func (c *Collector) RunOnce(ctx context.Context) {
+	c.runCycle(ctx)
+}
+
+func (c *Collector) isCoolingDown(deviceID string, now time.Time) bool {
+	c.failMu.Lock()
+	defer c.failMu.Unlock()
+	b, ok := c.failures[deviceID]
+	return ok && now.Before(b.until)
+}
+
+func (c *Collector) recordPollOutcome(deviceID string, ok bool) {
+	c.failMu.Lock()
+	defer c.failMu.Unlock()
+	if ok {
+		delete(c.failures, deviceID)
+		return
+	}
+	b := c.failures[deviceID]
+	b.streak++
+	shift := b.streak - 1
+	if shift > 4 {
+		shift = 4
+	}
+	backoff := time.Duration(30<<shift) * time.Second
+	if backoff > 300*time.Second {
+		backoff = 300 * time.Second
+	}
+	b.until = time.Now().Add(backoff)
+	c.failures[deviceID] = b
+}
+
 func (c *Collector) runCycle(ctx context.Context) {
 	if c.pg == nil || c.vm == nil || !c.vm.Enabled() {
 		return
 	}
+	cycleStart := time.Now()
 	devs, err := c.pg.ListDevices(ctx, "", "")
 	if err != nil {
 		return
@@ -113,13 +167,21 @@ func (c *Collector) runCycle(ctx context.Context) {
 		profMap[p.Slug] = p
 	}
 
+	now := time.Now()
+	cooldownCnt := int32(0)
 	jobs := make(chan domain.Device, len(devs))
 	for _, d := range devs {
-		if shouldPollDevice(d) {
-			jobs <- d
+		if !shouldPollDevice(d) {
+			continue
 		}
+		if c.isCoolingDown(d.ID, now) {
+			cooldownCnt++
+			continue
+		}
+		jobs <- d
 	}
 	close(jobs)
+	c.cooldownCount.Store(cooldownCnt)
 	if len(jobs) == 0 {
 		return
 	}
@@ -138,7 +200,8 @@ func (c *Collector) runCycle(ctx context.Context) {
 			defer wg.Done()
 			for d := range jobs {
 				prof := profMap[d.ProfileSlug]
-				lines, nSamples := c.pollDevice(ctx, d, prof)
+				lines, nSamples, ok := c.pollDevice(ctx, d, prof)
+				c.recordPollOutcome(d.ID, ok)
 				if nSamples > 0 {
 					c.samplesWritten.Add(int64(nSamples))
 					sbMu.Lock()
@@ -154,6 +217,7 @@ func (c *Collector) runCycle(ctx context.Context) {
 		_ = c.vm.ImportPrometheus(ctx, sb.String())
 	}
 	c.cyclesTotal.Add(1)
+	c.lastCycleMs.Store(time.Since(cycleStart).Milliseconds())
 	c.lastCycleAt.Store(time.Now().Format(time.RFC3339))
 }
 
@@ -176,10 +240,14 @@ func shouldPollDevice(d domain.Device) bool {
 }
 
 // PollDeviceOnce performs a real SNMPv2c / TCP probe for a single device using its profile's collect_template.
-func (c *Collector) pollDevice(ctx context.Context, d domain.Device, prof domain.DeviceProfile) (string, int) {
+func (c *Collector) pollDevice(ctx context.Context, d domain.Device, prof domain.DeviceProfile) (string, int, bool) {
+	targetHost := d.MgmtIP
 	community := "public"
 	port := uint16(161)
 	if d.ProtocolCfg != nil {
+		if h, ok := d.ProtocolCfg["snmp_host"].(string); ok && strings.TrimSpace(h) != "" {
+			targetHost = strings.TrimSpace(h)
+		}
 		if cm, ok := d.ProtocolCfg["community"].(string); ok && cm != "" {
 			community = cm
 		}
@@ -189,7 +257,7 @@ func (c *Collector) pollDevice(ctx context.Context, d domain.Device, prof domain
 	}
 
 	g := &gosnmp.GoSNMP{
-		Target:    d.MgmtIP,
+		Target:    targetHost,
 		Port:      port,
 		Community: community,
 		Version:   gosnmp.Version2c,
@@ -197,7 +265,8 @@ func (c *Collector) pollDevice(ctx context.Context, d domain.Device, prof domain
 		Retries:   1,
 	}
 	if err := g.Connect(); err != nil {
-		return c.tcpProbeFallback(d), 0
+		ok := c.tcpProbeFallback(d)
+		return "", 0, ok
 	}
 	defer func() { _ = g.Conn.Close() }()
 
@@ -237,11 +306,28 @@ func (c *Collector) pollDevice(ctx context.Context, d domain.Device, prof domain
 		return nil
 	})
 
-	// 2. Profile-driven scalar OIDs (CPU, Temp, UPS Load/Battery, WaterLeak — zero vendor hardcoding!)
+	// 2. Profile-driven scalar OIDs (supports both snmp.device_metrics map and oids list; zero vendor hardcoding!)
+	var oidList []string
+	metricByOID := map[string]string{}
+	scaleByOID := map[string]float64{}
+	if snmpCfg, ok := prof.CollectTemplate["snmp"].(map[string]any); ok {
+		if devMetrics, ok := snmpCfg["device_metrics"].(map[string]any); ok {
+			for metric, rawOID := range devMetrics {
+				if oid, ok := rawOID.(string); ok && oid != "" && metric != "" {
+					qOID := oid
+					if !strings.HasSuffix(qOID, ".0") {
+						qOID += ".0"
+					}
+					oidList = append(oidList, qOID)
+					metricByOID[qOID] = metric
+					metricByOID[oid] = metric
+					scaleByOID[qOID] = 1
+					scaleByOID[oid] = 1
+				}
+			}
+		}
+	}
 	if oids, ok := prof.CollectTemplate["oids"].([]any); ok {
-		var oidList []string
-		metricByOID := map[string]string{}
-		scaleByOID := map[string]float64{}
 		for _, raw := range oids {
 			m, ok := raw.(map[string]any)
 			if !ok {
@@ -259,35 +345,49 @@ func (c *Collector) pollDevice(ctx context.Context, d domain.Device, prof domain
 				}
 			}
 		}
-		if len(oidList) > 0 {
-			if pkt, err := g.Get(oidList); err == nil {
-				for _, v := range pkt.Variables {
-					metric := metricByOID[v.Name]
-					if metric == "" {
-						continue
-					}
-					val := pduFloat(v) * scaleByOID[v.Name]
-					fmt.Fprintf(&sb, "%s{%s=%q} %.4f %d\n", metric, profile.LabelDeviceID, d.ID, val, nowTs)
-					samples++
+	}
+	if len(oidList) > 0 {
+		if pkt, err := g.Get(oidList); err == nil {
+			for _, v := range pkt.Variables {
+				if v.Type == gosnmp.NoSuchObject || v.Type == gosnmp.NoSuchInstance {
+					continue
 				}
+				metric := metricByOID[v.Name]
+				if metric == "" {
+					continue
+				}
+				sc := scaleByOID[v.Name]
+				if sc == 0 {
+					sc = 1
+				}
+				val := pduFloat(v) * sc
+				fmt.Fprintf(&sb, "%s{%s=%q} %.4f %d\n", metric, profile.LabelDeviceID, d.ID, val, nowTs)
+				samples++
 			}
 		}
 	}
 
-	return sb.String(), samples
+	return sb.String(), samples, samples > 0
 }
 
-func (c *Collector) tcpProbeFallback(d domain.Device) string {
+func (c *Collector) tcpProbeFallback(d domain.Device) bool {
+	sshPort := "22"
+	if d.ProtocolCfg != nil {
+		if pt, ok := d.ProtocolCfg["ssh_port"].(float64); ok && pt > 0 {
+			sshPort = fmt.Sprintf("%d", int(pt))
+		}
+	}
 	start := time.Now()
-	conn, err := net.DialTimeout("tcp", net.JoinHostPort(d.MgmtIP, "22"), 1500*time.Millisecond)
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(d.MgmtIP, sshPort), 1500*time.Millisecond)
 	rttMs := float64(time.Since(start).Microseconds()) / 1000.0
 	if err == nil {
 		_ = conn.Close()
 		if c.batch != nil {
 			c.batch.EnqueueISP(d.RoomID, nil, d.MgmtIP, time.Now(), rttMs, rttMs, 0, 0, nil)
 		}
+		return true
 	}
-	return ""
+	return false
 }
 
 func (c *Collector) listenTraps(ctx context.Context) {

@@ -40,7 +40,7 @@
 # 1. 启动 PostgreSQL 16
 make up-pg
 
-# 2. 启动内置 TSDB (tstorage) + SNMP/SSH 采集池 + PG 微批保护的 SiteWard 服务端
+# 2. 启动内置 TSDB (tstorage) + 32 并发 SNMP/SSH 采集池 + 本地 Mock 靶机 + PG 微批保护
 cd backend && SEED_DEMO=true ENABLE_TELEMETRY=true ENABLE_POLLER=true go run ./cmd/server
 
 # 3. 启动前端开发服务（工作台: http://localhost:5173/ ，系统门户: http://localhost:5173/welcome）

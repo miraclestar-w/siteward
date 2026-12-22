@@ -638,7 +638,7 @@ export function SettingsPage({
                         : '已关闭'}
                   </div>
                   <div className="mt-0.5" style={{ color: 'var(--text-3)' }}>
-                    索引序列: {runtimeData.tsdb_series_count}
+                    索引序列: {runtimeData.tsdb_series_count} · 占用 {((runtimeData.tsdb_disk_bytes ?? 0) / 1024 / 1024).toFixed(2)} MB
                   </div>
                 </div>
                 <div className="dcim-subcard p-3">
@@ -647,7 +647,8 @@ export function SettingsPage({
                     {runtimeData.poller?.enabled ? `${runtimeData.poller.worker_count} 并发 (${runtimeData.poller.interval_sec}s)` : '未启用'}
                   </div>
                   <div className="mt-0.5" style={{ color: 'var(--text-3)' }}>
-                    周期 {runtimeData.poller?.cycles_total ?? 0} · 样本 {runtimeData.poller?.samples_written ?? 0}
+                    周期 {runtimeData.poller?.cycles_total ?? 0} ({runtimeData.poller?.last_cycle_ms ?? 0}ms) · 样本 {runtimeData.poller?.samples_written ?? 0}
+                    {(runtimeData.poller?.cooldown_devices ?? 0) > 0 ? ` · 熔断 ${runtimeData.poller?.cooldown_devices}` : ''}
                   </div>
                 </div>
                 <div className="dcim-subcard p-3">

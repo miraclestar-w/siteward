@@ -356,6 +356,17 @@ func (s *PGStore) GetDeviceDetail(ctx context.Context, deviceID string) (*domain
 	return &d, nil
 }
 
+// GetDeviceProtocolConfigRaw fetches unmasked protocol_cfg strictly for server-side Poller / Read-only SSH calls.
+func (s *PGStore) GetDeviceProtocolConfigRaw(ctx context.Context, deviceID string) (domain.JSONMap, error) {
+	var raw []byte
+	if err := s.Pool.QueryRow(ctx, `SELECT protocol_cfg FROM devices WHERE id = $1`, deviceID).Scan(&raw); err != nil {
+		return nil, err
+	}
+	out := make(domain.JSONMap)
+	_ = json.Unmarshal(raw, &out)
+	return out, nil
+}
+
 // UpdateDevice performs safe partial PATCH (pointer fields + JSONB merge + optimistic version lock + audit log).
 func (s *PGStore) UpdateDevice(ctx context.Context, deviceID, actor string, patch domain.DevicePatch) error {
 	var attrsBytes []byte

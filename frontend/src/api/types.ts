@@ -769,6 +769,7 @@ export interface TelemetryRuntimeStatus {
   telemetry_enabled: boolean
   tsdb_mode: 'embedded_tstorage' | 'external_vm' | 'disabled'
   tsdb_series_count: number
+  tsdb_disk_bytes?: number
   pubsub_mode: 'local_bus' | 'external_nats' | 'disabled'
   poller?: {
     enabled: boolean
@@ -778,6 +779,8 @@ export interface TelemetryRuntimeStatus {
     cycles_total: number
     samples_written: number
     traps_received: number
+    last_cycle_ms?: number
+    cooldown_devices?: number
     last_cycle_at?: string
   } | null
   batch_ingestor?: {

@@ -115,6 +115,8 @@ func main() {
 	if seedDemo {
 		runDemoSeeds(ctx, pg, nodeID)
 	}
+	enableMockTargets := envMode != "production" && enableTelemetry && seedDemo && envOr("ENABLE_MOCK_TARGETS", "true") == "true"
+	startMockTargetsIfEnabled(ctx, pg, nodeID, enableMockTargets)
 
 	var vm *store.VMClient
 	if enableTelemetry {
@@ -151,7 +153,12 @@ func main() {
 
 	var collector *poller.Collector
 	if enablePoller {
+		pollerWorkers := 32
+		if pw, convErr := strconv.Atoi(envOr("POLLER_WORKERS", "32")); convErr == nil && pw >= 4 && pw <= 256 {
+			pollerWorkers = pw
+		}
 		collector = poller.NewCollector(pg, vm, bus, batch, cm, pollIntervalSec, trapListenAddr)
+		collector.SetWorkers(pollerWorkers)
 		go collector.Start(ctx)
 	}
 

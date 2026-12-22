@@ -41,8 +41,10 @@
 | `PG_MAX_CONNS` | PostgreSQL 连接池上限 | 默认 `32`（`MinConns=4`，可选范围 `8~200`） |
 | `ENABLE_TELEMETRY` | 是否开启实时采控与时序存储 | `true` 时若未填 `VM_URL`/`NATS_URL`，自动使用内置 `tstorage` + `LocalBus`；`false` 降级纯 PG |
 | `TSDB_DIR` | 内置 `tstorage` 磁盘数据目录 | 默认 `data/tsdb`（2 小时分区，保留 7 天） |
-| `ENABLE_POLLER` | 是否启用内置 16 并发 SNMP/Trap 采集池 | 默认与 `ENABLE_TELEMETRY` 同步开启，且仅在 Leader 节点运行 |
+| `ENABLE_POLLER` | 是否启用内置并发 SNMP/Trap 采集池 | 默认与 `ENABLE_TELEMETRY` 同步开启，且仅在 Leader 节点运行 |
+| `POLLER_WORKERS` | 内置采集池并发协程数 | 默认 `32`（可选 `4~256`），配死设备指数退避熔断（`30s ~ 300s`） |
 | `POLL_INTERVAL_SEC` | 内置 SNMP 轮询间隔秒数 | 默认 `15`（可选 `5~300`） |
+| `ENABLE_MOCK_TARGETS` | 非生产开发模式下是否启动本地 SNMP/SSH 靶机 | 仅非 `-tags nodemo` 且 `ENV!=production` 时生效；默认与 `SEED_DEMO=true` 联动，便于无真机演示 |
 | `TRAP_LISTEN_ADDR` | 内置 SNMP Trap UDP 监听地址（如 `:1162`） | 留空不开启 UDP 监听；开启后自动并入 `BatchIngestor` 消重缓冲 |
 | `DEVICE_SSH_USER` / `DEVICE_SSH_PASS` | 只读 SSH 抓配置的默认备用凭据 | 可选（优先使用设备属性 `protocol_cfg` 或前端弹窗输入） |
 | `VM_URL` / `NATS_URL` | 可选外接 VictoriaMetrics / NATS 地址 | 留空则全内置零外部组件；填写后平滑切换为外部集群 |

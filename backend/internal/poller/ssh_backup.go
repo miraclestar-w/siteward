@@ -70,12 +70,23 @@ func FetchReadOnlyConfigSnapshot(ctx context.Context, pg *store.PGStore, dev dom
 		HostKeyCallback: ssh.InsecureIgnoreHostKey(), // Lab/internal device management network
 		Timeout:         6 * time.Second,
 	}
-	dialer := &net.Dialer{Timeout: 5 * time.Second}
-	rawConn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(dev.MgmtIP, "22"))
-	if err != nil {
-		return nil, false, fmt.Errorf("ssh tcp dial %s: %w", dev.MgmtIP, err)
+	sshHost := dev.MgmtIP
+	sshPort := "22"
+	if dev.ProtocolCfg != nil {
+		if h, ok := dev.ProtocolCfg["ssh_host"].(string); ok && strings.TrimSpace(h) != "" {
+			sshHost = strings.TrimSpace(h)
+		}
+		if pt, ok := dev.ProtocolCfg["ssh_port"].(float64); ok && pt > 0 {
+			sshPort = fmt.Sprintf("%d", int(pt))
+		}
 	}
-	c, chans, reqs, err := ssh.NewClientConn(rawConn, net.JoinHostPort(dev.MgmtIP, "22"), cfg)
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	addr := net.JoinHostPort(sshHost, sshPort)
+	rawConn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return nil, false, fmt.Errorf("ssh tcp dial %s: %w", addr, err)
+	}
+	c, chans, reqs, err := ssh.NewClientConn(rawConn, addr, cfg)
 	if err != nil {
 		_ = rawConn.Close()
 		return nil, false, fmt.Errorf("ssh handshake: %w", err)

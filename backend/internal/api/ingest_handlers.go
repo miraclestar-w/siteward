@@ -202,13 +202,19 @@ func (s *Server) handleCollectDeviceConfig(w http.ResponseWriter, r *http.Reques
 		SSHPassword string `json:"ssh_password"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
+	rawProto, _ := s.pg.GetDeviceProtocolConfigRaw(ctx, id)
+	devTarget := *dev
+	if len(rawProto) > 0 {
+		devTarget.ProtocolCfg = rawProto
+	}
+
 	sshUser := strings.TrimSpace(body.SSHUser)
 	sshPass := body.SSHPassword
-	if sshUser == "" && dev.ProtocolCfg != nil {
-		if u, ok := dev.ProtocolCfg["ssh_user"].(string); ok {
+	if sshUser == "" && devTarget.ProtocolCfg != nil {
+		if u, ok := devTarget.ProtocolCfg["ssh_user"].(string); ok {
 			sshUser = u
 		}
-		if p, ok := dev.ProtocolCfg["ssh_password"].(string); ok && sshPass == "" {
+		if p, ok := devTarget.ProtocolCfg["ssh_password"].(string); ok && sshPass == "" {
 			sshPass = p
 		}
 	}
@@ -219,7 +225,7 @@ func (s *Server) handleCollectDeviceConfig(w http.ResponseWriter, r *http.Reques
 		sshPass = os.Getenv("DEVICE_SSH_PASS")
 	}
 
-	snap, changed, err := poller.FetchReadOnlyConfigSnapshot(ctx, s.pg, *dev, sshUser, sshPass)
+	snap, changed, err := poller.FetchReadOnlyConfigSnapshot(ctx, s.pg, devTarget, sshUser, sshPass)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
@@ -263,6 +269,7 @@ func (s *Server) handleTelemetryRuntime(w http.ResponseWriter, r *http.Request) 
 		"telemetry_enabled": s.telemetryEnabled,
 		"tsdb_mode":         tsdbMode,
 		"tsdb_series_count": s.vm.SeriesCount(),
+		"tsdb_disk_bytes":   s.vm.DiskUsageBytes(),
 		"pubsub_mode":       pubsubMode,
 		"poller":            pollerStats,
 		"batch_ingestor":    batchStats,

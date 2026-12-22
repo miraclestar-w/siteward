@@ -53,6 +53,13 @@ func (v *VMClient) SeriesCount() int {
 	return v.tsdb.SeriesCount()
 }
 
+func (v *VMClient) DiskUsageBytes() int64 {
+	if v == nil || v.tsdb == nil {
+		return 0
+	}
+	return v.tsdb.DiskUsageBytes()
+}
+
 func (v *VMClient) Close() error {
 	if v != nil && v.tsdb != nil {
 		return v.tsdb.Close()
