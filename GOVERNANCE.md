@@ -45,3 +45,11 @@
 
 * **安全附件**：上传时强制读取前 512 字节进行魔数 MIME 嗅探白名单校验（放行 JPEG/PNG/WebP/PDF，拦截 HTML/SVG/脚本防存储型 XSS）；下载强制输出 `Content-Disposition: attachment` 与 `X-Content-Type-Options: nosniff` 并校验职场与供应商归属。
 * **月报严格边界与不可变快照**：按 `Asia/Shanghai` 自然月 `[monthStart, nextMonthStart)` 统计完结飞检、逾期整改与故障复盘；支持 `POST /api/v1/governance/reports/monthly/archive` 生成带递增版本号（`v1, v2...`）的不可变归档快照。
+
+---
+
+## 5. Wiki 知识库联动、活台账与 QA 沉淀
+
+* **唯一事实源（Single Source of Truth）**：所有台账变更、验收标准、飞检归档、故障 QA 与月报均由 SiteWard 数据库实时渲染为 5 大知识目录（`01-活台账 / 02-验收标准 / 03-飞检与整改 / 04-故障与QA / 05-月报归档`），并按 `site_owner`/`vendor` 权限边界裁剪输出。
+* **内容 Hash 幂等外推 + 离线压缩包**：支持一键同步到内置归档表 `wiki_sync_pages` 及可选外部飞书/Notion/Confluence/Webhook 通道（`api_token` 接口返回脱敏 `******`），也可直接下载标准化 `.zip` Markdown 知识库包。
+* **故障一键沉淀 QA**：在「故障复盘」页可将已定位根因的故障单一键转化为结构化 `knowledge_qa` 条目，绑定型号、运营商与排查口诀。

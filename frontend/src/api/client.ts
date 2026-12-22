@@ -36,7 +36,11 @@ import type {
   TelemetrySeries,
   UserAccount,
   Vendor,
+  WikiOverviewPayload,
+  WikiSyncConfig,
+  WikiSyncRun,
   WorkplaceZone,
+  KnowledgeQA,
 } from './types'
 
 export class AuthError extends Error {
@@ -385,6 +389,23 @@ export const api = {
       body: JSON.stringify(body),
     }),
   auditLogs: () => request<{ items: AuditLogItem[] }>('/api/v1/system/audit-logs'),
+
+  wikiOverview: () => request<WikiOverviewPayload>('/api/v1/governance/wiki/overview'),
+  wikiSync: () => request<WikiSyncRun>('/api/v1/governance/wiki/sync', { method: 'POST' }),
+  wikiConfig: () => request<WikiSyncConfig>('/api/v1/governance/wiki/config'),
+  saveWikiConfig: (body: Partial<WikiSyncConfig>) =>
+    request<WikiSyncConfig>('/api/v1/governance/wiki/config', { method: 'PUT', body: JSON.stringify(body) }),
+  qas: (category?: string, q?: string) => {
+    const p = new URLSearchParams()
+    if (category) p.set('category', category)
+    if (q) p.set('q', q)
+    const qs = p.toString()
+    return request<{ items: KnowledgeQA[] }>(`/api/v1/governance/qa${qs ? `?${qs}` : ''}`)
+  },
+  createQA: (body: Partial<KnowledgeQA>) =>
+    request<KnowledgeQA>('/api/v1/governance/qa', { method: 'POST', body: JSON.stringify(body) }),
+  promoteIncidentToQA: (incidentId: string) =>
+    request<KnowledgeQA>(`/api/v1/governance/incidents/${encodeURIComponent(incidentId)}/promote-qa`, { method: 'POST' }),
 }
 
 export function formatBps(bps?: number): string {

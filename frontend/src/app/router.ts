@@ -9,6 +9,7 @@ export type RoutePage =
   | 'mobile_inspect'
   | 'rectifications'
   | 'incidents'
+  | 'wiki'
   | 'monitoring'
   | 'room'
   | 'alarms'
@@ -52,6 +53,8 @@ function parseUrl(): UrlState {
     page = 'rectifications'
   } else if (path === '/incidents') {
     page = 'incidents'
+  } else if (path === '/wiki') {
+    page = 'wiki'
   } else if (path === '/monitoring') {
     page = 'monitoring'
   } else if (path.startsWith('/rooms/')) {
@@ -108,6 +111,9 @@ function buildUrl(next: UrlState): string {
       break
     case 'incidents':
       pathname = '/incidents'
+      break
+    case 'wiki':
+      pathname = '/wiki'
       break
     case 'monitoring':
       pathname = '/monitoring'

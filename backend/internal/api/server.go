@@ -108,6 +108,7 @@ func (s *Server) routes() {
 	adminAuth := func(h http.HandlerFunc) http.HandlerFunc { return s.auth.RequireRole([]string{"admin"}, h) }
 
 	s.registerGovernanceRoutes()
+	s.registerWikiRoutes()
 	s.registerEnhancementRoutes()
 	s.registerAssetAndSettingsRoutes()
 

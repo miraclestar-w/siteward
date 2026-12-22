@@ -43,4 +43,7 @@ func runDemoSeeds(ctx context.Context, pg *store.PGStore, nodeID string) {
 	if err := pg.SeedEnhancementDemoData(ctx); err != nil {
 		log.Fatalf("[%s] seed enhancement demo data failed: %v", nodeID, err)
 	}
+	if err := pg.SeedWikiDemoData(ctx); err != nil {
+		log.Printf("[%s] warn: seed wiki demo data: %v", nodeID, err)
+	}
 }

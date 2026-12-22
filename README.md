@@ -21,7 +21,8 @@
 
 | 文档 | 内容说明 |
 | :--- | :--- |
-| [GOVERNANCE.md](./GOVERNANCE.md) | **主航道手册**：职场级风险聚合、可审计月度飞检计划、整改状态机、5 类角色隔离与不可变月报 |
+| [GOVERNANCE.md](./GOVERNANCE.md) | **主航道手册**：职场级风险聚合、可审计月度飞检计划、整改状态机、Wiki 知识库同步与不可变月报 |
+| [PORTFOLIO_PITCH.md](./PORTFOLIO_PITCH.md) | **面试展示套件**：面向招聘方的一页核心说明、4 条防走过场设计亮点与 3 分钟演示路线 |
 | [MONITORING.md](./MONITORING.md) | **可选监控手册**：`ENABLE_TELEMETRY=false` 降级模式、64 位 SNMP 采集、边缘认证与多节点 HA |
 | [ARCHITECTURE.md](./ARCHITECTURE.md) | 总体架构、数据表模型、三层物模型回退、HA 容灾与指标规范 |
 | [BRAND_KIT.md](./BRAND_KIT.md) | SiteWard 品牌 Logo、颜色体系、字体与几何规范 |
@@ -38,7 +39,7 @@
 # 1. 启动 PostgreSQL 16
 make up-pg
 
-# 2. 启动纯 PG 治理后端（自动执行 001~006 迁移；生产编译可加 -tags nodemo 剥离演示数据）
+# 2. 启动纯 PG 治理后端（自动执行 001~007 迁移；生产编译可加 -tags nodemo 剥离演示数据）
 make dev-gov
 
 # 3. 启动前端开发服务（工作台: http://localhost:5173/ ，系统门户: http://localhost:5173/welcome）

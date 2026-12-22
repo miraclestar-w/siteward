@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Activity,
   BookCheck,
+  BookOpenText,
   Box,
   ChevronRight,
   ClipboardCheck,
@@ -40,6 +41,7 @@ const ChecklistsPage = lazy(() => import('./pages/ChecklistsPage').then((m) => (
 const InspectionsPage = lazy(() => import('./pages/InspectionsPage').then((m) => ({ default: m.InspectionsPage })))
 const RectificationsPage = lazy(() => import('./pages/RectificationsPage').then((m) => ({ default: m.RectificationsPage })))
 const IncidentsPage = lazy(() => import('./pages/IncidentsPage').then((m) => ({ default: m.IncidentsPage })))
+const WikiPage = lazy(() => import('./pages/WikiPage').then((m) => ({ default: m.WikiPage })))
 
 // Preserved optional DCIM real-time monitoring & HA plugin views
 const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })))
@@ -81,6 +83,7 @@ const MENU_GROUPS: NavGroup[] = [
       { key: 'inspections', label: '现场飞检', icon: ClipboardCheck },
       { key: 'rectifications', label: '整改单', icon: Wrench },
       { key: 'incidents', label: '故障与月报', icon: FileBarChart2 },
+      { key: 'wiki', label: '知识库与 QA', icon: BookOpenText },
     ],
   },
   {
@@ -419,7 +422,9 @@ export function App() {
       ? MENU_GROUPS.filter((g) => g.id === 'workflow' || g.id === 'ops')
           .map((g) => ({
             ...g,
-            items: g.items.filter((i) => i.key === 'rectifications' || i.key === 'incidents' || i.key === 'settings'),
+            items: g.items.filter(
+              (i) => i.key === 'rectifications' || i.key === 'incidents' || i.key === 'wiki' || i.key === 'settings',
+            ),
           }))
           .filter((g) => g.items.length > 0)
       : MENU_GROUPS
@@ -693,6 +698,9 @@ export function App() {
             )}
             {state.page === 'incidents' && (
               <IncidentsPage canWrite={canWrite} onOpenDevice={(did) => navigate({ deviceId: did, portId: '' })} />
+            )}
+            {state.page === 'wiki' && (
+              <WikiPage canWrite={canWrite} canApprove={canApprove} isAdmin={user.role === 'admin'} />
             )}
             {state.page === 'monitoring' && (
               <DashboardPage

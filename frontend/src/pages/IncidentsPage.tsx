@@ -78,6 +78,16 @@ export function IncidentsPage({ canWrite, onOpenDevice }: Props) {
     },
   })
 
+  const [promotedMap, setPromotedMap] = useState<Record<string, string>>({})
+
+  const promoteMut = useMutation({
+    mutationFn: (incidentId: string) => api.promoteIncidentToQA(incidentId),
+    onSuccess: (qa, incidentId) => {
+      setPromotedMap((prev) => ({ ...prev, [incidentId]: qa.code }))
+      void qc.invalidateQueries({ queryKey: ['gov-wiki-overview'] })
+    },
+  })
+
   const [reportMonth, setReportMonth] = useState(() => new Date().toISOString().slice(0, 7))
   const [selectedSnapshotMd, setSelectedSnapshotMd] = useState('')
 
@@ -447,7 +457,19 @@ export function IncidentsPage({ canWrite, onOpenDevice }: Props) {
                   </button>
                 )}
               </div>
-              {inc.hq_coordination_note && <span className="text-amber-400">本部协调：{inc.hq_coordination_note}</span>}
+              <div className="flex items-center gap-2 flex-wrap">
+                {inc.hq_coordination_note && <span className="text-amber-400">本部协调：{inc.hq_coordination_note}</span>}
+                {canWrite && (
+                  <button
+                    type="button"
+                    disabled={promoteMut.isPending}
+                    onClick={() => promoteMut.mutate(inc.id)}
+                    className="sw-btn-ghost py-0.5 px-2 text-emerald-400 border-emerald-500/35"
+                  >
+                    {promotedMap[inc.id] ? `已沉淀 ${promotedMap[inc.id]}` : '沉淀为 QA'}
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         ))}

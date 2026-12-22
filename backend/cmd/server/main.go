@@ -82,6 +82,7 @@ func main() {
 		"004_security_devices.sql",
 		"005_infra_ap_ac_odf_ups_bat.sql",
 		"006_governance_v2.sql",
+		"007_wiki_knowledge.sql",
 	}
 	if err := pg.RunMigrations(ctx, migrationsDir, migFiles); err != nil {
 		log.Fatalf("[%s] %v", nodeID, err)

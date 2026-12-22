@@ -684,3 +684,61 @@ export interface MonthlyDurationStat {
   total_minutes: number
   max_single_minutes: number
 }
+
+export interface KnowledgeQA {
+  id: string
+  code: string
+  category: string
+  question: string
+  answer_md: string
+  tags: string[]
+  device_model: string
+  carrier: string
+  source_incident_id?: string
+  wiki_url: string
+  created_by: string
+  updated_by: string
+  created_at: string
+  updated_at: string
+}
+
+export interface WikiSyncConfig {
+  provider: string
+  base_url: string
+  space_key: string
+  api_token?: string
+  auto_sync_on_close: boolean
+  enabled: boolean
+  updated_by?: string
+  updated_at?: string
+}
+
+export interface WikiSyncPage {
+  doc_key: string
+  section: string
+  title: string
+  content_hash: string
+  markdown: string
+  external_url: string
+  last_synced_at: string
+  synced_by: string
+}
+
+export interface WikiSyncRun {
+  id: string
+  provider: string
+  trigger_mode: string
+  pages_total: number
+  pages_updated: number
+  pages_skipped: number
+  status: string
+  summary: string
+  triggered_by: string
+  created_at: string
+}
+
+export interface WikiOverviewPayload {
+  pages: WikiSyncPage[]
+  qas: KnowledgeQA[]
+  runs: WikiSyncRun[]
+}
