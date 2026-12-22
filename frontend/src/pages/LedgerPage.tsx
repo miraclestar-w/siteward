@@ -34,7 +34,7 @@ export function LedgerPage({ canWrite, onOpenRoom, onOpenDevice }: Props) {
   const [csvText, setCsvText] = useState('ROOM-BJ-A3F,中国电信,BJA-CT-888,backup,500,active,2.1')
   const [csvRes, setCsvRes] = useState<{ applied: number; warnings?: string[] } | null>(null)
   const [showPatchCSV, setShowPatchCSV] = useState(false)
-  const [patchCsvText, setPatchCsvText] = useState('BJ-A3F-ODF01,LC-12,front,BJ-A3F-SW01/10GE1/0/12,FBR-BJ-012')
+  const [patchCsvText, setPatchCsvText] = useState('BJ-A3F-ODF-01,LC-12,front,BJ-A3F-CORE01/10GE1/0/12,FBR-BJ-012')
   const [patchCsvRes, setPatchCsvRes] = useState<{ applied: number; warnings?: string[] } | null>(null)
   const [locId, setLocId] = useState('')
   const [carrier, setCarrier] = useState('中国联通')

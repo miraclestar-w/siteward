@@ -1455,8 +1455,8 @@ func (s *PGStore) EnsurePrimaryUPSBatteries(ctx context.Context) error {
 	for _, p := range profiles {
 		profMap[p.Slug] = p
 	}
-	batHW, okBatHW := profMap["huawei-ups2000-bat"]
-	batAPC, okBatAPC := profMap["apc-smx-bat"]
+	batHW, okBatHW := profMap["huawei-ebm72v-battery"]
+	batAPC, okBatAPC := profMap["apc-srt192bp-battery"]
 	if !okBatHW && !okBatAPC {
 		return nil
 	}
@@ -1595,6 +1595,34 @@ func (s *PGStore) EnsurePrimaryUPSBatteries(ctx context.Context) error {
 				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'','{}'::jsonb,'online',$12)
 				ON CONFLICT DO NOTHING`,
 				rid, rkArg, uPosArg, face, rx, ry, batProf.ID, colArg, batName, "BAT-"+u.name, "SN-BAT-"+u.name, batAttrs)
+		}
+
+		// Clean up old alphabetically-picked scale-pack filler battery banks & align primary A/B bus power_feeds
+		if len(primaries) > 0 {
+			upsA := primaries[0].id
+			upsB := upsA
+			if len(primaries) > 1 {
+				upsB = primaries[1].id
+			}
+			_, _ = s.Pool.Exec(ctx, `
+				DELETE FROM devices d USING device_profiles p
+				WHERE d.profile_id = p.id AND d.room_id = $1 AND p.category = 'ups_battery'
+				  AND d.name ~ '-D[0-9]+-BAT$'`, rid)
+			if upsA != upsB {
+				// Re-point feed_slot A/B from filler -D0* UPS hosts to primary UPS01/UPS02, preserving intentional pseudo-redundant pairs
+				_, _ = s.Pool.Exec(ctx, `
+					UPDATE power_feeds pf
+					SET upstream_ups_id = CASE WHEN pf.feed_slot = 'A' THEN $2::uuid ELSE $3::uuid END
+					FROM devices dev, devices up
+					WHERE pf.device_id = dev.id AND dev.room_id = $1
+					  AND pf.upstream_ups_id = up.id
+					  AND up.name ~ '-D[0-9]+$'
+					  AND NOT EXISTS (
+						  SELECT 1 FROM power_feeds pf2
+						  WHERE pf2.device_id = pf.device_id AND pf2.feed_slot <> pf.feed_slot
+						    AND pf2.upstream_ups_id = pf.upstream_ups_id
+					  )`, rid, upsA, upsB)
+			}
 		}
 	}
 	return nil
