@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 48" width="800" height="48">
+  <rect x="0" y="0" width="800" height="48" rx="3" fill="#172033" stroke="#334155" stroke-width="1.5"/>
+  <rect x="0" y="0" width="16" height="48" fill="#0f172a"/>
+  <circle cx="8" cy="14" r="3" fill="#475569"/><circle cx="8" cy="34" r="3" fill="#475569"/>
+  <rect x="784" y="0" width="16" height="48" fill="#0f172a"/>
+  <circle cx="792" cy="14" r="3" fill="#475569"/><circle cx="792" cy="34" r="3" fill="#475569"/>
+  <rect x="24" y="8" width="4" height="32" rx="1" fill="#e11d48"/>
+  <text x="34" y="21" fill="#f8fafc" font-family="ui-monospace,monospace" font-size="10" font-weight="700">HUAWEI</text>
+  <text x="34" y="34" fill="#38bdf8" font-family="ui-monospace,monospace" font-size="7.5">48x10/25G+QSFP28</text>
+  <!-- 48x SFP+/SFP28 Optical Cages -->
+  <g fill="#020617" stroke="#38bdf8" stroke-width="0.8">
+    <rect x="134" y="8" width="110" height="32" rx="2" fill="#0f172a"/>
+    <rect x="252" y="8" width="110" height="32" rx="2" fill="#0f172a"/>
+    <rect x="370" y="8" width="110" height="32" rx="2" fill="#0f172a"/>
+    <rect x="488" y="8" width="110" height="32" rx="2" fill="#0f172a"/>
+  </g>
+  <text x="148" y="27" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="9">SFP+/SFP28 1-12</text>
+  <text x="264" y="27" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="9">SFP+/SFP28 13-24</text>
+  <text x="382" y="27" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="9">SFP+/SFP28 25-36</text>
+  <text x="500" y="27" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="9">SFP+/SFP28 37-48</text>
+  <!-- 6x/8x 100G QSFP28 -->
+  <rect x="610" y="7" width="164" height="34" rx="2" fill="#0f172a" stroke="#a855f7" stroke-width="1.2"/>
+  <rect x="618" y="12" width="22" height="10" rx="1" fill="#020617" stroke="#c084fc"/>
+  <rect x="644" y="12" width="22" height="10" rx="1" fill="#020617" stroke="#c084fc"/>
+  <rect x="670" y="12" width="22" height="10" rx="1" fill="#020617" stroke="#c084fc"/>
+  <rect x="696" y="12" width="22" height="10" rx="1" fill="#020617" stroke="#c084fc"/>
+  <rect x="722" y="12" width="22" height="10" rx="1" fill="#020617" stroke="#c084fc"/>
+  <rect x="748" y="12" width="22" height="10" rx="1" fill="#020617" stroke="#c084fc"/>
+  <text x="646" y="34" fill="#c084fc" font-family="ui-monospace,monospace" font-size="8">100GE QSFP28 UPLINKS</text>
+</svg>

@@ -1,0 +1,21 @@
+slug: apc-ap8953-pdu
+category: pdu
+vendor: APC
+model: Rack PDU 2G Switched AP8953
+u_size: 0
+is_full_depth: false
+rated_power_w: 7400
+front_image_url: /catalog/assets/pdu-0u.svg
+specs:
+  input_current_a: 32
+  capacity_kw: 7.4
+  outlets: "21x IEC C13 + 3x IEC C19"
+port_layout:
+  - { group: "Switched Outlets", prefix: "Outlet-", start: 1, count: 8, rows: 1, port_category: power_out, speed_mbps: 0 }
+collect_template:
+  primary_protocol: snmp
+  poll_interval_sec: 15
+custom_schema:
+  type: object
+  properties:
+    power_bus: { type: string, title: "母线归属(A路/B路)" }

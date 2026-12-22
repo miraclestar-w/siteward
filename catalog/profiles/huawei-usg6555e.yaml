@@ -1,0 +1,25 @@
+slug: huawei-usg6555e
+category: firewall
+vendor: Huawei
+model: HiSecEngine USG6555E
+u_size: 1
+is_full_depth: false
+rated_power_w: 120
+front_image_url: /catalog/assets/firewall-ngfw.svg
+specs:
+  throughput_gbps: 6
+  max_sessions: 3000000
+  ports_summary: "8x GE + 2x GE Combo + 2x 10GE SFP+"
+  oxidized_model: vrp
+port_layout:
+  - { group: "GE Ports", prefix: "GigabitEthernet0/0/", start: 1, count: 8, rows: 1, port_category: ethernet, speed_mbps: 1000 }
+  - { group: "10GE WAN", prefix: "XGigabitEthernet0/0/", start: 1, count: 2, rows: 1, port_category: sfp_plus, speed_mbps: 10000 }
+collect_template:
+  primary_protocol: snmp
+  fallback_profile: generic-rfc-switch
+  poll_interval_sec: 15
+custom_schema:
+  type: object
+  properties:
+    ha_group: { type: string, title: "双机热备组" }
+    owner: { type: string, title: "责任人" }

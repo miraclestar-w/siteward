@@ -1,0 +1,26 @@
+slug: huawei-ac6508-ac
+category: ac
+vendor: Huawei
+model: AC6508 1U 无线控制器 (AC)
+u_size: 1
+is_full_depth: false
+rated_power_w: 45
+front_image_url: /catalog/assets/wireless-ac.svg
+specs:
+  max_aps: 256
+  forwarding_gbps: 10
+  ports_summary: "10x GE + 2x 10GE SFP+"
+  mgmt: "CAPWAP / SNMPv3 / CLI"
+port_layout:
+  - { group: "GE 业务口", prefix: "GigabitEthernet0/0/", start: 1, count: 10, rows: 2, port_category: ethernet, speed_mbps: 1000 }
+  - { group: "10GE 上联口", prefix: "XGigabitEthernet0/0/", start: 1, count: 2, rows: 1, port_category: sfp_plus, speed_mbps: 10000 }
+collect_template:
+  primary_protocol: snmp
+  fallback_profile: generic-rfc-switch
+  poll_interval_sec: 15
+custom_schema:
+  type: object
+  properties:
+    managed_aps: { type: number, title: "纳管 AP 总数" }
+    online_aps: { type: number, title: "在线 AP 数量" }
+    ha_mode: { type: string, title: "双机热备状态" }

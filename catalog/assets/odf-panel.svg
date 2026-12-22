@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 48" width="800" height="48">
+  <rect x="0" y="0" width="800" height="48" rx="3" fill="#111622" stroke="#334155" stroke-width="1.5"/>
+  <rect x="0" y="0" width="16" height="48" fill="#090d14"/>
+  <circle cx="8" cy="14" r="3" fill="#475569"/><circle cx="8" cy="34" r="3" fill="#475569"/>
+  <rect x="784" y="0" width="16" height="48" fill="#090d14"/>
+  <circle cx="792" cy="14" r="3" fill="#475569"/><circle cx="792" cy="34" r="3" fill="#475569"/>
+  <rect x="24" y="8" width="4" height="32" rx="1" fill="#fbbf24"/>
+  <text x="34" y="21" fill="#f8fafc" font-family="ui-monospace,monospace" font-size="10" font-weight="700">ODF 48-CORE</text>
+  <text x="34" y="34" fill="#fbbf24" font-family="ui-monospace,monospace" font-size="8">LC/UPC SINGLEMODE</text>
+  <!-- 4x 12-Core LC Fiber Adapter Trays -->
+  <g font-family="ui-monospace,monospace" font-size="8.5">
+    <rect x="148" y="8" width="142" height="32" rx="2" fill="#090d14" stroke="#38bdf8" stroke-width="1"/>
+    <text x="219" y="27" text-anchor="middle" fill="#7dd3fc">LC TRAY A (1-12)</text>
+    <rect x="300" y="8" width="142" height="32" rx="2" fill="#090d14" stroke="#38bdf8" stroke-width="1"/>
+    <text x="371" y="27" text-anchor="middle" fill="#7dd3fc">LC TRAY B (13-24)</text>
+    <rect x="452" y="8" width="142" height="32" rx="2" fill="#090d14" stroke="#a78bfa" stroke-width="1"/>
+    <text x="523" y="27" text-anchor="middle" fill="#ddd6fe">LC TRAY C (25-36)</text>
+    <rect x="604" y="8" width="166" height="32" rx="2" fill="#090d14" stroke="#475569" stroke-width="1"/>
+    <text x="687" y="27" text-anchor="middle" fill="#94a3b8">SPLICE / SPARE (37-48)</text>
+  </g>
+</svg>

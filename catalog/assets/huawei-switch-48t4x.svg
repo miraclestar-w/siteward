@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 48" width="800" height="48">
+  <rect x="0" y="0" width="800" height="48" rx="3" fill="#1e293b" stroke="#334155" stroke-width="1.5"/>
+  <!-- Rack ears -->
+  <rect x="0" y="0" width="16" height="48" fill="#0f172a"/>
+  <circle cx="8" cy="14" r="3" fill="#475569"/><circle cx="8" cy="34" r="3" fill="#475569"/>
+  <rect x="784" y="0" width="16" height="48" fill="#0f172a"/>
+  <circle cx="792" cy="14" r="3" fill="#475569"/><circle cx="792" cy="34" r="3" fill="#475569"/>
+  <!-- Brand & status LEDs -->
+  <rect x="24" y="8" width="4" height="32" rx="1" fill="#e11d48"/>
+  <text x="34" y="21" fill="#f8fafc" font-family="ui-monospace,monospace" font-size="10" font-weight="700">HUAWEI</text>
+  <text x="34" y="34" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="8">S5735-L48T4X</text>
+  <circle cx="110" cy="16" r="2.5" fill="#10b981"/>
+  <circle cx="110" cy="26" r="2.5" fill="#10b981"/>
+  <circle cx="110" cy="36" r="2.5" fill="#38bdf8"/>
+  <!-- Console & Mgmt -->
+  <rect x="122" y="14" width="14" height="12" rx="1" fill="#020617" stroke="#475569"/>
+  <rect x="122" y="29" width="14" height="10" rx="1" fill="#020617" stroke="#0ea5e9"/>
+  <!-- 48x RJ45 grouped 4x12 -->
+  <g fill="#020617" stroke="#475569" stroke-width="0.9">
+    <!-- Block 1 (1-12) -->
+    <rect x="150" y="7" width="120" height="34" rx="2" fill="#0f172a"/>
+    <rect x="154" y="10" width="112" height="12" rx="1" fill="#1e293b" stroke="#64748b"/>
+    <rect x="154" y="26" width="112" height="12" rx="1" fill="#1e293b" stroke="#64748b"/>
+    <!-- Block 2 (13-24) -->
+    <rect x="278" y="7" width="120" height="34" rx="2" fill="#0f172a"/>
+    <rect x="282" y="10" width="112" height="12" rx="1" fill="#1e293b" stroke="#64748b"/>
+    <rect x="282" y="26" width="112" height="12" rx="1" fill="#1e293b" stroke="#64748b"/>
+    <!-- Block 3 (25-36) -->
+    <rect x="406" y="7" width="120" height="34" rx="2" fill="#0f172a"/>
+    <rect x="410" y="10" width="112" height="12" rx="1" fill="#1e293b" stroke="#64748b"/>
+    <rect x="410" y="26" width="112" height="12" rx="1" fill="#1e293b" stroke="#64748b"/>
+    <!-- Block 4 (37-48) -->
+    <rect x="534" y="7" width="120" height="34" rx="2" fill="#0f172a"/>
+    <rect x="538" y="10" width="112" height="12" rx="1" fill="#1e293b" stroke="#64748b"/>
+    <rect x="538" y="26" width="112" height="12" rx="1" fill="#1e293b" stroke="#64748b"/>
+  </g>
+  <!-- 4x 10G SFP+ Uplinks -->
+  <rect x="668" y="8" width="104" height="32" rx="2" fill="#0f172a" stroke="#38bdf8" stroke-width="1"/>
+  <rect x="674" y="15" width="20" height="18" rx="1" fill="#020617" stroke="#38bdf8"/>
+  <rect x="698" y="15" width="20" height="18" rx="1" fill="#020617" stroke="#38bdf8"/>
+  <rect x="722" y="15" width="20" height="18" rx="1" fill="#020617" stroke="#38bdf8"/>
+  <rect x="746" y="15" width="20" height="18" rx="1" fill="#020617" stroke="#38bdf8"/>
+  <text x="675" y="13" fill="#38bdf8" font-family="ui-monospace,monospace" font-size="6.5">4x 10GE SFP+</text>
+</svg>

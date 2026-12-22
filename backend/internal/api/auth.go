@@ -1,0 +1,223 @@
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+)
+
+type ctxKey string
+
+const claimsCtxKey ctxKey = "dcim_claims"
+
+type Claims struct {
+	UserID      string   `json:"uid"`
+	Username    string   `json:"username"`
+	DisplayName string   `json:"display_name"`
+	Role        string   `json:"role"`
+	VendorID    string   `json:"vendor_id,omitempty"`
+	SiteScopes  []string `json:"site_scopes,omitempty"`
+	jwt.RegisteredClaims
+}
+
+type wsTicketEntry struct {
+	claims    *Claims
+	expiresAt time.Time
+}
+
+type rateWindow struct {
+	count   int
+	resetAt time.Time
+}
+
+type AuthManager struct {
+	secret     []byte
+	peerSecret []byte
+
+	mu        sync.Mutex
+	wsTickets map[string]wsTicketEntry
+	loginRate map[string]rateWindow
+}
+
+func NewAuthManager(secret, peerSecret string) *AuthManager {
+	return &AuthManager{
+		secret:     []byte(secret),
+		peerSecret: []byte(peerSecret),
+		wsTickets:  make(map[string]wsTicketEntry),
+		loginRate:  make(map[string]rateWindow),
+	}
+}
+
+func (a *AuthManager) SignToken(uid, username, displayName, role, vendorID string, siteScopes []string) (string, error) {
+	claims := Claims{
+		UserID:      uid,
+		Username:    username,
+		DisplayName: displayName,
+		Role:        role,
+		VendorID:    vendorID,
+		SiteScopes:  siteScopes,
+		RegisteredClaims: jwt.RegisteredClaims{
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(8 * time.Hour)),
+			IssuedAt:  jwt.NewNumericDate(time.Now()),
+		},
+	}
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(a.secret)
+}
+
+func (a *AuthManager) ParseToken(tokenStr string) (*Claims, error) {
+	tok, err := jwt.ParseWithClaims(tokenStr, &Claims{}, func(t *jwt.Token) (any, error) {
+		return a.secret, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if c, ok := tok.Claims.(*Claims); ok && tok.Valid {
+		return c, nil
+	}
+	return nil, jwt.ErrTokenInvalidClaims
+}
+
+// IssueWSTicket generates a single-use 30-second ticket for authenticated WebSocket upgrade.
+func (a *AuthManager) IssueWSTicket(claims *Claims) (string, error) {
+	buf := make([]byte, 24)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	ticket := hex.EncodeToString(buf)
+	a.mu.Lock()
+	now := time.Now()
+	for k, v := range a.wsTickets {
+		if now.After(v.expiresAt) {
+			delete(a.wsTickets, k)
+		}
+	}
+	a.wsTickets[ticket] = wsTicketEntry{claims: claims, expiresAt: now.Add(30 * time.Second)}
+	a.mu.Unlock()
+	return ticket, nil
+}
+
+// ConsumeWSTicket validates and immediately revokes a single-use WS ticket.
+func (a *AuthManager) ConsumeWSTicket(ticket string) (*Claims, bool) {
+	if ticket == "" {
+		return nil, false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	entry, ok := a.wsTickets[ticket]
+	if !ok {
+		return nil, false
+	}
+	delete(a.wsTickets, ticket)
+	if time.Now().After(entry.expiresAt) {
+		return nil, false
+	}
+	return entry.claims, true
+}
+
+// AllowLogin enforces per-IP login rate limiting (15 attempts/min).
+func (a *AuthManager) AllowLogin(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := time.Now()
+	w, ok := a.loginRate[host]
+	if !ok || now.After(w.resetAt) {
+		a.loginRate[host] = rateWindow{count: 1, resetAt: now.Add(time.Minute)}
+		return true
+	}
+	if w.count >= 15 {
+		return false
+	}
+	w.count++
+	a.loginRate[host] = w
+	return true
+}
+
+func (a *AuthManager) RequireRole(allowed []string, next http.HandlerFunc) http.HandlerFunc {
+	allowSet := make(map[string]bool, len(allowed))
+	for _, r := range allowed {
+		allowSet[r] = true
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		tokenStr := extractBearerOrCookie(r)
+		if tokenStr == "" {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+			return
+		}
+		claims, err := a.ParseToken(tokenStr)
+		if err != nil {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or expired token"})
+			return
+		}
+		if len(allowSet) > 0 && !allowSet[claims.Role] {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "insufficient role permission"})
+			return
+		}
+		ctx := context.WithValue(r.Context(), claimsCtxKey, claims)
+		next(w, r.WithContext(ctx))
+	}
+}
+
+func (a *AuthManager) RequirePeerSecret(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if len(a.peerSecret) > 0 {
+			got := []byte(r.Header.Get("X-Cluster-Secret"))
+			if subtle.ConstantTimeCompare(got, a.peerSecret) != 1 {
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid cluster peer secret"})
+				return
+			}
+		}
+		next(w, r)
+	}
+}
+
+func extractBearerOrCookie(r *http.Request) string {
+	if hdr := r.Header.Get("Authorization"); strings.HasPrefix(hdr, "Bearer ") {
+		return strings.TrimPrefix(hdr, "Bearer ")
+	}
+	if ck, err := r.Cookie("dcim_token"); err == nil && ck.Value != "" {
+		return ck.Value
+	}
+	return ""
+}
+
+func ClaimsFromContext(ctx context.Context) *Claims {
+	if c, ok := ctx.Value(claimsCtxKey).(*Claims); ok {
+		return c
+	}
+	return nil
+}
+
+// AllowedRoomSet returns (allowedRoomIDs, restricted).
+// site_owner users are restricted to their assigned SiteScopes room IDs.
+func (c *Claims) AllowedRoomSet() (map[string]bool, bool) {
+	if c == nil {
+		return map[string]bool{}, true
+	}
+	if c.Role == "site_owner" {
+		m := make(map[string]bool, len(c.SiteScopes))
+		for _, id := range c.SiteScopes {
+			if id != "" {
+				m[id] = true
+			}
+		}
+		return m, true
+	}
+	return nil, false
+}
+
+// IsVendorScoped reports whether access must be constrained to rooms tied to the caller's VendorID.
+func (c *Claims) IsVendorScoped() bool {
+	return c != nil && c.Role == "vendor"
+}

@@ -1,0 +1,21 @@
+# Edge Disk-Buffered Telemetry Relay (vmagent) for NAT-behind Branch Workplaces
+# Pair Telegraf locally (output -> http://127.0.0.1:8429/api/v1/import/prometheus)
+# with vmagent persistent queue so network outages of several hours buffer safely to disk!
+#
+# Launch example:
+#   vmagent \
+#     -httpListenAddr=127.0.0.1:8429 \
+#     -remoteWrite.url=https://dcim-center.internal/vm/api/v1/write \
+#     -remoteWrite.tmpDataPath=/var/lib/vmagent-queue \
+#     -remoteWrite.maxDiskUsagePerURL=2GB \
+#     -remoteWrite.label=site=ROOM-BJ-A3F
+
+global:
+  scrape_interval: 15s
+  external_labels:
+    collector: edge-bj-a3f-01
+
+scrape_configs:
+  - job_name: telegraf_local
+    static_configs:
+      - targets: ['127.0.0.1:9273']

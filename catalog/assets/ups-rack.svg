@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 132" width="800" height="132">
+  <rect x="0" y="0" width="800" height="132" rx="4" fill="#0f172a" stroke="#334155" stroke-width="1.5"/>
+  <rect x="0" y="0" width="22" height="132" fill="#020617"/>
+  <rect x="778" y="0" width="22" height="132" fill="#020617"/>
+  <!-- Left Cooling Vents -->
+  <g fill="#1e293b">
+    <rect x="36" y="18" width="240" height="12" rx="2"/>
+    <rect x="36" y="38" width="240" height="12" rx="2"/>
+    <rect x="36" y="58" width="240" height="12" rx="2"/>
+    <rect x="36" y="78" width="240" height="12" rx="2"/>
+    <rect x="36" y="98" width="240" height="12" rx="2"/>
+  </g>
+  <!-- Center LCD Display -->
+  <rect x="296" y="18" width="208" height="96" rx="4" fill="#020617" stroke="#0ea5e9" stroke-width="1.5"/>
+  <rect x="308" y="28" width="184" height="54" rx="2" fill="#082f49"/>
+  <text x="320" y="47" fill="#38bdf8" font-family="ui-monospace,monospace" font-size="11" font-weight="700">ONLINE UPS 10kVA</text>
+  <text x="320" y="64" fill="#10b981" font-family="ui-monospace,monospace" font-size="10">LOAD 42%  |  BAT 100%</text>
+  <text x="320" y="76" fill="#bae6fd" font-family="ui-monospace,monospace" font-size="8.5">IN 229V  ->  OUT 220V</text>
+  <!-- Control Buttons -->
+  <circle cx="330" cy="98" r="5" fill="#10b981"/>
+  <circle cx="352" cy="98" r="5" fill="#334155"/>
+  <circle cx="374" cy="98" r="5" fill="#334155"/>
+  <text x="394" y="101" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="8.5">SNMP / MODBUS</text>
+  <!-- Right Cooling Vents -->
+  <g fill="#1e293b">
+    <rect x="524" y="18" width="240" height="12" rx="2"/>
+    <rect x="524" y="38" width="240" height="12" rx="2"/>
+    <rect x="524" y="58" width="240" height="12" rx="2"/>
+    <rect x="524" y="78" width="240" height="12" rx="2"/>
+    <rect x="524" y="98" width="240" height="12" rx="2"/>
+  </g>
+</svg>

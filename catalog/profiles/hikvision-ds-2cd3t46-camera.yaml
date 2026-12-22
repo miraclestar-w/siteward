@@ -1,0 +1,30 @@
+slug: hikvision-ds-2cd3t46-camera
+category: camera
+vendor: Hikvision
+model: DS-2CD3T46WDV3 4MP PoE 监控摄像机
+u_size: 0
+is_full_depth: false
+rated_power_w: 7
+front_image_url: /catalog/assets/cctv-camera.svg
+specs:
+  resolution: "2560×1440 (4MP) @25fps H.265+"
+  night_vision: "EXIR 2.0 红外 30m / 宽动态 120dB"
+  power: "IEEE 802.3af PoE 供电"
+  protocols: "ONVIF / RTSP / ISAPI / SNMP"
+port_layout:
+  - { group: "PoE 上联口", prefix: "PoE-GE-", start: 1, count: 1, rows: 1, port_category: ethernet, speed_mbps: 1000 }
+collect_template:
+  primary_protocol: snmp
+  supported_protocols: ["snmp", "http"]
+  poll_interval_sec: 15
+  event_rules:
+    - condition: "dcim_cctv_stream_online == 0"
+      event_type: camera_offline
+      severity: critical
+      summary: "视频监控摄像机离线或视频流中断"
+custom_schema:
+  type: object
+  properties:
+    watch_zone: { type: string, title: "监控点位视角" }
+    stream_res: { type: string, title: "码流分辨率" }
+    record_status: { type: string, title: "录像状态" }

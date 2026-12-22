@@ -1,0 +1,167 @@
+import { useCallback, useEffect, useState } from 'react'
+
+export type RoutePage =
+  | 'welcome'
+  | 'governance'
+  | 'ledger'
+  | 'checklists'
+  | 'inspections'
+  | 'mobile_inspect'
+  | 'rectifications'
+  | 'incidents'
+  | 'monitoring'
+  | 'room'
+  | 'alarms'
+  | 'catalog'
+  | 'system'
+  | 'settings'
+
+export type FloorLayer = 'status' | 'temp' | 'power' | 'u'
+
+export interface UrlState {
+  page: RoutePage
+  roomId: string
+  rackId: string
+  deviceId: string
+  portId: string
+  inspectionId: string
+  layer: FloorLayer
+  rangeMin: number
+}
+
+function parseUrl(): UrlState {
+  const path = window.location.pathname
+  const sp = new URLSearchParams(window.location.search)
+
+  let page: RoutePage = 'governance'
+  let roomId = ''
+  let inspectionId = sp.get('inspection') || ''
+
+  if (path === '/welcome') {
+    page = 'welcome'
+  } else if (path.startsWith('/m/inspect/')) {
+    page = 'mobile_inspect'
+    inspectionId = decodeURIComponent(path.slice('/m/inspect/'.length).split('/')[0] || '')
+  } else if (path === '/ledger') {
+    page = 'ledger'
+  } else if (path === '/checklists') {
+    page = 'checklists'
+  } else if (path === '/inspections') {
+    page = 'inspections'
+  } else if (path === '/rectifications') {
+    page = 'rectifications'
+  } else if (path === '/incidents') {
+    page = 'incidents'
+  } else if (path === '/monitoring') {
+    page = 'monitoring'
+  } else if (path.startsWith('/rooms/')) {
+    page = 'room'
+    roomId = decodeURIComponent(path.slice('/rooms/'.length).split('/')[0] || '')
+  } else if (path === '/rooms') {
+    page = 'room'
+  } else if (path === '/alarms') {
+    page = 'alarms'
+  } else if (path === '/catalog') {
+    page = 'catalog'
+  } else if (path === '/system') {
+    page = 'system'
+  } else if (path === '/settings') {
+    page = 'settings'
+  }
+
+  const rawLayer = sp.get('layer')
+  const layer: FloorLayer =
+    rawLayer === 'temp' || rawLayer === 'power' || rawLayer === 'u' ? rawLayer : 'status'
+
+  return {
+    page,
+    roomId,
+    rackId: sp.get('rack') || '',
+    deviceId: sp.get('device') || '',
+    portId: sp.get('port') || '',
+    inspectionId,
+    layer,
+    rangeMin: Number(sp.get('range')) || 45,
+  }
+}
+
+function buildUrl(next: UrlState): string {
+  let pathname = '/'
+  switch (next.page) {
+    case 'welcome':
+      pathname = '/welcome'
+      break
+    case 'ledger':
+      pathname = '/ledger'
+      break
+    case 'checklists':
+      pathname = '/checklists'
+      break
+    case 'inspections':
+      pathname = '/inspections'
+      break
+    case 'mobile_inspect':
+      pathname = `/m/inspect/${encodeURIComponent(next.inspectionId)}`
+      break
+    case 'rectifications':
+      pathname = '/rectifications'
+      break
+    case 'incidents':
+      pathname = '/incidents'
+      break
+    case 'monitoring':
+      pathname = '/monitoring'
+      break
+    case 'room':
+      pathname = next.roomId ? `/rooms/${encodeURIComponent(next.roomId)}` : '/rooms'
+      break
+    case 'alarms':
+      pathname = '/alarms'
+      break
+    case 'catalog':
+      pathname = '/catalog'
+      break
+    case 'system':
+      pathname = '/system'
+      break
+    case 'settings':
+      pathname = '/settings'
+      break
+  }
+
+  const sp = new URLSearchParams()
+  if (next.rackId) sp.set('rack', next.rackId)
+  if (next.deviceId) sp.set('device', next.deviceId)
+  if (next.portId) sp.set('port', next.portId)
+  if (next.page === 'inspections' && next.inspectionId) sp.set('inspection', next.inspectionId)
+  if (next.page === 'room' && next.layer !== 'status') sp.set('layer', next.layer)
+  if (next.rangeMin !== 45) sp.set('range', String(next.rangeMin))
+
+  const qs = sp.toString()
+  return qs ? `${pathname}?${qs}` : pathname
+}
+
+export function useUrlRouter() {
+  const [state, setState] = useState<UrlState>(parseUrl)
+
+  useEffect(() => {
+    const onPop = () => setState(parseUrl())
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+
+  const navigate = useCallback((patch: Partial<UrlState>, replace = false) => {
+    setState((prev) => {
+      const next: UrlState = { ...prev, ...patch }
+      const url = buildUrl(next)
+      if (replace) {
+        window.history.replaceState(null, '', url)
+      } else {
+        window.history.pushState(null, '', url)
+      }
+      return next
+    })
+  }, [])
+
+  return { state, navigate }
+}

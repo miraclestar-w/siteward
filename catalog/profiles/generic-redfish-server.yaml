@@ -1,0 +1,23 @@
+slug: generic-redfish-server
+category: server
+vendor: Generic
+model: DMTF Redfish Standard Rack Server
+u_size: 2
+is_full_depth: true
+rated_power_w: 800
+front_image_url: /catalog/assets/server-2u.svg
+specs:
+  compatibility: "Universal fallback for Dell iDRAC / Huawei iBMC / HPE iLO / Supermicro Redfish"
+  mgmt: "DMTF Redfish v1 + HOST-RESOURCES-MIB"
+port_layout:
+  - { group: "NIC", prefix: "NIC-", start: 1, count: 2, rows: 1, port_category: sfp_plus, speed_mbps: 10000 }
+  - { group: "BMC", prefix: "BMC-", start: 1, count: 1, rows: 1, port_category: mgmt, speed_mbps: 1000 }
+collect_template:
+  primary_protocol: redfish
+  supported_protocols: ["redfish", "snmp"]
+  poll_interval_sec: 30
+custom_schema:
+  type: object
+  properties:
+    cluster: { type: string, title: "所属集群" }
+    owner: { type: string, title: "责任人" }

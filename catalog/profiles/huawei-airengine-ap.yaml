@@ -1,0 +1,26 @@
+slug: huawei-airengine-ap
+category: ap
+vendor: Huawei
+model: AirEngine 5762-12 Wi-Fi 6 吸顶 AP
+u_size: 0
+is_full_depth: false
+rated_power_w: 15
+front_image_url: /catalog/assets/wifi-ap.svg
+specs:
+  radio: "2.4GHz + 5GHz (AX3000 / 2x2 MIMO)"
+  max_clients: 256
+  power: "IEEE 802.3at PoE+"
+  protocols: "CAPWAP / SNMP / NetConf"
+port_layout:
+  - { group: "2.5GE PoE 上联口", prefix: "GE-", start: 1, count: 1, rows: 1, port_category: ethernet, speed_mbps: 2500 }
+collect_template:
+  primary_protocol: snmp
+  supported_protocols: ["snmp"]
+  poll_interval_sec: 30
+custom_schema:
+  type: object
+  properties:
+    ssid: { type: string, title: "广播 SSID" }
+    channel: { type: string, title: "射频信道" }
+    connected_clients: { type: number, title: "在线终端数" }
+    ac_controller: { type: string, title: "归属无线控制器" }

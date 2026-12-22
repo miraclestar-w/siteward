@@ -1,0 +1,25 @@
+slug: dell-poweredge-r750
+category: server
+vendor: Dell
+model: PowerEdge R750
+u_size: 2
+is_full_depth: true
+rated_power_w: 800
+front_image_url: /catalog/assets/server-2u.svg
+specs:
+  form_factor: "2U Rack Server"
+  mgmt: "iDRAC9 (Redfish / SNMP / IPMI)"
+  psu: "Dual 1100W Redundant"
+port_layout:
+  - { group: "10/25G NIC", prefix: "NIC-", start: 1, count: 4, rows: 1, port_category: sfp28, speed_mbps: 25000 }
+  - { group: "iDRAC9", prefix: "iDRAC-", start: 1, count: 1, rows: 1, port_category: mgmt, speed_mbps: 1000 }
+collect_template:
+  primary_protocol: redfish
+  supported_protocols: ["redfish", "snmp", "ipmi"]
+  poll_interval_sec: 30
+custom_schema:
+  type: object
+  properties:
+    cluster: { type: string, title: "所属计算集群" }
+    os: { type: string, title: "操作系统" }
+    owner: { type: string, title: "责任人" }

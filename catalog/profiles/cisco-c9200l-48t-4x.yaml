@@ -1,0 +1,82 @@
+slug: cisco-c9200l-48t-4x
+category: switch
+vendor: Cisco
+model: Catalyst 9200L-48T-4X
+u_size: 1
+is_full_depth: false
+rated_power_w: 125
+front_image_url: /catalog/assets/cisco-switch-48t4x.svg
+netbox_library_ref: Cisco/C9200L-48T-4X.yaml
+specs:
+  switching_capacity_gbps: 176
+  stacked_switching_capacity_gbps: 256
+  forwarding_rate_mpps: 130.95
+  ports_summary: "48x 10/100/1000BASE-T + 4x 10GE SFP+"
+  default_psu: "PWR-C5-125WAC"
+  oxidized_model: ios
+  sys_object_id_prefix: ".1.3.6.1.4.1.9.1"
+
+port_layout:
+  - group: "GigabitEthernet Ports"
+    prefix: "GigabitEthernet1/0/"
+    start: 1
+    count: 48
+    rows: 2
+    port_category: ethernet
+    speed_mbps: 1000
+  - group: "TenGigabit Uplinks"
+    prefix: "TenGigabitEthernet1/1/"
+    start: 1
+    count: 4
+    rows: 1
+    port_category: sfp_plus
+    speed_mbps: 10000
+
+collect_template:
+  primary_protocol: snmp
+  fallback_profile: generic-rfc-switch
+  poll_interval_sec: 15
+  snmp:
+    version_default: "2c"
+    interfaces_table:
+      if_name: ".1.3.6.1.2.1.31.1.1.1.1"
+      if_alias: ".1.3.6.1.2.1.31.1.1.1.18"
+      if_high_speed: ".1.3.6.1.2.1.31.1.1.1.15"
+      if_admin_status: ".1.3.6.1.2.1.2.2.1.7"
+      if_oper_status: ".1.3.6.1.2.1.2.2.1.8"
+      dcim_if_in_octets_64: ".1.3.6.1.2.1.31.1.1.1.6"
+      dcim_if_out_octets_64: ".1.3.6.1.2.1.31.1.1.1.10"
+      dcim_if_in_errors: ".1.3.6.1.2.1.2.2.1.14"
+      dcim_if_out_discards: ".1.3.6.1.2.1.2.2.1.19"
+    device_metrics:
+      dcim_dev_cpu_pct: ".1.3.6.1.4.1.9.9.109.1.1.1.1.7"
+      dcim_dev_mem_used: ".1.3.6.1.4.1.9.9.48.1.1.1.5"
+      dcim_dev_mem_free: ".1.3.6.1.4.1.9.9.48.1.1.1.6"
+      dcim_dev_temp_c: ".1.3.6.1.4.1.9.9.13.1.3.1.3"
+    traps:
+      - oid: ".1.3.6.1.6.3.1.1.5.3"
+        event_type: link_down
+        severity: warning
+      - oid: ".1.3.6.1.6.3.1.1.5.4"
+        event_type: link_up
+        severity: info
+      - oid: ".1.3.6.1.4.1.9.9.43.2.0.1"
+        event_type: config_diff
+        severity: info
+
+custom_schema:
+  type: object
+  properties:
+    role:
+      type: string
+      title: "网络角色"
+      enum: ["接入", "汇聚", "核心", "带外管理"]
+    stack_member_id:
+      type: integer
+      title: "堆叠成员编号"
+    warranty_expire:
+      type: string
+      title: "维保到期日"
+    owner:
+      type: string
+      title: "责任人"

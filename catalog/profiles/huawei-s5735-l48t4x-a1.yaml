@@ -1,0 +1,92 @@
+slug: huawei-s5735-l48t4x-a1
+category: switch
+vendor: Huawei
+model: CloudEngine S5735-L48T4X-A1
+u_size: 1
+is_full_depth: false
+rated_power_w: 60
+front_image_url: /catalog/assets/huawei-switch-48t4x.svg
+netbox_library_ref: Huawei/S5735-L48T4X-A1.yaml
+specs:
+  switching_capacity_gbps: 176
+  system_switching_capacity_gbps: 432
+  forwarding_rate_mpps: 132
+  ports_summary: "48x 10/100/1000BASE-T + 4x 10GE SFP+"
+  typical_power_w: 45
+  oxidized_model: vrp
+  sys_object_id_prefix: ".1.3.6.1.4.1.2011.2.23"
+
+port_layout:
+  - group: "GE Access Ports"
+    prefix: "GigabitEthernet0/0/"
+    start: 1
+    count: 48
+    rows: 2
+    port_category: ethernet
+    speed_mbps: 1000
+  - group: "10GE Uplinks"
+    prefix: "XGigabitEthernet0/0/"
+    start: 1
+    count: 4
+    rows: 1
+    port_category: sfp_plus
+    speed_mbps: 10000
+  - group: "Management"
+    prefix: "MEth0/0/"
+    start: 1
+    count: 1
+    rows: 1
+    port_category: mgmt
+    speed_mbps: 1000
+
+collect_template:
+  primary_protocol: snmp
+  fallback_profile: generic-rfc-switch
+  poll_interval_sec: 15
+  snmp:
+    version_default: "2c"
+    interfaces_table:
+      if_name: ".1.3.6.1.2.1.31.1.1.1.1"
+      if_alias: ".1.3.6.1.2.1.31.1.1.1.18"
+      if_high_speed: ".1.3.6.1.2.1.31.1.1.1.15"
+      if_admin_status: ".1.3.6.1.2.1.2.2.1.7"
+      if_oper_status: ".1.3.6.1.2.1.2.2.1.8"
+      dcim_if_in_octets_64: ".1.3.6.1.2.1.31.1.1.1.6"
+      dcim_if_out_octets_64: ".1.3.6.1.2.1.31.1.1.1.10"
+      dcim_if_in_errors: ".1.3.6.1.2.1.2.2.1.14"
+      dcim_if_out_discards: ".1.3.6.1.2.1.2.2.1.19"
+    device_metrics:
+      dcim_dev_cpu_pct: ".1.3.6.1.4.1.2011.5.25.31.1.1.1.1.5"
+      dcim_dev_mem_pct: ".1.3.6.1.4.1.2011.5.25.31.1.1.1.1.7"
+      dcim_dev_temp_c: ".1.3.6.1.4.1.2011.5.25.31.1.1.1.1.11"
+    optical_table:
+      dcim_if_optical_rx_dbm: ".1.3.6.1.4.1.2011.5.25.31.1.1.3.1.8"
+      dcim_if_optical_tx_dbm: ".1.3.6.1.4.1.2011.5.25.31.1.1.3.1.9"
+      scale: 0.01
+    traps:
+      - oid: ".1.3.6.1.6.3.1.1.5.3"
+        event_type: link_down
+        severity: warning
+      - oid: ".1.3.6.1.6.3.1.1.5.4"
+        event_type: link_up
+        severity: info
+      - oid: ".1.3.6.1.4.1.2011.5.25.191.3.1"
+        event_type: config_diff
+        severity: info
+
+custom_schema:
+  type: object
+  properties:
+    role:
+      type: string
+      title: "网络角色"
+      enum: ["接入", "汇聚", "核心", "带外管理"]
+    vlan_domain:
+      type: string
+      title: "所属业务域/VLAN段"
+    warranty_expire:
+      type: string
+      title: "维保到期日"
+    owner:
+      type: string
+      title: "责任人"

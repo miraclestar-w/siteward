@@ -1,0 +1,24 @@
+slug: generic-odf-48lc
+category: odf
+vendor: Generic
+model: ODF-48LC 1U 48芯抽拉式光纤配线架
+u_size: 1
+is_full_depth: false
+rated_power_w: 0
+front_image_url: /catalog/assets/odf-panel.svg
+specs:
+  capacity: "48芯 LC/UPC 双工光纤熔接盘"
+  fiber_mode: "OS2 单模 / OM3 万兆多模"
+  insertion_loss_db: "<= 0.25 dB"
+port_layout:
+  - { group: "LC 主干光纤口", prefix: "LC-Core-", start: 1, count: 16, rows: 2, port_category: sfp, speed_mbps: 10000 }
+collect_template:
+  primary_protocol: manual
+  supported_protocols: ["manual"]
+  poll_interval_sec: 300
+custom_schema:
+  type: object
+  properties:
+    trunk_cable: { type: string, title: "主干光缆编号" }
+    destination: { type: string, title: "对端引接楼层/弱电井" }
+    used_cores: { type: number, title: "已熔接使用芯数" }

@@ -1,0 +1,38 @@
+slug: hikvision-ds-k2604t-access
+category: access_control
+vendor: Hikvision
+model: DS-K2604T 四门联网门禁主机
+u_size: 1
+is_full_depth: false
+rated_power_w: 24
+front_image_url: /catalog/assets/access-controller.svg
+specs:
+  doors: "4x 双向门控 (Wiegand + RS485)"
+  capacity: "100,000 卡权限 / 300,000 刷卡记录"
+  fire_interlock: "支持消防联动常开 + 门磁超时告警"
+  mgmt: "TCP/IP + ISAPI + SNMP + Modbus TCP"
+port_layout:
+  - { group: "MGMT LAN", prefix: "GE-", start: 1, count: 1, rows: 1, port_category: mgmt, speed_mbps: 1000 }
+  - { group: "门控与门磁通道", prefix: "Door-", start: 1, count: 4, rows: 1, port_category: sensor_io, speed_mbps: 0 }
+collect_template:
+  primary_protocol: modbus_tcp
+  supported_protocols: ["modbus_tcp", "http", "snmp"]
+  poll_interval_sec: 10
+  event_rules:
+    - condition: "dcim_access_door_forced == 1"
+      event_type: access_door_alarm
+      severity: critical
+      summary: "检测到非法闯入或门磁未闭锁超时告警"
+custom_schema:
+  type: object
+  properties:
+    door_zone:
+      type: string
+      title: "管控区域"
+    lock_state:
+      type: string
+      title: "门锁状态"
+      enum: ["closed", "open", "alarm", "fire_released"]
+    log_retention_days:
+      type: number
+      title: "刷卡日志留存(天)"

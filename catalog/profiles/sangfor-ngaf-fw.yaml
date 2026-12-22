@@ -1,0 +1,25 @@
+slug: sangfor-ngaf-fw
+category: firewall
+vendor: Sangfor
+model: NGAF-M1200 下一代边界防火墙
+u_size: 1
+is_full_depth: false
+rated_power_w: 110
+front_image_url: /catalog/assets/firewall-ngfw.svg
+specs:
+  throughput_gbps: 8
+  max_sessions: 2000000
+  ports_summary: "6x GE + 2x 10GE SFP+"
+  features: "IPS / WAF / IPSec VPN / 双机 HA"
+port_layout:
+  - { group: "安全区域电口", prefix: "eth", start: 1, count: 6, rows: 1, port_category: ethernet, speed_mbps: 1000 }
+  - { group: "10GE WAN", prefix: "xg", start: 1, count: 2, rows: 1, port_category: sfp_plus, speed_mbps: 10000 }
+collect_template:
+  primary_protocol: snmp
+  fallback_profile: generic-rfc-switch
+  poll_interval_sec: 15
+custom_schema:
+  type: object
+  properties:
+    ha_group: { type: string, title: "双机热备组" }
+    owner: { type: string, title: "安全策略责任人" }

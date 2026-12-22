@@ -1,0 +1,52 @@
+slug: generic-modbus-water-leak
+category: water_leak
+vendor: Generic
+model: RS485/MQTT Water Leak Controller & Rope
+u_size: 0
+is_full_depth: false
+rated_power_w: 3
+front_image_url: /catalog/assets/sensor-water-leak.svg
+specs:
+  response_time_sec: "<1"
+  max_rope_length_m: 100
+  supports_cable_break_detect: true
+  serial_default: "9600-8-N-1"
+
+port_layout: []
+
+collect_template:
+  primary_protocol: modbus_tcp
+  supported_protocols: ["modbus_tcp", "modbus_rtu", "mqtt"]
+  poll_interval_sec: 5
+  modbus:
+    function_code: 3
+    registers:
+      - metric: dcim_env_water_leak
+        address: 0
+        data_type: uint16
+        scale: 1
+      - metric: dcim_env_leak_cable_fault
+        address: 1
+        data_type: uint16
+        scale: 1
+  mqtt:
+    topic_template: "dcim/{room_code}/alarm/{device_id}/leak"
+    json_mapping:
+      dcim_env_water_leak: "$.leak"
+      dcim_env_leak_dist_m: "$.distance_m"
+  event_rules:
+    - condition: "dcim_env_water_leak == 1"
+      event_type: water_leak
+      severity: critical
+      summary: "检测到机房漏水告警"
+
+custom_schema:
+  type: object
+  properties:
+    protected_zone:
+      type: string
+      title: "防护防区"
+      enum: ["精密空调下方", "机柜列底部", "天花板管道", "门窗边缘"]
+    rope_length_m:
+      type: number
+      title: "漏水感应绳长度(米)"

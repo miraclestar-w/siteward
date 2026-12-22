@@ -1,0 +1,25 @@
+slug: cisco-n9k-c93180yc-fx3
+category: switch
+vendor: Cisco
+model: Nexus 93180YC-FX3
+u_size: 1
+is_full_depth: true
+rated_power_w: 600
+front_image_url: /catalog/assets/cisco-switch-48x6c.svg
+specs:
+  switching_capacity_gbps: 3600
+  forwarding_rate_mpps: 1200
+  ports_summary: "48x 25GE SFP28 + 6x 100GE QSFP28"
+  oxidized_model: nxos
+port_layout:
+  - { group: "25GE SFP28", prefix: "Ethernet1/", start: 1, count: 24, rows: 2, port_category: sfp28, speed_mbps: 25000 }
+  - { group: "100GE QSFP28", prefix: "Ethernet1/", start: 49, count: 6, rows: 1, port_category: qsfp28, speed_mbps: 100000 }
+collect_template:
+  primary_protocol: snmp
+  fallback_profile: generic-rfc-switch
+  poll_interval_sec: 15
+custom_schema:
+  type: object
+  properties:
+    vpc_domain: { type: string, title: "vPC Domain" }
+    owner: { type: string, title: "责任人" }

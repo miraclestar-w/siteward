@@ -1,0 +1,371 @@
+import type {
+  AccessAuditResult,
+  AlertRulesConfig,
+  AuditLogItem,
+  AuthUser,
+  Cable,
+  ChecklistTemplate,
+  Circuit,
+  CircuitPeak95Report,
+  ClusterStatus,
+  Collector,
+  ConfigSnapshot,
+  DashboardSummary,
+  Device,
+  DeviceProfile,
+  DeviceViewPayload,
+  EventItem,
+  GovernanceOverview,
+  ISPMinuteSummary,
+  Incident,
+  Inspection,
+  JSONMap,
+  Location,
+  MaintenanceWindow,
+  MonthlyDurationStat,
+  MonthlyReport,
+  PatchPort,
+  PeripheralPrinter,
+  PowerRedundancyFinding,
+  Rack,
+  Rectification,
+  RoomViewPayload,
+  SyncJobRun,
+  TelemetrySeries,
+  UserAccount,
+  Vendor,
+  WorkplaceZone,
+} from './types'
+
+export class AuthError extends Error {
+  constructor(msg: string) {
+    super(msg)
+    this.name = 'AuthError'
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const resp = await fetch(path, {
+    ...init,
+    credentials: 'include', // HttpOnly session cookie (no localStorage token XSS risk)
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers as Record<string, string> | undefined),
+    },
+  })
+  if (resp.status === 401) {
+    throw new AuthError('unauthorized')
+  }
+  if (!resp.ok) {
+    const errText = await resp.text()
+    throw new Error(errText || `HTTP ${resp.status}`)
+  }
+  return (await resp.json()) as T
+}
+
+export const api = {
+  login: (username: string, password: string) =>
+    request<{ user: AuthUser; simulator_enabled: boolean; telemetry_enabled: boolean }>('/api/v1/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+
+  logout: () => request<{ status: string }>('/api/v1/auth/logout', { method: 'POST' }),
+
+  me: () => request<{ user: AuthUser; simulator_enabled: boolean; telemetry_enabled: boolean }>('/api/v1/auth/me'),
+
+  wsTicket: () => request<{ ticket: string }>('/api/v1/auth/ws-ticket', { method: 'POST' }),
+
+  // Single-request BFF view endpoints
+  overviewView: () => request<DashboardSummary>('/api/v1/views/overview'),
+
+  roomView: (roomId: string) => request<RoomViewPayload>(`/api/v1/views/room/${encodeURIComponent(roomId)}`),
+
+  deviceView: (deviceId: string) => request<DeviceViewPayload>(`/api/v1/views/device/${encodeURIComponent(deviceId)}`),
+
+  locationsTree: () => request<{ tree: Location[]; rooms: Location[] }>('/api/v1/locations/tree'),
+
+  racks: (roomId?: string) =>
+    request<{ items: Rack[] }>(`/api/v1/racks${roomId ? `?room_id=${encodeURIComponent(roomId)}` : ''}`),
+
+  devices: (roomId?: string, rackId?: string) => {
+    const params = new URLSearchParams()
+    if (roomId) params.set('room_id', roomId)
+    if (rackId) params.set('rack_id', rackId)
+    const qs = params.toString()
+    return request<{ items: Device[] }>(`/api/v1/devices${qs ? `?${qs}` : ''}`)
+  },
+
+  createLocation: (body: { parent_id?: string; type: 'city' | 'building' | 'floor' | 'room'; code: string; name: string; floorplan_cfg?: JSONMap; attrs?: JSONMap }) =>
+    request<Location>('/api/v1/locations', { method: 'POST', body: JSON.stringify(body) }),
+
+  updateLocation: (id: string, body: { code?: string; name?: string; floorplan_cfg?: JSONMap; attrs?: JSONMap }) =>
+    request<{ status: string }>(`/api/v1/locations/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+
+  createRack: (body: { room_id: string; code: string; name: string; u_height: number; width_mm?: number; depth_mm?: number; rated_power_w: number; pos_x?: number; pos_y?: number; pos_z?: number; rotation_deg?: number; attrs?: JSONMap }) =>
+    request<Rack>('/api/v1/racks', { method: 'POST', body: JSON.stringify(body) }),
+
+  updateRack: (id: string, body: { code?: string; name?: string; u_height?: number; rated_power_w?: number; pos_x?: number; pos_y?: number; pos_z?: number; rotation_deg?: number; attrs?: JSONMap }) =>
+    request<{ status: string }>(`/api/v1/racks/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+
+  deleteRack: (id: string) =>
+    request<{ status: string }>(`/api/v1/racks/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  createDevice: (body: {
+    room_id: string
+    rack_id?: string
+    u_position?: number
+    mount_face?: string
+    profile_id: string
+    name: string
+    asset_tag?: string
+    serial_number?: string
+    mgmt_ip?: string
+    status?: string
+    attrs?: JSONMap
+  }) => request<Device>('/api/v1/devices', { method: 'POST', body: JSON.stringify(body) }),
+
+  updateDevice: (
+    id: string,
+    body: {
+      rack_id?: string
+      name?: string
+      asset_tag?: string
+      serial_number?: string
+      mgmt_ip?: string
+      u_position?: number
+      mount_face?: string
+      status?: string
+      attrs?: JSONMap
+      version?: number
+    },
+  ) =>
+    request<Device>(`/api/v1/devices/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+
+  deleteDevice: (id: string) =>
+    request<{ status: string }>(`/api/v1/devices/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  deviceConfigs: (id: string) => request<{ items: ConfigSnapshot[] }>(`/api/v1/devices/${encodeURIComponent(id)}/configs`),
+
+  deviceTelegrafConfig: (id: string) =>
+    request<{ telegraf_toml: string }>(`/api/v1/devices/${encodeURIComponent(id)}/telegraf-config`),
+
+  updateInterface: (
+    id: string,
+    body: { description?: string; peer_label?: string; admin_status?: string; attrs?: JSONMap },
+  ) =>
+    request<{ status: string }>(`/api/v1/interfaces/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+
+  interfaceTelemetry: (id: string, minutes = 45) =>
+    request<{ series: TelemetrySeries[]; events: EventItem[] }>(
+      `/api/v1/interfaces/${encodeURIComponent(id)}/telemetry?minutes=${minutes}`,
+    ),
+
+  events: (severity?: string, limit = 60) => {
+    const params = new URLSearchParams({ limit: String(limit) })
+    if (severity) params.set('severity', severity)
+    return request<{ items: EventItem[] }>(`/api/v1/events?${params.toString()}`)
+  },
+
+  ackEvent: (id: number) => request<{ status: string }>(`/api/v1/events/${id}/ack`, { method: 'POST' }),
+
+  resolveEvent: (id: number) => request<{ status: string }>(`/api/v1/events/${id}/resolve`, { method: 'POST' }),
+
+  profiles: () => request<{ items: DeviceProfile[] }>('/api/v1/profiles'),
+
+  collectors: () => request<{ items: Collector[] }>('/api/v1/collectors'),
+
+  clusterStatus: () => request<ClusterStatus>('/api/v1/cluster/status'),
+
+  triggerDrill: (kind: 'water_leak' | 'link_flap' | 'ups_battery' | 'traffic_spike' | 'reset') =>
+    request<{ event?: EventItem; served_by: string }>('/api/v1/simulator/drill', {
+      method: 'POST',
+      body: JSON.stringify({ kind }),
+    }),
+
+  // --- Governance Workflow APIs ---
+  govOverview: () => request<GovernanceOverview>('/api/v1/governance/overview'),
+  vendors: () => request<{ items: Vendor[] }>('/api/v1/governance/vendors'),
+  createVendor: (body: Partial<Vendor>) =>
+    request<Vendor>('/api/v1/governance/vendors', { method: 'POST', body: JSON.stringify(body) }),
+  circuits: (locationId?: string) =>
+    request<{ items: Circuit[] }>(`/api/v1/governance/circuits${locationId ? `?location_id=${encodeURIComponent(locationId)}` : ''}`),
+  createCircuit: (body: Partial<Circuit>) =>
+    request<Circuit>('/api/v1/governance/circuits', { method: 'POST', body: JSON.stringify(body) }),
+  zones: (locationId?: string) =>
+    request<{ items: WorkplaceZone[] }>(`/api/v1/governance/zones${locationId ? `?location_id=${encodeURIComponent(locationId)}` : ''}`),
+  createZone: (body: Partial<WorkplaceZone>) =>
+    request<WorkplaceZone>('/api/v1/governance/zones', { method: 'POST', body: JSON.stringify(body) }),
+  importCircuitsCSV: (csv_text: string) =>
+    request<{ applied: number; warnings?: string[] }>('/api/v1/governance/adapters/circuits-import', {
+      method: 'POST',
+      body: JSON.stringify({ csv_text }),
+    }),
+  ingestExternalIncident: (body: {
+    source?: string
+    location_code?: string
+    location_id?: string
+    title: string
+    severity: string
+    category: string
+    carrier?: string
+    device_model?: string
+    affected_workstations?: number
+    downtime_minutes?: number
+    root_cause?: string
+    action_items?: string
+  }) =>
+    request<Incident>('/api/v1/governance/adapters/external-incident', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  checklists: () => request<{ items: ChecklistTemplate[] }>('/api/v1/governance/checklists'),
+  createChecklist: (body: Partial<ChecklistTemplate>) =>
+    request<ChecklistTemplate>('/api/v1/governance/checklists', { method: 'POST', body: JSON.stringify(body) }),
+  approveChecklist: (id: string) =>
+    request<{ status: string }>(`/api/v1/governance/checklists/${encodeURIComponent(id)}/approve`, { method: 'POST' }),
+  inspections: (locationId?: string) =>
+    request<{ items: Inspection[] }>(`/api/v1/governance/inspections${locationId ? `?location_id=${encodeURIComponent(locationId)}` : ''}`),
+  inspectionDetail: (id: string) => request<Inspection>(`/api/v1/governance/inspections/${encodeURIComponent(id)}`),
+  createInspection: (body: { location_id: string; template_id: string; inspection_type: string; schedule_reason?: string; summary?: string }) =>
+    request<Inspection>('/api/v1/governance/inspections', { method: 'POST', body: JSON.stringify(body) }),
+  updateInspectionItem: (
+    inspectionId: string,
+    itemId: string,
+    body: { result?: string; measured_value?: string; scanned_code?: string; notes?: string; photo_urls?: string[] },
+  ) =>
+    request<{ status: string }>(
+      `/api/v1/governance/inspections/${encodeURIComponent(inspectionId)}/items/${encodeURIComponent(itemId)}`,
+      { method: 'PATCH', body: JSON.stringify(body) },
+    ),
+  completeInspection: (id: string, summary?: string) =>
+    request<{ status: string; score_pct: number }>(`/api/v1/governance/inspections/${encodeURIComponent(id)}/complete`, {
+      method: 'POST',
+      body: JSON.stringify({ summary: summary || '' }),
+    }),
+  rectifications: (status?: string, locationId?: string) => {
+    const p = new URLSearchParams()
+    if (status) p.set('status', status)
+    if (locationId) p.set('location_id', locationId)
+    const qs = p.toString()
+    return request<{ items: Rectification[] }>(`/api/v1/governance/rectifications${qs ? `?${qs}` : ''}`)
+  },
+  createRectification: (body: Partial<Rectification>) =>
+    request<Rectification>('/api/v1/governance/rectifications', { method: 'POST', body: JSON.stringify(body) }),
+  submitRectification: (id: string, fix_notes: string, fix_evidence_urls: string[]) =>
+    request<{ status: string }>(`/api/v1/governance/rectifications/${encodeURIComponent(id)}/submit`, {
+      method: 'POST',
+      body: JSON.stringify({ fix_notes, fix_evidence_urls }),
+    }),
+  verifyRectification: (id: string, decision: 'verified' | 'rejected', verify_notes: string) =>
+    request<{ status: string }>(`/api/v1/governance/rectifications/${encodeURIComponent(id)}/verify`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, verify_notes }),
+    }),
+  incidents: (filters?: { category?: string; carrier?: string; device_model?: string; vendor_id?: string }) => {
+    const p = new URLSearchParams()
+    if (filters?.category) p.set('category', filters.category)
+    if (filters?.carrier) p.set('carrier', filters.carrier)
+    if (filters?.device_model) p.set('device_model', filters.device_model)
+    if (filters?.vendor_id) p.set('vendor_id', filters.vendor_id)
+    const qs = p.toString()
+    return request<{ items: Incident[] }>(`/api/v1/governance/incidents${qs ? `?${qs}` : ''}`)
+  },
+  createIncident: (body: Partial<Incident>) =>
+    request<Incident>('/api/v1/governance/incidents', { method: 'POST', body: JSON.stringify(body) }),
+  accessAudit: (badge_text: string, departed_text: string) =>
+    request<AccessAuditResult>('/api/v1/governance/access-audit', {
+      method: 'POST',
+      body: JSON.stringify({ badge_text, departed_text }),
+    }),
+  monthlyReport: (month?: string) =>
+    request<MonthlyReport>(`/api/v1/governance/reports/monthly${month ? `?month=${encodeURIComponent(month)}` : ''}`),
+  uploadAttachment: async (file: File) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    const resp = await fetch('/api/v1/governance/attachments', {
+      method: 'POST',
+      credentials: 'include',
+      body: fd,
+    })
+    if (!resp.ok) throw new Error(await resp.text())
+    return (await resp.json()) as { id: string; file_name: string; url: string }
+  },
+
+  // --- Phase 2/3 & dcim-v3 Inspired Operational APIs ---
+  updateProfile: (body: { display_name?: string; notify_phone: string }) =>
+    request<{ status: string }>('/api/v1/auth/profile', { method: 'PATCH', body: JSON.stringify(body) }),
+  alertConfig: () => request<AlertRulesConfig>('/api/v1/system/alert-config'),
+  saveAlertConfig: (body: Partial<AlertRulesConfig>) =>
+    request<{ status: string }>('/api/v1/system/alert-config', { method: 'PUT', body: JSON.stringify(body) }),
+  testDingTalk: () => request<{ status: string }>('/api/v1/system/alert-config/test', { method: 'POST' }),
+
+  maintenanceWindows: () => request<{ items: MaintenanceWindow[] }>('/api/v1/maintenance-windows'),
+  createMaintenanceWindow: (body: { title: string; location_id?: string; device_id?: string; hours: number }) =>
+    request<MaintenanceWindow>('/api/v1/maintenance-windows', { method: 'POST', body: JSON.stringify(body) }),
+  deleteMaintenanceWindow: (id: string) =>
+    request<{ status: string }>(`/api/v1/maintenance-windows/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  archiveEvents: (days = 30) =>
+    request<{ archived_count: number }>(`/api/v1/system/events/archive?days=${days}`, { method: 'POST' }),
+
+  ispSummaries: () => request<{ items: ISPMinuteSummary[] }>('/api/v1/governance/isp-summaries'),
+  peak95Reports: (month?: string) =>
+    request<{ items: CircuitPeak95Report[] }>(`/api/v1/governance/peak95${month ? `?month=${encodeURIComponent(month)}` : ''}`),
+  monthlyDurations: (month?: string) =>
+    request<{ items: MonthlyDurationStat[] }>(`/api/v1/governance/monthly-durations${month ? `?month=${encodeURIComponent(month)}` : ''}`),
+  syncJobs: () => request<{ items: SyncJobRun[] }>('/api/v1/governance/sync-jobs'),
+  triggerExternalSync: (body: { source: string; status?: string; records_ok?: number; records_failed?: number; message?: string }) =>
+    request<SyncJobRun>('/api/v1/governance/adapters/external-sync', { method: 'POST', body: JSON.stringify(body) }),
+
+  cables: () => request<{ items: Cable[] }>('/api/v1/cables'),
+  createCable: (body: Partial<Cable>) => request<Cable>('/api/v1/cables', { method: 'POST', body: JSON.stringify(body) }),
+  verifyCable: (id: string, verified: boolean) =>
+    request<{ status: string }>(`/api/v1/cables/${encodeURIComponent(id)}/verify`, { method: 'POST', body: JSON.stringify({ verified }) }),
+  patchPorts: () => request<{ items: PatchPort[] }>('/api/v1/patch-ports'),
+  importPatchPorts: (csv_text: string) =>
+    request<{ applied: number; warnings?: string[] }>('/api/v1/patch-ports/import', {
+      method: 'POST',
+      body: JSON.stringify({ csv_text }),
+    }),
+  powerRedundancy: () => request<{ items: PowerRedundancyFinding[] }>('/api/v1/power-redundancy'),
+  upsertPowerFeed: (body: { device_id: string; feed_slot: 'A' | 'B'; upstream_ups_id?: string; upstream_pdu_id?: string; circuit_breaker: string }) =>
+    request<{ id: string }>('/api/v1/power-feeds', { method: 'POST', body: JSON.stringify(body) }),
+  printers: () => request<{ items: PeripheralPrinter[] }>('/api/v1/governance/printers'),
+  createPrinter: (body: Partial<PeripheralPrinter>) =>
+    request<PeripheralPrinter>('/api/v1/governance/printers', { method: 'POST', body: JSON.stringify(body) }),
+
+  changePassword: (old_password: string, new_password: string) =>
+    request<{ status: string }>('/api/v1/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ old_password, new_password }),
+    }),
+  users: () => request<{ items: UserAccount[] }>('/api/v1/system/users'),
+  createUser: (body: { username: string; password: string; display_name: string; role: string; vendor_id?: string; site_scopes?: string[]; notify_phone?: string }) =>
+    request<UserAccount>('/api/v1/system/users', { method: 'POST', body: JSON.stringify(body) }),
+  updateUser: (id: string, body: { display_name?: string; role?: string; vendor_id?: string | null; site_scopes?: string[]; is_active?: boolean; new_password?: string }) =>
+    request<{ status: string }>(`/api/v1/system/users/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  auditLogs: () => request<{ items: AuditLogItem[] }>('/api/v1/system/audit-logs'),
+}
+
+export function formatBps(bps?: number): string {
+  if (!bps || bps <= 0) return '0 bps'
+  if (bps >= 1e9) return `${(bps / 1e9).toFixed(2)} Gbps`
+  if (bps >= 1e6) return `${(bps / 1e6).toFixed(1)} Mbps`
+  if (bps >= 1e3) return `${(bps / 1e3).toFixed(1)} Kbps`
+  return `${bps.toFixed(0)} bps`
+}

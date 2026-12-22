@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 420" width="80" height="420">
+  <rect x="4" y="4" width="72" height="412" rx="6" fill="#0f172a" stroke="#334155" stroke-width="1.5"/>
+  <rect x="14" y="16" width="52" height="44" rx="3" fill="#020617" stroke="#10b981"/>
+  <text x="20" y="34" fill="#10b981" font-family="ui-monospace,monospace" font-size="11" font-weight="700">12.4A</text>
+  <text x="20" y="50" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="8">0U PDU</text>
+  <!-- Outlets -->
+  <g fill="#1e293b" stroke="#64748b" stroke-width="1">
+    <rect x="18" y="74" width="44" height="22" rx="2"/>
+    <rect x="18" y="104" width="44" height="22" rx="2"/>
+    <rect x="18" y="134" width="44" height="22" rx="2"/>
+    <rect x="18" y="164" width="44" height="22" rx="2"/>
+    <rect x="18" y="194" width="44" height="22" rx="2"/>
+    <rect x="18" y="224" width="44" height="22" rx="2"/>
+    <rect x="18" y="254" width="44" height="22" rx="2"/>
+    <rect x="18" y="284" width="44" height="22" rx="2"/>
+    <rect x="18" y="314" width="44" height="28" rx="2" stroke="#f59e0b"/>
+    <rect x="18" y="350" width="44" height="28" rx="2" stroke="#f59e0b"/>
+  </g>
+  <text x="24" y="398" fill="#64748b" font-family="ui-monospace,monospace" font-size="8">C13/C19</text>
+</svg>

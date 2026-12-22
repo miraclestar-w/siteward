@@ -1,0 +1,21 @@
+slug: generic-io-module
+category: io_module
+vendor: Generic
+model: Industrial Ethernet DI/DO Gateway (USR-IO424T)
+u_size: 1
+is_full_depth: false
+rated_power_w: 5
+front_image_url: /catalog/assets/sensor-water-leak.svg
+specs:
+  channels: "8x DI (门磁/烟感/市电) + 4x RS485"
+  protocols: "Modbus TCP + MQTT"
+port_layout:
+  - { group: "Sensor DI", prefix: "DI-", start: 1, count: 4, rows: 1, port_category: sensor_io, speed_mbps: 0 }
+collect_template:
+  primary_protocol: modbus_tcp
+  supported_protocols: ["modbus_tcp", "mqtt"]
+  poll_interval_sec: 5
+custom_schema:
+  type: object
+  properties:
+    connected_sensors: { type: string, title: "接入传感器清单" }

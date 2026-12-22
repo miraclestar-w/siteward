@@ -1,0 +1,658 @@
+import { useEffect, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { api } from '../api/client'
+import type { AuthUser, Location } from '../api/types'
+import { StatusBadge } from '../components/ui/StatusBadge'
+
+interface Props {
+  user: AuthUser
+  isDark: boolean
+  onToggleDark: (dark: boolean) => void
+  refreshSec: number
+  onChangeRefreshSec: (sec: number) => void
+  telemetryEnabled: boolean
+  simulatorEnabled: boolean
+  onProfileSaved: () => void
+}
+
+function flattenRooms(nodes: Location[]): Location[] {
+  const out: Location[] = []
+  const walk = (arr: Location[]) => {
+    for (const n of arr) {
+      if (n.type === 'room') out.push(n)
+      if (n.children) walk(n.children)
+    }
+  }
+  walk(nodes)
+  return out
+}
+
+export function SettingsPage({
+  user,
+  isDark,
+  onToggleDark,
+  refreshSec,
+  onChangeRefreshSec,
+  telemetryEnabled,
+  simulatorEnabled,
+  onProfileSaved,
+}: Props) {
+  const qc = useQueryClient()
+  const isAdmin = user.role === 'admin'
+  const canAudit = user.role === 'admin' || user.role === 'reviewer' || user.role === 'site_owner'
+  const [tab, setTab] = useState<'account' | 'alerts' | 'users' | 'audit'>('account')
+  const [msg, setMsg] = useState('')
+  const [errMsg, setErrMsg] = useState('')
+
+  // Account & Preferences
+  const [displayName, setDisplayName] = useState(user.display_name || '')
+  const [notifyPhone, setNotifyPhone] = useState(user.notify_phone || '')
+  const [oldPwd, setOldPwd] = useState('')
+  const [newPwd, setNewPwd] = useState('')
+
+  // Alert Config & Maintenance Windows
+  const { data: alertCfg } = useQuery({ queryKey: ['alert-config'], queryFn: api.alertConfig })
+  const { data: mwData } = useQuery({ queryKey: ['maintenance-windows'], queryFn: api.maintenanceWindows })
+  const { data: locData } = useQuery({ queryKey: ['locations'], queryFn: api.locationsTree })
+  const [webhook, setWebhook] = useState('')
+  const [dtEnabled, setDtEnabled] = useState(false)
+  const [throttleMin, setThrottleMin] = useState(15)
+  const [notifyRecover, setNotifyRecover] = useState(true)
+  const [mwTitle, setMwTitle] = useState('')
+  const [mwLocId, setMwLocId] = useState('')
+  const [mwHours, setMwHours] = useState(2)
+
+  // User Management (Admin)
+  const { data: usersData } = useQuery({ queryKey: ['system-users'], queryFn: api.users, enabled: isAdmin && tab === 'users' })
+  const { data: vendorsData } = useQuery({ queryKey: ['gov-vendors'], queryFn: api.vendors, enabled: isAdmin && tab === 'users' })
+  const [showNewUser, setShowNewUser] = useState(false)
+  const [uUsername, setUUsername] = useState('')
+  const [uPass, setUPass] = useState('')
+  const [uName, setUName] = useState('')
+  const [uRole, setURole] = useState<'admin' | 'reviewer' | 'site_owner' | 'vendor' | 'viewer'>('site_owner')
+  const [uVendorId, setUVendorId] = useState('')
+  const [uScopes, setUScopes] = useState<string[]>([])
+
+  // Audit Logs
+  const { data: auditData, refetch: refetchAudit } = useQuery({
+    queryKey: ['system-audit-logs'],
+    queryFn: api.auditLogs,
+    enabled: canAudit && tab === 'audit',
+  })
+
+  useEffect(() => {
+    setDisplayName(user.display_name || '')
+    setNotifyPhone(user.notify_phone || '')
+  }, [user.display_name, user.notify_phone])
+
+  useEffect(() => {
+    if (alertCfg) {
+      setWebhook(alertCfg.dingtalk_webhook)
+      setDtEnabled(alertCfg.dingtalk_enabled)
+      setThrottleMin(alertCfg.throttle_minutes)
+      setNotifyRecover(alertCfg.notify_on_recover)
+    }
+  }, [alertCfg])
+
+  const flashMsg = (text: string, isErr = false) => {
+    if (isErr) {
+      setErrMsg(text)
+      setMsg('')
+    } else {
+      setMsg(text)
+      setErrMsg('')
+    }
+    setTimeout(() => {
+      setMsg('')
+      setErrMsg('')
+    }, 3500)
+  }
+
+  const profileMut = useMutation({
+    mutationFn: () => api.updateProfile({ display_name: displayName.trim(), notify_phone: notifyPhone.trim() }),
+    onSuccess: () => {
+      onProfileSaved()
+      flashMsg('个人资料已保存')
+    },
+    onError: (e: Error) => flashMsg(e.message, true),
+  })
+
+  const pwdMut = useMutation({
+    mutationFn: () => api.changePassword(oldPwd, newPwd),
+    onSuccess: () => {
+      setOldPwd('')
+      setNewPwd('')
+      flashMsg('密码已更新')
+    },
+    onError: (e: Error) => flashMsg(e.message, true),
+  })
+
+  const saveAlertMut = useMutation({
+    mutationFn: () =>
+      api.saveAlertConfig({
+        dingtalk_webhook: webhook,
+        dingtalk_enabled: dtEnabled,
+        throttle_minutes: throttleMin,
+        notify_on_recover: notifyRecover,
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['alert-config'] })
+      flashMsg('告警推送规则已保存')
+    },
+    onError: (e: Error) => flashMsg(e.message, true),
+  })
+
+  const mwMut = useMutation({
+    mutationFn: () =>
+      api.createMaintenanceWindow({
+        title: mwTitle.trim() || '计划维护窗口',
+        location_id: mwLocId || locData?.rooms[0]?.id,
+        hours: mwHours,
+      }),
+    onSuccess: () => {
+      setMwTitle('')
+      void qc.invalidateQueries({ queryKey: ['maintenance-windows'] })
+      flashMsg('维护窗口已创建')
+    },
+    onError: (e: Error) => flashMsg(e.message, true),
+  })
+
+  const delMwMut = useMutation({
+    mutationFn: (id: string) => api.deleteMaintenanceWindow(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['maintenance-windows'] })
+      flashMsg('维护窗口已结束')
+    },
+  })
+
+  const createUserMut = useMutation({
+    mutationFn: () =>
+      api.createUser({
+        username: uUsername,
+        password: uPass,
+        display_name: uName || uUsername,
+        role: uRole,
+        vendor_id: uVendorId || undefined,
+        site_scopes: uScopes,
+      }),
+    onSuccess: () => {
+      setShowNewUser(false)
+      setUUsername('')
+      setUPass('')
+      setUName('')
+      setUScopes([])
+      void qc.invalidateQueries({ queryKey: ['system-users'] })
+      flashMsg('账号已创建')
+    },
+    onError: (e: Error) => flashMsg(e.message, true),
+  })
+
+  const toggleUserActiveMut = useMutation({
+    mutationFn: (args: { id: string; is_active: boolean }) => api.updateUser(args.id, { is_active: args.is_active }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['system-users'] })
+      flashMsg('账号状态已更新')
+    },
+  })
+
+  const rooms = flattenRooms(locData?.tree ?? [])
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          {(
+            [
+              ['account', '个人与偏好'],
+              ['alerts', '告警与维护'],
+              ...(isAdmin ? [['users', '账号与权限范围'] as const] : []),
+              ...(canAudit ? [['audit', '系统状态与审计'] as const] : []),
+            ] as const
+          ).map(([k, label]) => (
+            <button key={k} onClick={() => setTab(k)} className={`sw-tab ${tab === k ? 'sw-tab-active' : ''}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {(msg || errMsg) && (
+          <span className={`text-xs font-mono ${errMsg ? 'text-rose-500' : 'text-emerald-500'}`}>{errMsg || msg}</span>
+        )}
+      </div>
+
+      {tab === 'account' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="dcim-card p-6 space-y-4 text-xs">
+            <h2 className="text-sm font-semibold">个人资料与通知方式</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="space-y-1">
+                <span style={{ color: 'var(--text-3)' }}>账号</span>
+                <input disabled value={user.username} className="w-full dcim-subcard px-3 py-2 font-mono opacity-60" />
+              </label>
+              <label className="space-y-1">
+                <span style={{ color: 'var(--text-3)' }}>当前角色</span>
+                <input disabled value={user.role} className="w-full dcim-subcard px-3 py-2 font-mono opacity-60" />
+              </label>
+              <label className="space-y-1">
+                <span style={{ color: 'var(--text-3)' }}>显示名称</span>
+                <input
+                  name="profile_display_name"
+                  autoComplete="off"
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  className="w-full dcim-subcard px-3 py-2"
+                  style={{ color: 'var(--text)' }}
+                />
+              </label>
+              <label className="space-y-1">
+                <span style={{ color: 'var(--text-3)' }}>钉钉通知手机号</span>
+                <input
+                  type="tel"
+                  name="notify_phone"
+                  autoComplete="tel"
+                  value={notifyPhone}
+                  onChange={(e) => setNotifyPhone(e.target.value)}
+                  placeholder="13800138000"
+                  className="w-full dcim-subcard px-3 py-2 font-mono"
+                  style={{ color: 'var(--text)' }}
+                />
+              </label>
+            </div>
+            <div className="flex justify-end">
+              <button disabled={profileMut.isPending} onClick={() => profileMut.mutate()} className="sw-btn">
+                保存资料
+              </button>
+            </div>
+
+            <div className="pt-4 border-t space-y-3" style={{ borderColor: 'var(--border)' }}>
+              <h3 className="text-sm font-semibold">修改登录密码</h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="password"
+                  name="current_password_change"
+                  autoComplete="off"
+                  value={oldPwd}
+                  onChange={(e) => setOldPwd(e.target.value)}
+                  placeholder="当前密码"
+                  className="dcim-subcard px-3 py-2 font-mono"
+                  style={{ color: 'var(--text)' }}
+                />
+                <input
+                  type="password"
+                  name="new_password_change"
+                  autoComplete="new-password"
+                  value={newPwd}
+                  onChange={(e) => setNewPwd(e.target.value)}
+                  placeholder="新密码（至少 6 位）"
+                  className="dcim-subcard px-3 py-2 font-mono"
+                  style={{ color: 'var(--text)' }}
+                />
+              </div>
+              <div className="flex justify-end">
+                <button disabled={pwdMut.isPending || !oldPwd || !newPwd} onClick={() => pwdMut.mutate()} className="sw-btn-ghost">
+                  更新密码
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="dcim-card p-6 space-y-5 text-xs">
+            <h2 className="text-sm font-semibold">工作台显示与动态刷新</h2>
+            <div className="space-y-4">
+              <div className="dcim-subcard p-4 flex items-center justify-between">
+                <div>
+                  <div className="font-medium">界面主题模式</div>
+                  <div className="mt-0.5" style={{ color: 'var(--text-3)' }}>
+                    切换深色夜视与浅色日间对比度主题
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button onClick={() => onToggleDark(true)} className={`sw-tab ${isDark ? 'sw-tab-active' : ''}`}>
+                    深色
+                  </button>
+                  <button onClick={() => onToggleDark(false)} className={`sw-tab ${!isDark ? 'sw-tab-active' : ''}`}>
+                    浅色
+                  </button>
+                </div>
+              </div>
+
+              <div className="dcim-subcard p-4 flex items-center justify-between gap-3">
+                <div>
+                  <div className="font-medium">首页面板自动轮询频率</div>
+                  <div className="mt-0.5" style={{ color: 'var(--text-3)' }}>
+                    控制首页风险评分、实时脉搏和指标趋势的自动更新周期
+                  </div>
+                </div>
+                <select
+                  value={refreshSec}
+                  onChange={(e) => {
+                    onChangeRefreshSec(Number(e.target.value))
+                    flashMsg('刷新频率偏好已保存')
+                  }}
+                  className="dcim-card px-2.5 py-1.5 font-mono"
+                  style={{ color: 'var(--text)' }}
+                >
+                  <option value={10}>10 秒</option>
+                  <option value={15}>15 秒</option>
+                  <option value={30}>30 秒</option>
+                  <option value={60}>60 秒</option>
+                  <option value={0}>关闭自动刷新</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === 'alerts' && (
+        <div className="space-y-6 text-xs">
+          <div className="dcim-card p-6 space-y-4">
+            <h2 className="text-sm font-semibold">全局钉钉告警推送与节流规则</h2>
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
+              <label className="space-y-1 md:col-span-2">
+                <span style={{ color: 'var(--text-3)' }}>钉钉 Webhook 地址</span>
+                <input
+                  disabled={!isAdmin}
+                  value={webhook}
+                  onChange={(e) => setWebhook(e.target.value)}
+                  placeholder="https://oapi.dingtalk.com/robot/send?access_token=..."
+                  className="w-full dcim-subcard px-3 py-2 font-mono disabled:opacity-60"
+                  style={{ color: 'var(--text)' }}
+                />
+              </label>
+              <label className="space-y-1">
+                <span style={{ color: 'var(--text-3)' }}>告警节流间隔（分钟）</span>
+                <input
+                  disabled={!isAdmin}
+                  type="number"
+                  value={throttleMin}
+                  onChange={(e) => setThrottleMin(Number(e.target.value))}
+                  className="w-full dcim-subcard px-3 py-2 font-mono disabled:opacity-60"
+                  style={{ color: 'var(--text)' }}
+                />
+              </label>
+              <div className="flex items-center gap-3 pb-2">
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input disabled={!isAdmin} type="checkbox" checked={dtEnabled} onChange={(e) => setDtEnabled(e.target.checked)} />
+                  <span>启用推送</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input disabled={!isAdmin} type="checkbox" checked={notifyRecover} onChange={(e) => setNotifyRecover(e.target.checked)} />
+                  <span>恢复通知</span>
+                </label>
+              </div>
+            </div>
+            {isAdmin && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t" style={{ borderColor: 'var(--border)' }}>
+                <div className="flex items-center gap-2">
+                  <button onClick={() => saveAlertMut.mutate()} className="sw-btn">
+                    保存推送规则
+                  </button>
+                  <button
+                    onClick={async () => {
+                      try {
+                        await api.testDingTalk()
+                        flashMsg('测试通知已发送')
+                      } catch (e) {
+                        flashMsg(e instanceof Error ? e.message : '发送失败', true)
+                      }
+                    }}
+                    className="sw-btn-ghost"
+                  >
+                    发送测试通知
+                  </button>
+                </div>
+                <button
+                  onClick={async () => {
+                    const res = await api.archiveEvents(30)
+                    flashMsg(`已归档 ${res.archived_count} 条 30 天前历史事件`)
+                  }}
+                  className="sw-btn-ghost"
+                >
+                  归档 30 天前已恢复事件
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="dcim-card p-6 space-y-4">
+            <h2 className="text-sm font-semibold">维护静默窗口</h2>
+            {canAudit && (
+              <div className="grid grid-cols-1 md:grid-cols-5 gap-3 items-end">
+                <input
+                  value={mwTitle}
+                  onChange={(e) => setMwTitle(e.target.value)}
+                  placeholder="维护说明（如 上海机房电源割接）"
+                  className="md:col-span-2 dcim-subcard px-3 py-2"
+                  style={{ color: 'var(--text)' }}
+                />
+                <select
+                  value={mwLocId || locData?.rooms[0]?.id || ''}
+                  onChange={(e) => setMwLocId(e.target.value)}
+                  className="dcim-subcard px-2.5 py-2"
+                  style={{ color: 'var(--text)' }}
+                >
+                  {rooms.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.code} · {r.name}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="number"
+                  min={1}
+                  max={72}
+                  value={mwHours}
+                  onChange={(e) => setMwHours(Number(e.target.value))}
+                  className="dcim-subcard px-3 py-2 font-mono"
+                  style={{ color: 'var(--text)' }}
+                />
+                <button disabled={mwMut.isPending} onClick={() => mwMut.mutate()} className="sw-btn">
+                  添加静默窗口
+                </button>
+              </div>
+            )}
+            <div className="space-y-2">
+              {(mwData?.items ?? []).map((mw) => (
+                <div key={mw.id} className="dcim-subcard px-4 py-2.5 flex items-center justify-between gap-2">
+                  <div>
+                    <div className="font-medium">{mw.title}</div>
+                    <div className="font-mono text-[11px]" style={{ color: 'var(--text-3)' }}>
+                      {new Date(mw.start_at).toLocaleString()} → {new Date(mw.end_at).toLocaleString()} · 创建人 {mw.created_by}
+                    </div>
+                  </div>
+                  {canAudit && (
+                    <button onClick={() => delMwMut.mutate(mw.id)} className="sw-btn-ghost py-1 px-2 text-rose-400">
+                      结束
+                    </button>
+                  )}
+                </div>
+              ))}
+              {(mwData?.items ?? []).length === 0 && (
+                <div className="dcim-subcard p-4 text-center" style={{ color: 'var(--text-3)' }}>
+                  暂无生效维护窗口
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tab === 'users' && isAdmin && (
+        <div className="dcim-card p-6 space-y-4 text-xs">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold">平台账号与职场归属范围</h2>
+            <button onClick={() => setShowNewUser((v) => !v)} className="sw-btn">
+              {showNewUser ? '取消' : '+ 新增账号'}
+            </button>
+          </div>
+
+          {showNewUser && (
+            <div className="dcim-subcard p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+              <input
+                value={uUsername}
+                onChange={(e) => setUUsername(e.target.value)}
+                placeholder="登录用户名"
+                className="dcim-card px-2.5 py-2 font-mono"
+                style={{ color: 'var(--text)' }}
+              />
+              <input
+                type="password"
+                value={uPass}
+                onChange={(e) => setUPass(e.target.value)}
+                placeholder="初始密码（>=6位）"
+                className="dcim-card px-2.5 py-2 font-mono"
+                style={{ color: 'var(--text)' }}
+              />
+              <input
+                value={uName}
+                onChange={(e) => setUName(e.target.value)}
+                placeholder="显示姓名"
+                className="dcim-card px-2.5 py-2"
+                style={{ color: 'var(--text)' }}
+              />
+              <select value={uRole} onChange={(e) => setURole(e.target.value as typeof uRole)} className="dcim-card px-2.5 py-2" style={{ color: 'var(--text)' }}>
+                <option value="admin">admin（系统管理员）</option>
+                <option value="reviewer">reviewer（本部评审）</option>
+                <option value="site_owner">site_owner（职场负责人）</option>
+                <option value="vendor">vendor（供应商）</option>
+                <option value="viewer">viewer（只读访客）</option>
+              </select>
+              <select value={uVendorId} onChange={(e) => setUVendorId(e.target.value)} className="dcim-card px-2.5 py-2" style={{ color: 'var(--text)' }}>
+                <option value="">不绑定供应商</option>
+                {(vendorsData?.items ?? []).map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.name}
+                  </option>
+                ))}
+              </select>
+              <button disabled={createUserMut.isPending} onClick={() => createUserMut.mutate()} className="sw-btn">
+                创建账号
+              </button>
+              <div className="sm:col-span-3 flex flex-wrap gap-2 pt-1">
+                {rooms.map((r) => {
+                  const checked = uScopes.includes(r.id)
+                  return (
+                    <label key={r.id} className="flex items-center gap-1.5 dcim-card px-2 py-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setUScopes((prev) => (checked ? prev.filter((id) => id !== r.id) : [...prev, r.id]))
+                        }
+                      />
+                      <span>{r.name}</span>
+                    </label>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left">
+              <thead>
+                <tr className="border-b font-mono" style={{ borderColor: 'var(--border)', color: 'var(--text-3)' }}>
+                  <th className="py-2 pr-3">用户名</th>
+                  <th className="py-2 pr-3">姓名</th>
+                  <th className="py-2 pr-3">角色</th>
+                  <th className="py-2 pr-3">归属职场数</th>
+                  <th className="py-2 pr-3">状态</th>
+                  <th className="py-2 text-right">操作</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y font-mono" style={{ borderColor: 'var(--border)' }}>
+                {(usersData?.items ?? []).map((u) => (
+                  <tr key={u.id}>
+                    <td className="py-2.5 pr-3 font-semibold">{u.username}</td>
+                    <td className="py-2.5 pr-3 font-sans">{u.display_name}</td>
+                    <td className="py-2.5 pr-3">{u.role}</td>
+                    <td className="py-2.5 pr-3">{u.site_scopes?.length || '全局'}</td>
+                    <td className="py-2.5 pr-3">
+                      <StatusBadge status={u.is_active ? 'online' : 'offline'} label={u.is_active ? '启用' : '停用'} />
+                    </td>
+                    <td className="py-2.5 text-right">
+                      {u.username !== user.username && (
+                        <button
+                          onClick={() => toggleUserActiveMut.mutate({ id: u.id, is_active: !u.is_active })}
+                          className="sw-btn-ghost py-1 px-2"
+                        >
+                          {u.is_active ? '停用' : '启用'}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {tab === 'audit' && canAudit && (
+        <div className="space-y-6 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="dcim-card p-4">
+              <div style={{ color: 'var(--text-3)' }}>平台模式</div>
+              <div className="font-mono text-sm font-semibold mt-1">职场治理核心 + 可选实时采集</div>
+            </div>
+            <div className="dcim-card p-4">
+              <div style={{ color: 'var(--text-3)' }}>实时遥测通道</div>
+              <div className="mt-1">
+                <StatusBadge status={telemetryEnabled ? 'online' : 'offline'} label={telemetryEnabled ? '已开启实时采集' : '治理轻量降级模式'} />
+              </div>
+            </div>
+            <div className="dcim-card p-4">
+              <div style={{ color: 'var(--text-3)' }}>仿真故障演练</div>
+              <div className="mt-1">
+                <StatusBadge status={simulatorEnabled ? 'warning' : 'offline'} label={simulatorEnabled ? '已启用演练' : '未启用'} />
+              </div>
+            </div>
+          </div>
+
+          <div className="dcim-card p-6 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold">最近配置与资产变更审计日志</h2>
+              <button onClick={() => void refetchAudit()} className="sw-btn-ghost py-1 px-2.5">
+                刷新日志
+              </button>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left">
+                <thead>
+                  <tr className="border-b font-mono" style={{ borderColor: 'var(--border)', color: 'var(--text-3)' }}>
+                    <th className="py-2 pr-3">时间</th>
+                    <th className="py-2 pr-3">操作人</th>
+                    <th className="py-2 pr-3">动作</th>
+                    <th className="py-2 pr-3">对象类型</th>
+                    <th className="py-2">变更摘要</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y font-mono tabular-nums" style={{ borderColor: 'var(--border)' }}>
+                  {(auditData?.items ?? []).map((a) => (
+                    <tr key={a.id}>
+                      <td className="py-2 pr-3 whitespace-nowrap">{new Date(a.occurred_at).toLocaleString()}</td>
+                      <td className="py-2 pr-3">{a.actor}</td>
+                      <td className="py-2 pr-3">{a.action}</td>
+                      <td className="py-2 pr-3">{a.entity_type}</td>
+                      <td className="py-2 truncate max-w-md" style={{ color: 'var(--text-3)' }}>
+                        {JSON.stringify(a.diff)}
+                      </td>
+                    </tr>
+                  ))}
+                  {(auditData?.items ?? []).length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="py-6 text-center" style={{ color: 'var(--text-3)' }}>
+                        暂无变更记录
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

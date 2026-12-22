@@ -1,0 +1,129 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: dcim-postgres
+    environment:
+      POSTGRES_DB: dcim
+      POSTGRES_USER: dcim
+      POSTGRES_PASSWORD: dcim_dev_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ../backend/migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
+      - ../backend/migrations/002_governance.sql:/docker-entrypoint-initdb.d/002_governance.sql:ro
+      - ../backend/migrations/003_enhancements.sql:/docker-entrypoint-initdb.d/003_enhancements.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dcim -d dcim"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  victoriametrics:
+    image: victoriametrics/victoria-metrics:v1.110.0
+    container_name: dcim-vm
+    command:
+      - "--retentionPeriod=90d"
+      - "--httpListenAddr=:8428"
+    ports:
+      - "8428:8428"
+    volumes:
+      - vm_data:/victoria-metrics-data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8428/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  nats:
+    image: nats:2.10-alpine
+    container_name: dcim-nats
+    command: ["-js", "-m", "8222", "-sd", "/data"]
+    ports:
+      - "4222:4222"
+      - "8222:8222"
+    volumes:
+      - nats_data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8222/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Multi-node HA Go control plane (enabled with: docker compose --profile ha up -d --build)
+  dcim-node-1:
+    profiles: ["ha"]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+    container_name: dcim-node-1
+    environment:
+      NODE_ID: dcim-node-1
+      NODE_ADVERTISE_URL: http://dcim-node-1:8080
+      PEER_URLS: http://dcim-node-2:8080
+      LISTEN_ADDR: ":8080"
+      DATABASE_URL: postgres://dcim:dcim_dev_password@postgres:5432/dcim?sslmode=disable
+      VM_URL: http://victoriametrics:8428
+      NATS_URL: nats://nats:4222
+      CATALOG_DIR: /app/catalog
+      ENABLE_SIMULATOR: "true"
+      SEED_DEMO: "true"
+      ENV: development
+      JWT_SECRET: ${JWT_SECRET:-dcim-dev-ha-secret-change-in-prod}
+      CLUSTER_PEER_SECRET: ${CLUSTER_PEER_SECRET:-dcim-peer-secret-change-in-prod}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      victoriametrics:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+    ports:
+      - "8081:8080"
+
+  dcim-node-2:
+    profiles: ["ha"]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+    container_name: dcim-node-2
+    environment:
+      NODE_ID: dcim-node-2
+      NODE_ADVERTISE_URL: http://dcim-node-2:8080
+      PEER_URLS: http://dcim-node-1:8080
+      LISTEN_ADDR: ":8080"
+      DATABASE_URL: postgres://dcim:dcim_dev_password@postgres:5432/dcim?sslmode=disable
+      VM_URL: http://victoriametrics:8428
+      NATS_URL: nats://nats:4222
+      CATALOG_DIR: /app/catalog
+      ENABLE_SIMULATOR: "true"
+      SEED_DEMO: "true"
+      ENV: development
+      JWT_SECRET: ${JWT_SECRET:-dcim-dev-ha-secret-change-in-prod}
+      CLUSTER_PEER_SECRET: ${CLUSTER_PEER_SECRET:-dcim-peer-secret-change-in-prod}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      victoriametrics:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+    ports:
+      - "8082:8080"
+
+  lb:
+    profiles: ["ha"]
+    image: nginx:1.27-alpine
+    container_name: dcim-lb
+    ports:
+      - "8080:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - dcim-node-1
+      - dcim-node-2
+
+volumes:
+  pg_data:
+  vm_data:
+  nats_data:

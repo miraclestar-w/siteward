@@ -1,0 +1,26 @@
+# Dependencies & Build Outputs
+node_modules/
+frontend/dist/
+frontend/.vite/
+backend/server
+backend/bin/
+*.exe
+*.out
+*.test
+
+# Runtime Data & Logs
+backend/data/
+*.log
+*.pid
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# OS & Editor Artifacts
+.DS_Store
+*.swp
+*.swo
+.idea/
+.vscode/

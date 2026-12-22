@@ -1,0 +1,29 @@
+# NAT-Safe Edge Oxidized Configuration (Read-Only Config Backup + Push to Central Control Plane)
+# Devices behind branch NAT cannot be reached directly from center; run Oxidized on edge node and push snapshots!
+
+username: readonly_audit
+password: "${OXIDIZED_RO_PASSWORD}"
+interval: 3600
+use_syslog: false
+pid: /var/run/oxidized.pid
+
+source:
+  default: csv
+  csv:
+    file: /etc/oxidized/router.db
+    delimiter: !ruby/regexp /:/
+    map:
+      name: 0
+      model: 1
+      ip: 2
+      username: 3
+      password: 4
+
+hooks:
+  push_to_dcim_center:
+    type: exec
+    events: [post_store]
+    cmd: |
+      curl -sf -b /etc/oxidized/dcim_cookie -X POST https://dcim-center.internal/api/v1/edge/config-push \
+        -H "Content-Type: application/json" \
+        -d "{\"device_id\":\"${OX_NODE_COMMENT}\",\"source\":\"edge_oxidized\",\"content\":$(jq -Rs . < \"${OX_REPO_DIR}/${OX_NODE_NAME}\")}"

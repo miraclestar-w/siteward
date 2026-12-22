@@ -1,0 +1,32 @@
+slug: hikvision-ds-7732nxi-nvr
+category: nvr
+vendor: Hikvision
+model: DS-7732NXI-I4/16P 32路 2U 智能 NVR
+u_size: 2
+is_full_depth: true
+rated_power_w: 180
+front_image_url: /catalog/assets/nvr-2u.svg
+specs:
+  channels: "32 路视频接入 (内置 16 口 PoE)"
+  storage: "4 盘位 SATA (RAID1/5) · 最高 48TB"
+  bandwidth: "接入 256Mbps / 输出 256Mbps"
+  analytics: "人脸抓拍 / 区域入侵越界识别"
+port_layout:
+  - { group: "PoE 摄像机口", prefix: "PoE-Cam-", start: 1, count: 16, rows: 2, port_category: ethernet, speed_mbps: 1000 }
+  - { group: "业务千兆口", prefix: "GE-LAN-", start: 1, count: 2, rows: 1, port_category: mgmt, speed_mbps: 1000 }
+  - { group: "万兆存储归档口", prefix: "TenGE-", start: 1, count: 1, rows: 1, port_category: sfp_plus, speed_mbps: 10000 }
+collect_template:
+  primary_protocol: snmp
+  supported_protocols: ["snmp", "http"]
+  poll_interval_sec: 30
+  event_rules:
+    - condition: "dcim_nvr_disk_health == 0"
+      event_type: nvr_disk_fault
+      severity: critical
+      summary: "NVR 存储硬盘异常或录像留存不足"
+custom_schema:
+  type: object
+  properties:
+    retention_days: { type: number, title: "录像留存天数" }
+    raid_level: { type: string, title: "磁盘阵列" }
+    active_channels: { type: number, title: "在线通道数" }

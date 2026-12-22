@@ -1,0 +1,26 @@
+slug: apc-srt192bp-battery
+category: ups_battery
+vendor: APC
+model: SRT192BP 192V 外置热插拔电池扩展柜
+u_size: 3
+is_full_depth: true
+rated_power_w: 0
+front_image_url: /catalog/assets/ups-battery.svg
+specs:
+  dc_voltage_v: 192
+  battery_type: "免维护铅酸蓄电池 VRLA (16节串联)"
+  matched_host: "APC Smart-UPS SRT 8K/10KVA 主机"
+  expected_life_years: 5
+port_layout:
+  - { group: "直流 DC 汇流母排", prefix: "DC-Bus-", start: 1, count: 2, rows: 1, port_category: power_out, speed_mbps: 0 }
+collect_template:
+  primary_protocol: snmp
+  fallback_profile: generic-rfc1628-ups
+  poll_interval_sec: 30
+custom_schema:
+  type: object
+  properties:
+    paired_ups_name: { type: string, title: "配对 UPS 主机" }
+    battery_voltage_v: { type: number, title: "电池组母线电压(V)" }
+    battery_soh_pct: { type: number, title: "健康度 SOH(%)" }
+    autonomy_min: { type: number, title: "满载预期续航(分钟)" }

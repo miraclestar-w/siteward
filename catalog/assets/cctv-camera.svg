@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 48" width="800" height="48">
+  <rect x="0" y="0" width="800" height="48" rx="3" fill="#131926" stroke="#334155" stroke-width="1.5"/>
+  <rect x="24" y="8" width="4" height="32" rx="1" fill="#0ea5e9"/>
+  <text x="36" y="21" fill="#f8fafc" font-family="ui-monospace,monospace" font-size="10" font-weight="700">POE IPC CAMERA</text>
+  <text x="36" y="34" fill="#38bdf8" font-family="ui-monospace,monospace" font-size="8">4MP · H.265+ · IR 30m</text>
+  <!-- Optical Lens Assembly -->
+  <g transform="translate(210, 4)">
+    <circle cx="40" cy="20" r="17" fill="#090d14" stroke="#38bdf8" stroke-width="1.5"/>
+    <circle cx="40" cy="20" r="11" fill="#0f172a" stroke="#64748b" stroke-width="1"/>
+    <circle cx="40" cy="20" r="5" fill="#38bdf8" fill-opacity="0.7"/>
+    <circle cx="29" cy="11" r="2" fill="#f43f5e"/>
+    <circle cx="51" cy="11" r="2" fill="#f43f5e"/>
+    <circle cx="29" cy="29" r="2" fill="#f43f5e"/>
+    <circle cx="51" cy="29" r="2" fill="#f43f5e"/>
+  </g>
+  <rect x="288" y="9" width="290" height="30" rx="2" fill="#090d14" stroke="#1e293b"/>
+  <circle cx="304" cy="24" r="3.5" fill="#10b981"/>
+  <text x="316" y="22" fill="#e2e8f0" font-family="ui-monospace,monospace" font-size="8.5" font-weight="600">REC ACTIVE · 2560×1440 @25fps</text>
+  <text x="316" y="33" fill="#64748b" font-family="ui-monospace,monospace" font-size="7.5">ONVIF Profile S/G/T · RTSP Stream Encrypted</text>
+  <rect x="596" y="9" width="178" height="30" rx="2" fill="#090d14" stroke="#38bdf8" stroke-width="1"/>
+  <rect x="606" y="16" width="18" height="14" rx="1" fill="#020617" stroke="#38bdf8"/>
+  <text x="632" y="23" fill="#38bdf8" font-family="ui-monospace,monospace" font-size="8">802.3af PoE UPLINK</text>
+  <text x="632" y="33" fill="#64748b" font-family="ui-monospace,monospace" font-size="7">1000M RJ45 PORT</text>
+</svg>

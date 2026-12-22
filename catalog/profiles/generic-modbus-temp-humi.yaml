@@ -1,0 +1,53 @@
+slug: generic-modbus-temp-humi
+category: temp_humi
+vendor: Generic
+model: Industrial RS485/MQTT Temp & Humidity Sensor
+u_size: 0
+is_full_depth: false
+rated_power_w: 2
+front_image_url: /catalog/assets/sensor-temp-humi.svg
+specs:
+  temp_range_c: "-40 to 80"
+  temp_accuracy_c: "±0.5"
+  humi_range_pct: "0 to 100"
+  humi_accuracy_pct: "±3"
+  serial_default: "9600-8-N-1"
+
+port_layout: []
+
+collect_template:
+  primary_protocol: modbus_tcp
+  supported_protocols: ["modbus_tcp", "modbus_rtu", "mqtt"]
+  poll_interval_sec: 15
+  modbus:
+    function_code: 3
+    registers:
+      - metric: dcim_env_humi_pct
+        address: 0
+        data_type: uint16
+        scale: 0.1
+      - metric: dcim_env_temp_c
+        address: 1
+        data_type: int16
+        scale: 0.1
+  mqtt:
+    topic_template: "dcim/{room_code}/env/{device_id}/telemetry"
+    json_mapping:
+      dcim_env_temp_c: "$.temperature"
+      dcim_env_humi_pct: "$.humidity"
+  thresholds:
+    temp_warning_c: 27
+    temp_critical_c: 32
+    humi_low_warning_pct: 30
+    humi_high_warning_pct: 70
+
+custom_schema:
+  type: object
+  properties:
+    install_zone:
+      type: string
+      title: "安装点位"
+      enum: ["冷通道前门", "热通道后门", "机房墙面", "精密空调回风口"]
+    modbus_slave_id:
+      type: integer
+      title: "Modbus 从站地址"

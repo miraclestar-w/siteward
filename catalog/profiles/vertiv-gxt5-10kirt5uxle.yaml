@@ -1,0 +1,24 @@
+slug: vertiv-gxt5-10kirt5uxle
+category: ups
+vendor: Vertiv
+model: Liebert GXT5-10KIRT5UXLE
+u_size: 5
+is_full_depth: true
+rated_power_w: 10000
+front_image_url: /catalog/assets/ups-rack.svg
+specs:
+  capacity_kva: 10
+  capacity_kw: 10
+  output_power_factor: 1.0
+  mgmt_card: "RDU101 SNMP/Web"
+port_layout:
+  - { group: "Output Groups", prefix: "AC-Out-", start: 1, count: 2, rows: 1, port_category: power_out, speed_mbps: 0 }
+  - { group: "RDU101", prefix: "Mgmt-", start: 1, count: 1, rows: 1, port_category: mgmt, speed_mbps: 100 }
+collect_template:
+  primary_protocol: snmp
+  supported_protocols: ["snmp", "modbus_tcp"]
+  poll_interval_sec: 15
+custom_schema:
+  type: object
+  properties:
+    power_circuit: { type: string, title: "供电回路" }

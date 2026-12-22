@@ -1,0 +1,25 @@
+slug: huawei-ebm72v-battery
+category: ups_battery
+vendor: Huawei
+model: ESS-72V-30Ah 2U UPS 电池扩展柜
+u_size: 2
+is_full_depth: true
+rated_power_w: 0
+front_image_url: /catalog/assets/ups-battery.svg
+specs:
+  dc_voltage_v: 72
+  battery_type: "高倍率阀控密封蓄电池 / 锂电模块"
+  matched_host: "Huawei UPS2000-G-10KRTL 主机"
+port_layout:
+  - { group: "直流 DC 串接母排", prefix: "DC-Bus-", start: 1, count: 2, rows: 1, port_category: power_out, speed_mbps: 0 }
+collect_template:
+  primary_protocol: modbus_tcp
+  fallback_profile: generic-rfc1628-ups
+  poll_interval_sec: 30
+custom_schema:
+  type: object
+  properties:
+    paired_ups_name: { type: string, title: "配对 UPS 主机" }
+    battery_voltage_v: { type: number, title: "电池组母线电压(V)" }
+    battery_soh_pct: { type: number, title: "健康度 SOH(%)" }
+    autonomy_min: { type: number, title: "满载预期续航(分钟)" }

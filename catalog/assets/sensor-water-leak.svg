@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120">
+  <rect x="6" y="6" width="108" height="108" rx="16" fill="#0f172a" stroke="#06b6d4" stroke-width="2"/>
+  <path d="M60 22 C60 22 36 52 36 68 C36 81 47 92 60 92 C73 92 84 81 84 68 C84 52 60 22 60 22 Z" fill="#0891b2" fill-opacity="0.25" stroke="#22d3ee" stroke-width="2.5"/>
+  <text x="27" y="106" fill="#94a3b8" font-family="ui-monospace,monospace" font-size="8.5">WATER LEAK</text>
+  <circle cx="94" cy="24" r="5" fill="#10b981"/>
+</svg>

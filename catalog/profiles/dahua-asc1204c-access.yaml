@@ -1,0 +1,25 @@
+slug: dahua-asc1204c-access
+category: access_control
+vendor: Dahua
+model: ASC1204C-S 壁挂门禁控制器
+u_size: 0
+is_full_depth: false
+rated_power_w: 15
+front_image_url: /catalog/assets/access-controller.svg
+specs:
+  doors: "4x 单向/双向门控"
+  capacity: "100,000 持卡人 / 150,000 事件日志"
+  mgmt: "TCP/IP + RS485 + Wiegand"
+port_layout:
+  - { group: "LAN", prefix: "LAN-", start: 1, count: 1, rows: 1, port_category: mgmt, speed_mbps: 1000 }
+  - { group: "门磁通道", prefix: "Door-", start: 1, count: 4, rows: 1, port_category: sensor_io, speed_mbps: 0 }
+collect_template:
+  primary_protocol: http
+  supported_protocols: ["http", "modbus_tcp"]
+  poll_interval_sec: 15
+custom_schema:
+  type: object
+  properties:
+    door_zone: { type: string, title: "管控区域" }
+    lock_state: { type: string, title: "门锁状态" }
+    log_retention_days: { type: number, title: "刷卡日志留存(天)" }

@@ -1,0 +1,24 @@
+slug: h3c-s5130s-52s-ei
+category: switch
+vendor: H3C
+model: S5130S-52S-EI
+u_size: 1
+is_full_depth: false
+rated_power_w: 65
+front_image_url: /catalog/assets/huawei-switch-48t4x.svg
+specs:
+  switching_capacity_gbps: 336
+  forwarding_rate_mpps: 132
+  ports_summary: "48x 1G RJ45 + 4x 10GE SFP+"
+  oxidized_model: comware
+port_layout:
+  - { group: "GE Ports", prefix: "GigabitEthernet1/0/", start: 1, count: 24, rows: 2, port_category: ethernet, speed_mbps: 1000 }
+  - { group: "10GE Uplinks", prefix: "Ten-GigabitEthernet1/0/", start: 49, count: 4, rows: 1, port_category: sfp_plus, speed_mbps: 10000 }
+collect_template:
+  primary_protocol: snmp
+  fallback_profile: generic-rfc-switch
+  poll_interval_sec: 15
+custom_schema:
+  type: object
+  properties:
+    irf_member: { type: string, title: "IRF 成员" }
