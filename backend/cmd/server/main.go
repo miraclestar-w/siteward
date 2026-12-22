@@ -75,17 +75,16 @@ func main() {
 	}
 	defer pg.Close()
 
-	// Guard migrations & profile sync with PostgreSQL advisory lock so multi-node boot has zero race conditions
-	if _, err := pg.Pool.Exec(ctx, `SELECT pg_advisory_lock(7042001)`); err != nil {
-		log.Fatalf("[%s] advisory lock failed: %v", nodeID, err)
+	migFiles := []string{
+		"001_init.sql",
+		"002_governance.sql",
+		"003_enhancements.sql",
+		"004_security_devices.sql",
+		"005_infra_ap_ac_odf_ups_bat.sql",
+		"006_governance_v2.sql",
 	}
-	for _, mig := range []string{"001_init.sql", "002_governance.sql", "003_enhancements.sql", "004_security_devices.sql", "005_infra_ap_ac_odf_ups_bat.sql"} {
-		migPath := filepath.Join(migrationsDir, mig)
-		if _, statErr := os.Stat(migPath); statErr == nil {
-			if err := pg.ApplyMigrationFile(ctx, migPath); err != nil {
-				log.Fatalf("[%s] apply migration %s failed: %v", nodeID, mig, err)
-			}
-		}
+	if err := pg.RunMigrations(ctx, migrationsDir, migFiles); err != nil {
+		log.Fatalf("[%s] %v", nodeID, err)
 	}
 	profilesDir := filepath.Join(catalogDir, "profiles")
 	reg, err := profile.LoadDir(profilesDir)
@@ -96,38 +95,8 @@ func main() {
 		log.Fatalf("[%s] sync profiles failed: %v", nodeID, err)
 	}
 	if seedDemo {
-		if err := pg.SeedDemoData(ctx); err != nil {
-			log.Fatalf("[%s] seed demo data failed: %v", nodeID, err)
-		}
-		if err := pg.SeedScalePack5x(ctx); err != nil {
-			log.Fatalf("[%s] seed 5x scale data failed: %v", nodeID, err)
-		}
-		if err := pg.EnsureMultiFloorTopology(ctx); err != nil {
-			log.Printf("[%s] warn: ensure multi-floor topology: %v", nodeID, err)
-		}
-		if err := pg.EnsureSecurityDevices(ctx); err != nil {
-			log.Printf("[%s] warn: ensure security devices: %v", nodeID, err)
-		}
-		if err := pg.EnsureInfraAndPowerTopology(ctx); err != nil {
-			log.Printf("[%s] warn: ensure infra & power topology: %v", nodeID, err)
-		}
-		if err := pg.EnsurePrimaryUPSBatteries(ctx); err != nil {
-			log.Printf("[%s] warn: ensure primary ups batteries: %v", nodeID, err)
-		}
-		if err := pg.EnsurePeerInterfaceLinks(ctx); err != nil {
-			log.Printf("[%s] warn: ensure peer interface links: %v", nodeID, err)
-		}
-		if err := pg.EnsureStackTopology(ctx); err != nil {
-			log.Printf("[%s] warn: ensure stack topology: %v", nodeID, err)
-		}
-		if err := pg.SeedGovernanceDemoData(ctx); err != nil {
-			log.Fatalf("[%s] seed governance demo data failed: %v", nodeID, err)
-		}
-		if err := pg.SeedEnhancementDemoData(ctx); err != nil {
-			log.Fatalf("[%s] seed enhancement demo data failed: %v", nodeID, err)
-		}
+		runDemoSeeds(ctx, pg, nodeID)
 	}
-	_, _ = pg.Pool.Exec(ctx, `SELECT pg_advisory_unlock(7042001)`)
 
 	vm := store.NewVMClient(vmURL)
 	var bus *store.Bus

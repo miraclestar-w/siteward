@@ -50,8 +50,8 @@ export function SettingsPage({
   const [oldPwd, setOldPwd] = useState('')
   const [newPwd, setNewPwd] = useState('')
 
-  // Alert Config & Maintenance Windows
-  const { data: alertCfg } = useQuery({ queryKey: ['alert-config'], queryFn: api.alertConfig })
+  // Alert Config & Maintenance Windows (alert-config strictly admin-only)
+  const { data: alertCfg } = useQuery({ queryKey: ['alert-config'], queryFn: api.alertConfig, enabled: isAdmin })
   const { data: mwData } = useQuery({ queryKey: ['maintenance-windows'], queryFn: api.maintenanceWindows })
   const { data: locData } = useQuery({ queryKey: ['locations'], queryFn: api.locationsTree })
   const [webhook, setWebhook] = useState('')

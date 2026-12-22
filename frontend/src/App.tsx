@@ -726,7 +726,7 @@ export function App() {
             {state.page === 'alarms' && (
               <EventsPage canEdit={canWrite} onOpenDevice={(did) => navigate({ deviceId: did, portId: '' })} />
             )}
-            {state.page === 'catalog' && <CatalogPage />}
+            {state.page === 'catalog' && <CatalogPage isAdmin={user.role === 'admin'} />}
             {state.page === 'system' && <ClusterPage isAdmin={user.role === 'admin'} simulatorEnabled={simulatorEnabled} />}
             {state.page === 'settings' && (
               <SettingsPage

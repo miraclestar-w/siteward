@@ -175,6 +175,13 @@ func (s *Server) handlePeerHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.cluster.SelfHealth(r.Context()))
 }
 
+func isHTTPSRequest(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	return strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
+
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !s.auth.AllowLogin(r.RemoteAddr) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many login attempts, please retry later"})
@@ -206,12 +213,13 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "sign token failed"})
 		return
 	}
-	// Set HttpOnly SameSite=Lax cookie AND return user metadata
+	// Set HttpOnly SameSite=Lax cookie (Secure automatically enabled under HTTPS) AND return user metadata
 	http.SetCookie(w, &http.Cookie{
 		Name:     "dcim_token",
 		Value:    tok,
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   isHTTPSRequest(r),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   8 * 3600,
 	})
@@ -228,6 +236,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   isHTTPSRequest(r),
 		MaxAge:   -1,
 	})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "logged_out"})
@@ -415,13 +424,45 @@ func (s *Server) resolveAllowedRooms(ctx context.Context, c *Claims) (map[string
 		return map[string]bool{}, true
 	}
 	if c.IsVendorScoped() {
-		m, err := s.pg.VendorRoomIDs(ctx, c.VendorID)
+		if s.pg == nil {
+			return map[string]bool{}, true
+		}
+		m, err := s.pg.VendorGovernanceLocations(ctx, c.VendorID)
 		if err != nil {
 			return map[string]bool{}, true
 		}
 		return m, true
 	}
-	return c.AllowedRoomSet()
+	base, restricted := c.AllowedRoomSet()
+	if !restricted {
+		return nil, false
+	}
+	if s.pg == nil || len(c.SiteScopes) == 0 {
+		return base, true
+	}
+	expanded, err := s.pg.ExpandLocationScopes(ctx, c.SiteScopes)
+	if err != nil {
+		return base, true
+	}
+	return expanded, true
+}
+
+func (s *Server) resolveGovernanceScope(ctx context.Context, c *Claims) *domain.ScopeFilter {
+	if c == nil {
+		return &domain.ScopeFilter{Restricted: true, Locations: map[string]bool{}}
+	}
+	locs, restricted := s.resolveAllowedRooms(ctx, c)
+	if !restricted {
+		return &domain.ScopeFilter{Restricted: false}
+	}
+	f := &domain.ScopeFilter{
+		Restricted: true,
+		Locations:  locs,
+	}
+	if c.Role == "vendor" {
+		f.VendorID = c.VendorID
+	}
+	return f
 }
 
 func (s *Server) canAccessRoom(ctx context.Context, c *Claims, roomID string) bool {

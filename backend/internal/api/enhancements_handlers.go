@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"dcim/internal/domain"
+	"dcim/internal/store"
 )
 
 func (s *Server) registerEnhancementRoutes() {
@@ -24,8 +25,8 @@ func (s *Server) registerEnhancementRoutes() {
 	// User self-service notification phone & profile
 	s.mux.HandleFunc("PATCH /api/v1/auth/profile", anyAuth(s.handleUpdateProfile))
 
-	// Global DingTalk alert rules + test push
-	s.mux.HandleFunc("GET /api/v1/system/alert-config", anyAuth(s.handleGetAlertConfig))
+	// Global DingTalk alert rules + test push (STRICTLY admin-only read/write so webhook access_token never leaks)
+	s.mux.HandleFunc("GET /api/v1/system/alert-config", adminAuth(s.handleGetAlertConfig))
 	s.mux.HandleFunc("PUT /api/v1/system/alert-config", adminAuth(s.handleSaveAlertConfig))
 	s.mux.HandleFunc("POST /api/v1/system/alert-config/test", adminAuth(s.handleTestDingTalk))
 
@@ -53,8 +54,8 @@ func (s *Server) registerEnhancementRoutes() {
 	s.mux.HandleFunc("GET /api/v1/governance/printers", anyAuth(s.handleListPrinters))
 	s.mux.HandleFunc("POST /api/v1/governance/printers", govWrite(s.handleCreatePrinter))
 
-	// NAT-safe Edge Oxidized Config Push Endpoint
-	s.mux.HandleFunc("POST /api/v1/edge/config-push", govWrite(s.handleEdgeConfigPush))
+	// NAT-safe Edge Oxidized Config Push Endpoint (accepts collector X-Collector-Token OR authenticated govWrite)
+	s.mux.HandleFunc("POST /api/v1/edge/config-push", s.handleEdgeConfigPush)
 }
 
 func (s *Server) handleUpdateProfile(w http.ResponseWriter, r *http.Request) {
@@ -165,7 +166,8 @@ func (s *Server) handleArchiveEvents(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListISPSummaries(w http.ResponseWriter, r *http.Request) {
-	items, err := s.pg.ListISPMinuteSummaries(r.Context(), 50)
+	scope := s.resolveGovernanceScope(r.Context(), ClaimsFromContext(r.Context()))
+	items, err := s.pg.ListISPMinuteSummaries(r.Context(), 50, scope)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
@@ -207,7 +209,8 @@ func (s *Server) handleIngestISPMinute(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListPeak95(w http.ResponseWriter, r *http.Request) {
-	items, err := s.pg.ListCircuitPeak95(r.Context(), r.URL.Query().Get("month"))
+	scope := s.resolveGovernanceScope(r.Context(), ClaimsFromContext(r.Context()))
+	items, err := s.pg.ListCircuitPeak95(r.Context(), r.URL.Query().Get("month"), scope)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
@@ -267,7 +270,8 @@ func (s *Server) handleTriggerExternalSync(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleListCables(w http.ResponseWriter, r *http.Request) {
-	items, err := s.pg.ListCables(r.Context())
+	scope := s.resolveGovernanceScope(r.Context(), ClaimsFromContext(r.Context()))
+	items, err := s.pg.ListCables(r.Context(), scope)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
@@ -276,12 +280,18 @@ func (s *Server) handleListCables(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreateCable(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	cClaim := ClaimsFromContext(ctx)
 	var c domain.Cable
 	if err := json.NewDecoder(r.Body).Decode(&c); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
 		return
 	}
-	if err := s.pg.CreateCable(r.Context(), &c); err != nil {
+	if roomID, err := s.pg.GetDeviceRoomID(ctx, c.ADeviceID); err != nil || !s.canAccessRoom(ctx, cClaim, roomID) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权操作该机房线缆"})
+		return
+	}
+	if err := s.pg.CreateCable(ctx, &c); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
@@ -289,11 +299,17 @@ func (s *Server) handleCreateCable(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleVerifyCable(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	cClaim := ClaimsFromContext(ctx)
+	if roomID, err := s.pg.GetCableLocationID(ctx, r.PathValue("id")); err != nil || !s.canAccessRoom(ctx, cClaim, roomID) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权核对非管辖机房线缆"})
+		return
+	}
 	var body struct {
 		Verified bool `json:"verified"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
-	if err := s.pg.VerifyCable(r.Context(), r.PathValue("id"), body.Verified); err != nil {
+	if err := s.pg.VerifyCable(ctx, r.PathValue("id"), body.Verified); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
@@ -301,7 +317,8 @@ func (s *Server) handleVerifyCable(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListPatchPorts(w http.ResponseWriter, r *http.Request) {
-	items, err := s.pg.ListPatchPorts(r.Context())
+	scope := s.resolveGovernanceScope(r.Context(), ClaimsFromContext(r.Context()))
+	items, err := s.pg.ListPatchPorts(r.Context(), scope)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
@@ -326,7 +343,8 @@ func (s *Server) handleImportPatchPortsCSV(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleAuditPowerRedundancy(w http.ResponseWriter, r *http.Request) {
-	items, err := s.pg.AuditPowerRedundancy(r.Context())
+	scope := s.resolveGovernanceScope(r.Context(), ClaimsFromContext(r.Context()))
+	items, err := s.pg.AuditPowerRedundancy(r.Context(), scope)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
@@ -335,7 +353,8 @@ func (s *Server) handleAuditPowerRedundancy(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleListPrinters(w http.ResponseWriter, r *http.Request) {
-	items, err := s.pg.ListPrinters(r.Context())
+	scope := s.resolveGovernanceScope(r.Context(), ClaimsFromContext(r.Context()))
+	items, err := s.pg.ListPrinters(r.Context(), scope)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
@@ -344,12 +363,18 @@ func (s *Server) handleListPrinters(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreatePrinter(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	cClaim := ClaimsFromContext(ctx)
 	var p domain.PeripheralPrinter
 	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
 		return
 	}
-	if err := s.pg.CreatePrinter(r.Context(), &p); err != nil {
+	if !s.canAccessRoom(ctx, cClaim, p.LocationID) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权在该机房创建外设记录"})
+		return
+	}
+	if err := s.pg.CreatePrinter(ctx, &p); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
@@ -357,6 +382,35 @@ func (s *Server) handleCreatePrinter(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleEdgeConfigPush(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	collectorTok := strings.TrimSpace(r.Header.Get("X-Collector-Token"))
+	var machineColLoc string
+	authedByCollector := false
+	if collectorTok != "" {
+		if _, locID, ok := s.pg.VerifyCollectorToken(ctx, collectorTok); ok {
+			authedByCollector = true
+			machineColLoc = locID
+		} else {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid collector token"})
+			return
+		}
+	}
+
+	var claims *Claims
+	if !authedByCollector {
+		tok := extractBearerOrCookie(r)
+		if tok == "" {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "collector token or user auth required"})
+			return
+		}
+		var err error
+		claims, err = s.auth.ParseToken(tok)
+		if err != nil || (claims.Role != "admin" && claims.Role != "reviewer" && claims.Role != "site_owner") {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+			return
+		}
+	}
+
 	var body struct {
 		DeviceID    string `json:"device_id"`
 		Source      string `json:"source"`
@@ -367,13 +421,28 @@ func (s *Server) handleEdgeConfigPush(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "device_id and content are required"})
 		return
 	}
-	sum := sha256.Sum256([]byte(body.Content))
+	devRoom, err := s.pg.GetDeviceRoomID(ctx, body.DeviceID)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "device not found"})
+		return
+	}
+	if authedByCollector && machineColLoc != "" && devRoom != machineColLoc {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "collector token cannot push config for another room"})
+		return
+	}
+	if !authedByCollector && !s.canAccessRoom(ctx, claims, devRoom) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden: device out of user scope"})
+		return
+	}
+
+	maskedContent := store.MaskConfigSecrets(body.Content)
+	sum := sha256.Sum256([]byte(maskedContent))
 	snap := &domain.ConfigSnapshot{
 		DeviceID:    body.DeviceID,
 		VersionRef:  "edge-" + time.Now().Format("20060102150405"),
 		Source:      body.Source,
 		Checksum:    hex.EncodeToString(sum[:8]),
-		Content:     body.Content,
+		Content:     maskedContent,
 		DiffSummary: body.DiffSummary,
 	}
 	if snap.Source == "" {

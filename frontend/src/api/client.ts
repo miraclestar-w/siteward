@@ -19,11 +19,13 @@ import type {
   ISPMinuteSummary,
   Incident,
   Inspection,
+  InspectionPlan,
   JSONMap,
   Location,
   MaintenanceWindow,
   MonthlyDurationStat,
   MonthlyReport,
+  MonthlyReportSnapshot,
   PatchPort,
   PeripheralPrinter,
   PowerRedundancyFinding,
@@ -264,6 +266,11 @@ export const api = {
   },
   createRectification: (body: Partial<Rectification>) =>
     request<Rectification>('/api/v1/governance/rectifications', { method: 'POST', body: JSON.stringify(body) }),
+  startRectification: (id: string, notes?: string) =>
+    request<{ status: string }>(`/api/v1/governance/rectifications/${encodeURIComponent(id)}/start`, {
+      method: 'POST',
+      body: JSON.stringify({ notes: notes || '' }),
+    }),
   submitRectification: (id: string, fix_notes: string, fix_evidence_urls: string[]) =>
     request<{ status: string }>(`/api/v1/governance/rectifications/${encodeURIComponent(id)}/submit`, {
       method: 'POST',
@@ -292,9 +299,27 @@ export const api = {
     }),
   monthlyReport: (month?: string) =>
     request<MonthlyReport>(`/api/v1/governance/reports/monthly${month ? `?month=${encodeURIComponent(month)}` : ''}`),
-  uploadAttachment: async (file: File) => {
+  monthlyReportSnapshots: () =>
+    request<{ items: MonthlyReportSnapshot[] }>('/api/v1/governance/reports/monthly/snapshots'),
+  archiveMonthlyReport: (month: string) =>
+    request<MonthlyReportSnapshot>('/api/v1/governance/reports/monthly/archive', {
+      method: 'POST',
+      body: JSON.stringify({ month }),
+    }),
+  inspectionPlans: () => request<{ items: InspectionPlan[] }>('/api/v1/governance/plans'),
+  generateInspectionPlan: (body: { month?: string; target_coverage_pct?: number; random_seed?: number }) =>
+    request<InspectionPlan>('/api/v1/governance/plans/generate', { method: 'POST', body: JSON.stringify(body) }),
+  importNetBoxProfile: (yaml_text: string, category?: string) =>
+    request<{ slug: string; yaml: string }>('/api/v1/catalog/import-netbox', {
+      method: 'POST',
+      body: JSON.stringify({ yaml_text, category: category || '' }),
+    }),
+  uploadAttachment: async (file: File, opts?: { location_id?: string; entity_type?: string; entity_id?: string }) => {
     const fd = new FormData()
     fd.append('file', file)
+    if (opts?.location_id) fd.append('location_id', opts.location_id)
+    if (opts?.entity_type) fd.append('entity_type', opts.entity_type)
+    if (opts?.entity_id) fd.append('entity_id', opts.entity_id)
     const resp = await fetch('/api/v1/governance/attachments', {
       method: 'POST',
       credentials: 'include',

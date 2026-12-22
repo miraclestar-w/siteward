@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"dcim/internal/domain"
+	"gopkg.in/yaml.v3"
 )
 
 func TestLoadDirAndThreeTierMatch(t *testing.T) {
@@ -76,5 +77,34 @@ func TestCompileTelegrafConfigMatchesCanonicalContract(t *testing.T) {
 		if !strings.Contains(cfg, tok) {
 			t.Fatalf("compiled Telegraf config missing %q:\n%s", tok, cfg)
 		}
+	}
+}
+
+func TestConvertNetBoxDeviceTypeYAML(t *testing.T) {
+	nbSample := `
+manufacturer: Juniper
+model: EX4300-48T
+slug: juniper-ex4300-48t
+u_height: 1
+is_full_depth: true
+interfaces:
+  - name: ge-0/0/0
+    type: 1000base-t
+  - name: ge-0/0/1
+    type: 1000base-t
+power-ports:
+  - name: PSU0
+    maximum_draw: 350
+`
+	slug, outYAML, err := ConvertNetBoxDeviceTypeYAML([]byte(nbSample), "")
+	if err != nil || slug != "juniper-ex4300-48t" {
+		t.Fatalf("ConvertNetBoxDeviceTypeYAML failed: err=%v slug=%s", err, slug)
+	}
+	var parsed domain.DeviceProfile
+	if err := yaml.Unmarshal([]byte(outYAML), &parsed); err != nil {
+		t.Fatalf("converted YAML unmarshal failed: %v\n%s", err, outYAML)
+	}
+	if err := Validate(parsed); err != nil || parsed.Vendor != "Juniper" || parsed.RatedPowerW != 350 {
+		t.Fatalf("unexpected converted profile: err=%v profile=%+v", err, parsed)
 	}
 }

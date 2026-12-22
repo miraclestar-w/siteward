@@ -91,6 +91,14 @@ type InspectionItem struct {
 	UpdatedAt     time.Time `json:"updated_at"`
 }
 
+type InspectionItemPatch struct {
+	Result        *string   `json:"result"`
+	MeasuredValue *string   `json:"measured_value"`
+	ScannedCode   *string   `json:"scanned_code"`
+	Notes         *string   `json:"notes"`
+	PhotoURLs     *[]string `json:"photo_urls"`
+}
+
 type Inspection struct {
 	ID             string           `json:"id"`
 	Code           string           `json:"code"`
@@ -137,12 +145,24 @@ type Rectification struct {
 	FixEvidenceURLs  []string   `json:"fix_evidence_urls"`
 	SubmittedBy      *string    `json:"submitted_by,omitempty"`
 	SubmittedAt      *time.Time `json:"submitted_at,omitempty"`
-	VerifiedBy       *string    `json:"verified_by,omitempty"`
-	VerifiedAt       *time.Time `json:"verified_at,omitempty"`
-	VerifyNotes      string     `json:"verify_notes"`
-	EscalatedToHQ    bool       `json:"escalated_to_hq"`
-	CreatedBy        string     `json:"created_by"`
-	CreatedAt        time.Time  `json:"created_at"`
+	VerifiedBy       *string                    `json:"verified_by,omitempty"`
+	VerifiedAt       *time.Time                 `json:"verified_at,omitempty"`
+	VerifyNotes      string                     `json:"verify_notes"`
+	EscalatedToHQ    bool                       `json:"escalated_to_hq"`
+	CreatedBy        string                     `json:"created_by"`
+	CreatedAt        time.Time                  `json:"created_at"`
+	Transitions      []RectificationTransition  `json:"transitions,omitempty"`
+}
+
+type RectificationTransition struct {
+	ID              string    `json:"id"`
+	RectificationID string    `json:"rectification_id"`
+	FromStatus      string    `json:"from_status"`
+	ToStatus        string    `json:"to_status"`
+	Actor           string    `json:"actor"`
+	Notes           string    `json:"notes"`
+	EvidenceURLs    []string  `json:"evidence_urls"`
+	CreatedAt       time.Time `json:"created_at"`
 }
 
 type Incident struct {
@@ -155,6 +175,8 @@ type Incident struct {
 	CircuitID            *string    `json:"circuit_id,omitempty"`
 	VendorID             *string    `json:"vendor_id,omitempty"`
 	VendorName           string     `json:"vendor_name,omitempty"`
+	ZoneID               *string    `json:"zone_id,omitempty"`
+	ProfileID            *string    `json:"profile_id,omitempty"`
 	RelatedEventID       *int64     `json:"related_event_id,omitempty"`
 	Title                string     `json:"title"`
 	Severity             string     `json:"severity"` // p1 | p2 | p3 | p4
@@ -173,21 +195,72 @@ type Incident struct {
 }
 
 type WorkplaceRiskSummary struct {
-	LocationID         string   `json:"location_id"`
-	CityName           string   `json:"city_name"`
-	Code               string   `json:"code"`
-	Name               string   `json:"name"`
-	RiskScore          int      `json:"risk_score"`
-	RiskTier           string   `json:"risk_tier"` // critical | high | medium | low
-	OpenRectifications int      `json:"open_rectifications"`
-	OverdueCount       int      `json:"overdue_count"`
-	Incidents90d       int      `json:"incidents_90d"`
-	LastInspectedDate  *string  `json:"last_inspected_date,omitempty"`
-	DaysSinceInspect   int      `json:"days_since_inspect"`
-	HasDualCircuits    bool     `json:"has_dual_circuits"`
-	RackCount          int      `json:"rack_count"`
-	DeviceCount        int      `json:"device_count"`
-	ScheduleRecommendation string `json:"schedule_recommendation"`
+	LocationID             string  `json:"location_id"`
+	PrimaryRoomID          string  `json:"primary_room_id,omitempty"`
+	LocationType           string  `json:"location_type,omitempty"`
+	RoomCount              int     `json:"room_count,omitempty"`
+	CityName               string  `json:"city_name"`
+	Code                   string  `json:"code"`
+	Name                   string  `json:"name"`
+	RiskScore              int     `json:"risk_score"`
+	RiskTier               string  `json:"risk_tier"` // critical | high | medium | low
+	OpenRectifications     int     `json:"open_rectifications"`
+	OverdueCount           int     `json:"overdue_count"`
+	Incidents90d           int     `json:"incidents_90d"`
+	LastInspectedDate      *string `json:"last_inspected_date,omitempty"`
+	DaysSinceInspect       int     `json:"days_since_inspect"`
+	HasDualCircuits        bool    `json:"has_dual_circuits"`
+	IsRecentlyRenovated    bool    `json:"is_recently_renovated"`
+	SiteEventType          string  `json:"site_event_type,omitempty"`
+	RackCount              int     `json:"rack_count"`
+	DeviceCount            int     `json:"device_count"`
+	ScheduleRecommendation string  `json:"schedule_recommendation"`
+}
+
+type ScopeFilter struct {
+	Restricted bool
+	Locations  map[string]bool
+	VendorID   string
+}
+
+func (f *ScopeFilter) AllowsLocation(locID string) bool {
+	if f == nil || !f.Restricted {
+		return true
+	}
+	return locID != "" && f.Locations[locID]
+}
+
+type RiskWeightsConfig struct {
+	Overdue       int `json:"overdue"`
+	HighRisk      int `json:"high_risk"`
+	Incident      int `json:"incident"`
+	Stale90d      int `json:"stale_90d"`
+	Stale60d      int `json:"stale_60d"`
+	SingleCircuit int `json:"single_circuit"`
+	Renovated     int `json:"renovated"`
+}
+
+type InspectionPlanItem struct {
+	ID              string  `json:"id"`
+	PlanID          string  `json:"plan_id"`
+	LocationID      string  `json:"location_id"`
+	SiteName        string  `json:"site_name"`
+	SelectionReason string  `json:"selection_reason"`
+	RiskScore       int     `json:"risk_score"`
+	InspectionID    *string `json:"inspection_id,omitempty"`
+}
+
+type InspectionPlan struct {
+	ID                string               `json:"id"`
+	Code              string               `json:"code"`
+	Month             string               `json:"month"`
+	TargetCoveragePct float64              `json:"target_coverage_pct"`
+	RandomSeed        int64                `json:"random_seed"`
+	RiskWeights       RiskWeightsConfig    `json:"risk_weights"`
+	CandidatePool     []string             `json:"candidate_pool"`
+	CreatedBy         string               `json:"created_by"`
+	CreatedAt         time.Time            `json:"created_at"`
+	Items             []InspectionPlanItem `json:"items"`
 }
 
 type GovernanceOverview struct {
@@ -216,14 +289,29 @@ type AccessAuditResult struct {
 }
 
 type MonthlyReport struct {
-	Month                string                 `json:"month"`
-	GeneratedAt          time.Time              `json:"generated_at"`
-	RollingCoveragePct   float64                `json:"rolling_coverage_pct"`
-	CompletedInspections []Inspection           `json:"completed_inspections"`
-	OverdueRectifications []Rectification       `json:"overdue_rectifications"`
-	RecentIncidents      []Incident             `json:"recent_incidents"`
-	HQEscalations        []string               `json:"hq_escalations"`
-	Markdown             string                 `json:"markdown"`
+	Month                 string          `json:"month"`
+	Version               int             `json:"version,omitempty"`
+	ScopeKey              string          `json:"scope_key,omitempty"`
+	Archived              bool            `json:"archived,omitempty"`
+	GeneratedAt           time.Time       `json:"generated_at"`
+	RollingCoveragePct    float64         `json:"rolling_coverage_pct"`
+	CompletedInspections  []Inspection    `json:"completed_inspections"`
+	OverdueRectifications []Rectification `json:"overdue_rectifications"`
+	RecentIncidents       []Incident      `json:"recent_incidents"`
+	HQEscalations         []string        `json:"hq_escalations"`
+	Markdown              string          `json:"markdown"`
+}
+
+type MonthlyReportSnapshot struct {
+	ID          string    `json:"id"`
+	Month       string    `json:"month"`
+	Version     int       `json:"version"`
+	ScopeKey    string    `json:"scope_key"`
+	GeneratedBy string    `json:"generated_by"`
+	Title       string    `json:"title"`
+	Markdown    string    `json:"markdown"`
+	StatsJSON   JSONMap   `json:"stats_json"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 type Attachment struct {
@@ -233,6 +321,10 @@ type Attachment struct {
 	SizeBytes   int64     `json:"size_bytes"`
 	StoragePath string    `json:"-"`
 	UploadedBy  string    `json:"uploaded_by"`
+	LocationID  *string   `json:"location_id,omitempty"`
+	EntityType  string    `json:"entity_type,omitempty"`
+	EntityID    *string   `json:"entity_id,omitempty"`
+	VendorID    *string   `json:"vendor_id,omitempty"`
 	CreatedAt   time.Time `json:"created_at"`
 }
 

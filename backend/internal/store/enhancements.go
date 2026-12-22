@@ -205,7 +205,7 @@ func (s *PGStore) IngestISPMinute(ctx context.Context, locationID string, circui
 	return &out, nil
 }
 
-func (s *PGStore) ListISPMinuteSummaries(ctx context.Context, limit int) ([]domain.ISPMinuteSummary, error) {
+func (s *PGStore) ListISPMinuteSummaries(ctx context.Context, limit int, scope *domain.ScopeFilter) ([]domain.ISPMinuteSummary, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
@@ -219,13 +219,16 @@ func (s *PGStore) ListISPMinuteSummaries(ctx context.Context, limit int) ([]doma
 		return nil, err
 	}
 	defer rows.Close()
-	var out []domain.ISPMinuteSummary
+	out := make([]domain.ISPMinuteSummary, 0)
 	for rows.Next() {
 		var m domain.ISPMinuteSummary
 		var raw []byte
 		if err := rows.Scan(&m.ID, &m.LocationID, &m.LocationName, &m.CircuitID, &m.Target, &m.BucketMinute,
 			&m.AvgLatencyMs, &m.MaxLatencyMs, &m.JitterStdMs, &m.LossPct, &m.IsAnomaly, &raw); err != nil {
 			return nil, err
+		}
+		if !scope.AllowsLocation(m.LocationID) {
+			continue
 		}
 		_ = json.Unmarshal(raw, &m.RawSamples)
 		out = append(out, m)
@@ -235,10 +238,10 @@ func (s *PGStore) ListISPMinuteSummaries(ctx context.Context, limit int) ([]doma
 
 // --- 95th Percentile Billing Reports ---
 
-func (s *PGStore) ListCircuitPeak95(ctx context.Context, month string) ([]domain.CircuitPeak95Report, error) {
+func (s *PGStore) ListCircuitPeak95(ctx context.Context, month string, scope *domain.ScopeFilter) ([]domain.CircuitPeak95Report, error) {
 	_, _, m := ShanghaiMonthBounds(month)
 	rows, err := s.Pool.Query(ctx, `
-		SELECT p.id, p.circuit_id, c.circuit_code, c.carrier, l.name, p.month,
+		SELECT p.id, p.circuit_id, c.location_id::text, c.circuit_code, c.carrier, l.name, p.month,
 		       p.raw_peak_mbps, p.peak95_mbps, p.committed_mbps, p.utilization_pct, p.sample_count, p.calculated_at
 		FROM circuit_peak95_reports p
 		JOIN circuits c ON c.id = p.circuit_id
@@ -249,12 +252,16 @@ func (s *PGStore) ListCircuitPeak95(ctx context.Context, month string) ([]domain
 		return nil, err
 	}
 	defer rows.Close()
-	var out []domain.CircuitPeak95Report
+	out := make([]domain.CircuitPeak95Report, 0)
 	for rows.Next() {
 		var r domain.CircuitPeak95Report
-		if err := rows.Scan(&r.ID, &r.CircuitID, &r.CircuitCode, &r.Carrier, &r.LocationName, &r.Month,
+		var locID string
+		if err := rows.Scan(&r.ID, &r.CircuitID, &locID, &r.CircuitCode, &r.Carrier, &r.LocationName, &r.Month,
 			&r.RawPeakMbps, &r.Peak95Mbps, &r.CommittedMbps, &r.UtilizationPct, &r.SampleCount, &r.CalculatedAt); err != nil {
 			return nil, err
+		}
+		if !scope.AllowsLocation(locID) {
+			continue
 		}
 		out = append(out, r)
 	}
@@ -455,10 +462,10 @@ func (s *PGStore) DeleteMaintenanceWindow(ctx context.Context, id string) error 
 
 // --- Cables, Patch Panels & A/B Power Redundancy Audit ---
 
-func (s *PGStore) ListCables(ctx context.Context) ([]domain.Cable, error) {
+func (s *PGStore) ListCables(ctx context.Context, scope *domain.ScopeFilter) ([]domain.Cable, error) {
 	rows, err := s.Pool.Query(ctx, `
-		SELECT c.id, c.label, c.cable_type, c.color, c.a_device_id, da.name, c.a_port_name,
-		       c.b_device_id, db.name, c.b_port_name, c.length_m, c.verified_in_field, c.notes, c.created_at
+		SELECT c.id, c.label, c.cable_type, c.color, c.a_device_id, da.name, da.room_id::text, c.a_port_name,
+		       c.b_device_id, db.name, db.room_id::text, c.b_port_name, c.length_m, c.verified_in_field, c.notes, c.created_at
 		FROM cables c
 		JOIN devices da ON da.id = c.a_device_id
 		JOIN devices db ON db.id = c.b_device_id
@@ -467,16 +474,26 @@ func (s *PGStore) ListCables(ctx context.Context) ([]domain.Cable, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []domain.Cable
+	out := make([]domain.Cable, 0)
 	for rows.Next() {
 		var c domain.Cable
-		if err := rows.Scan(&c.ID, &c.Label, &c.CableType, &c.Color, &c.ADeviceID, &c.ADeviceName, &c.APortName,
-			&c.BDeviceID, &c.BDeviceName, &c.BPortName, &c.LengthM, &c.VerifiedInField, &c.Notes, &c.CreatedAt); err != nil {
+		var roomA, roomB string
+		if err := rows.Scan(&c.ID, &c.Label, &c.CableType, &c.Color, &c.ADeviceID, &c.ADeviceName, &roomA, &c.APortName,
+			&c.BDeviceID, &c.BDeviceName, &roomB, &c.BPortName, &c.LengthM, &c.VerifiedInField, &c.Notes, &c.CreatedAt); err != nil {
 			return nil, err
+		}
+		if scope != nil && scope.Restricted && !scope.AllowsLocation(roomA) && !scope.AllowsLocation(roomB) {
+			continue
 		}
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+func (s *PGStore) GetCableLocationID(ctx context.Context, cableID string) (string, error) {
+	var roomID string
+	err := s.Pool.QueryRow(ctx, `SELECT da.room_id::text FROM cables c JOIN devices da ON da.id = c.a_device_id WHERE c.id = $1`, cableID).Scan(&roomID)
+	return roomID, err
 }
 
 func (s *PGStore) CreateCable(ctx context.Context, c *domain.Cable) error {
@@ -494,20 +511,24 @@ func (s *PGStore) VerifyCable(ctx context.Context, id string, verified bool) err
 	return err
 }
 
-func (s *PGStore) ListPatchPorts(ctx context.Context) ([]domain.PatchPort, error) {
+func (s *PGStore) ListPatchPorts(ctx context.Context, scope *domain.ScopeFilter) ([]domain.PatchPort, error) {
 	rows, err := s.Pool.Query(ctx, `
-		SELECT p.id, p.device_id, d.name, p.port_name, p.face, p.peer_port_label, p.cable_label
+		SELECT p.id, p.device_id, d.room_id::text, d.name, p.port_name, p.face, p.peer_port_label, p.cable_label
 		FROM patch_ports p JOIN devices d ON d.id = p.device_id
 		ORDER BY d.name, p.face, p.port_name`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []domain.PatchPort
+	out := make([]domain.PatchPort, 0)
 	for rows.Next() {
 		var p domain.PatchPort
-		if err := rows.Scan(&p.ID, &p.DeviceID, &p.DeviceName, &p.PortName, &p.Face, &p.PeerPortLabel, &p.CableLabel); err != nil {
+		var roomID string
+		if err := rows.Scan(&p.ID, &p.DeviceID, &roomID, &p.DeviceName, &p.PortName, &p.Face, &p.PeerPortLabel, &p.CableLabel); err != nil {
 			return nil, err
+		}
+		if !scope.AllowsLocation(roomID) {
+			continue
 		}
 		out = append(out, p)
 	}
@@ -564,9 +585,9 @@ func DetectPseudoRedundantPower(feeds []domain.PowerFeed, locationByDev map[stri
 	return out
 }
 
-func (s *PGStore) AuditPowerRedundancy(ctx context.Context) ([]domain.PowerRedundancyFinding, error) {
+func (s *PGStore) AuditPowerRedundancy(ctx context.Context, scope *domain.ScopeFilter) ([]domain.PowerRedundancyFinding, error) {
 	rows, err := s.Pool.Query(ctx, `
-		SELECT pf.id, pf.device_id, d.name, pf.feed_slot, pf.upstream_ups_id, COALESCE(u.name,''), pf.upstream_pdu_id, pf.circuit_breaker, l.name
+		SELECT pf.id, pf.device_id, d.name, l.id::text, pf.feed_slot, pf.upstream_ups_id, COALESCE(u.name,''), pf.upstream_pdu_id, pf.circuit_breaker, l.name
 		FROM power_feeds pf
 		JOIN devices d ON d.id = pf.device_id
 		JOIN locations l ON l.id = d.room_id
@@ -579,9 +600,12 @@ func (s *PGStore) AuditPowerRedundancy(ctx context.Context) ([]domain.PowerRedun
 	locByDev := make(map[string]string)
 	for rows.Next() {
 		var pf domain.PowerFeed
-		var locName string
-		if err := rows.Scan(&pf.ID, &pf.DeviceID, &pf.DeviceName, &pf.FeedSlot, &pf.UpstreamUPSID, &pf.UpstreamUPS, &pf.UpstreamPDUID, &pf.CircuitBreaker, &locName); err != nil {
+		var locID, locName string
+		if err := rows.Scan(&pf.ID, &pf.DeviceID, &pf.DeviceName, &locID, &pf.FeedSlot, &pf.UpstreamUPSID, &pf.UpstreamUPS, &pf.UpstreamPDUID, &pf.CircuitBreaker, &locName); err != nil {
 			return nil, err
+		}
+		if !scope.AllowsLocation(locID) {
+			continue
 		}
 		locByDev[pf.DeviceID] = locName
 		feeds = append(feeds, pf)
@@ -645,7 +669,7 @@ func (s *PGStore) SyncLocationLtreePaths(ctx context.Context) error {
 	return nil
 }
 
-func (s *PGStore) ListPrinters(ctx context.Context) ([]domain.PeripheralPrinter, error) {
+func (s *PGStore) ListPrinters(ctx context.Context, scope *domain.ScopeFilter) ([]domain.PeripheralPrinter, error) {
 	rows, err := s.Pool.Query(ctx, `
 		SELECT p.id, p.location_id, l.name, p.name, p.model, p.ip_address,
 		       p.fault_count_30d, p.jam_count_30d, p.offline_minutes_30d, p.availability_pct, p.status, p.last_checked_at
@@ -656,16 +680,39 @@ func (s *PGStore) ListPrinters(ctx context.Context) ([]domain.PeripheralPrinter,
 		return nil, err
 	}
 	defer rows.Close()
-	var out []domain.PeripheralPrinter
+	out := make([]domain.PeripheralPrinter, 0)
 	for rows.Next() {
 		var pr domain.PeripheralPrinter
 		if err := rows.Scan(&pr.ID, &pr.LocationID, &pr.LocationName, &pr.Name, &pr.Model, &pr.IPAddress,
 			&pr.FaultCount30d, &pr.JamCount30d, &pr.OfflineMinutes30d, &pr.AvailabilityPct, &pr.Status, &pr.LastCheckedAt); err != nil {
 			return nil, err
 		}
+		if !scope.AllowsLocation(pr.LocationID) {
+			continue
+		}
 		out = append(out, pr)
 	}
 	return out, rows.Err()
+}
+
+var secretCfgRegex = regexp.MustCompile(`(?i)((?:password|cipher|community|pre-shared-key|secret|auth-key|priv-key)\s+(?:cipher|simple|plain|md5|sha)?\s*)([^\s\r\n]+)`)
+
+// MaskConfigSecrets redacts passwords, SNMP communities, and pre-shared keys from pushed device configs.
+func MaskConfigSecrets(raw string) string {
+	return secretCfgRegex.ReplaceAllString(raw, "${1}******")
+}
+
+// VerifyCollectorToken checks a collector's machine token against collectors.machine_token.
+func (s *PGStore) VerifyCollectorToken(ctx context.Context, token string) (string, string, bool) {
+	if strings.TrimSpace(token) == "" {
+		return "", "", false
+	}
+	var cid, locID string
+	err := s.Pool.QueryRow(ctx, `SELECT id::text, location_id::text FROM collectors WHERE machine_token <> '' AND machine_token = $1 LIMIT 1`, token).Scan(&cid, &locID)
+	if err != nil {
+		return "", "", false
+	}
+	return cid, locID, true
 }
 
 func (s *PGStore) CreatePrinter(ctx context.Context, pr *domain.PeripheralPrinter) error {
@@ -679,121 +726,4 @@ func (s *PGStore) CreatePrinter(ctx context.Context, pr *domain.PeripheralPrinte
 		INSERT INTO peripheral_printers (location_id, name, model, ip_address, fault_count_30d, jam_count_30d, offline_minutes_30d, availability_pct, status)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id, last_checked_at`,
 		pr.LocationID, pr.Name, pr.Model, pr.IPAddress, pr.FaultCount30d, pr.JamCount30d, pr.OfflineMinutes30d, pr.AvailabilityPct, pr.Status).Scan(&pr.ID, &pr.LastCheckedAt)
-}
-
-// SeedEnhancementDemoData populates cables, patch panels, A/B power feeds, 95th reports, ISP anomaly samples, sync jobs & printers idempotently.
-func (s *PGStore) SeedEnhancementDemoData(ctx context.Context) error {
-	_ = s.SyncLocationLtreePaths(ctx)
-
-	var cnt int
-	if err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM cables`).Scan(&cnt); err != nil || cnt > 0 {
-		return err
-	}
-
-	roomIDByCode := make(map[string]string)
-	rRows, _ := s.Pool.Query(ctx, `SELECT code, id::text FROM locations WHERE type = 'room'`)
-	for rRows.Next() {
-		var code, id string
-		if rRows.Scan(&code, &id) == nil {
-			roomIDByCode[code] = id
-		}
-	}
-	rRows.Close()
-
-	devByName := make(map[string]string)
-	dRows, _ := s.Pool.Query(ctx, `SELECT name, id::text FROM devices`)
-	for dRows.Next() {
-		var n, id string
-		if dRows.Scan(&n, &id) == nil {
-			devByName[n] = id
-		}
-	}
-	dRows.Close()
-
-	// Seed cables + patch ports if core switches exist
-	sw1 := devByName["BJ-A3F-SW01"]
-	sw2 := devByName["BJ-A3F-SW02"]
-	upsA := devByName["BJ-A3F-UPS01"]
-	if sw1 != "" && sw2 != "" {
-		lenM := 3.5
-		_ = s.CreateCable(ctx, &domain.Cable{
-			Label: "CAB-BJ-TRK-01", CableType: "fiber_sm", Color: "#38bdf8",
-			ADeviceID: sw1, APortName: "XGigabitEthernet0/0/1",
-			BDeviceID: sw2, BPortName: "XGigabitEthernet0/0/1",
-			LengthM: &lenM, VerifiedInField: true, Notes: "核心上联主链路",
-		})
-		_ = s.CreateCable(ctx, &domain.Cable{
-			Label: "CAB-BJ-TRK-02", CableType: "dac", Color: "#10b981",
-			ADeviceID: sw1, APortName: "XGigabitEthernet0/0/2",
-			BDeviceID: sw2, BPortName: "XGigabitEthernet0/0/2",
-			LengthM: &lenM, VerifiedInField: false, Notes: "待现场复核标签",
-		})
-		_, _ = s.Pool.Exec(ctx, `
-			INSERT INTO patch_ports (device_id, port_name, face, peer_port_label, cable_label)
-			VALUES ($1,'P-01','front','工区 3F-001','CAB-BJ-TRK-01'),($1,'P-01','rear','SW01 Gi0/0/1','CAB-BJ-TRK-01')
-			ON CONFLICT DO NOTHING`, sw1)
-	}
-
-	// Seed A/B Power Feeds (deliberately seed BJ-A3F-SW01 on pseudo-redundant single UPS!)
-	if sw1 != "" && upsA != "" {
-		_, _ = s.Pool.Exec(ctx, `
-			INSERT INTO power_feeds (device_id, feed_slot, upstream_ups_id, circuit_breaker)
-			VALUES ($1,'A',$2,'QF-A1'),($1,'B',$2,'QF-A2')
-			ON CONFLICT DO NOTHING`, sw1, upsA)
-	}
-	if sw2 != "" && upsA != "" {
-		_, _ = s.Pool.Exec(ctx, `
-			INSERT INTO power_feeds (device_id, feed_slot, upstream_ups_id, circuit_breaker)
-			VALUES ($1,'A',$2,'QF-B1')
-			ON CONFLICT DO NOTHING`, sw2, upsA)
-	}
-
-	// Seed 95th percentile reports for existing circuits
-	_, _, curMonth := ShanghaiMonthBounds("")
-	cRows, _ := s.Pool.Query(ctx, `SELECT id::text, bandwidth_mbps, role FROM circuits`)
-	for cRows.Next() {
-		var cid, role string
-		var bw int
-		if cRows.Scan(&cid, &bw, &role) == nil {
-			factor := 0.68
-			if role == "backup" {
-				factor = 0.24
-			}
-			samples := []float64{float64(bw) * factor, float64(bw) * (factor + 0.14), float64(bw) * (factor - 0.08), float64(bw) * (factor + 0.03), float64(bw) * (factor - 0.02)}
-			rawPk, p95 := Calculate95thPeak(samples)
-			util := math.Round((p95/float64(bw))*1000) / 10
-			_, _ = s.Pool.Exec(ctx, `
-				INSERT INTO circuit_peak95_reports (circuit_id, month, raw_peak_mbps, peak95_mbps, committed_mbps, utilization_pct, sample_count)
-				VALUES ($1,$2,$3,$4,$5,$6,8640) ON CONFLICT DO NOTHING`, cid, curMonth, rawPk, p95, bw, util)
-		}
-	}
-	cRows.Close()
-
-	// Seed ISP on_anomaly minute summaries (1 normal compact + 1 anomalous with second-level raw evidence)
-	if bjA := roomIDByCode["ROOM-BJ-A3F"]; bjA != "" {
-		_, _ = s.IngestISPMinute(ctx, bjA, nil, "114.114.114.114", time.Now().Add(-5*time.Minute), 12.4, 15.2, 1.8, 0, nil)
-		_, _ = s.IngestISPMinute(ctx, bjA, nil, "223.5.5.5", time.Now().Add(-2*time.Minute), 118.5, 240.0, 26.4, 5.0, []any{
-			map[string]any{"sec": "14:04:10", "rtt_ms": 240.0, "loss": 1},
-			map[string]any{"sec": "14:04:22", "rtt_ms": 142.0, "loss": 0},
-		})
-	}
-
-	// Seed Sync Job Runs & Peripheral Printers
-	_, _ = s.RecordSyncJobRun(ctx, "zabbix_ups_sync", "zabbix", "success", 12, 0, "同步 12 个城市 UPS 负载与电池指标完成")
-	_, _ = s.RecordSyncJobRun(ctx, "ha_temp_sync", "home_assistant", "partial", 14, 1, "深圳 4F 传感器接口超时，已保留上次成功水位线")
-
-	if bjA := roomIDByCode["ROOM-BJ-A3F"]; bjA != "" {
-		_ = s.CreatePrinter(ctx, &domain.PeripheralPrinter{
-			LocationID: bjA, Name: "BJ-A3F-PRT01 (行政打印)", Model: "HP LaserJet M428fdn",
-			IPAddress: "10.10.3.180", FaultCount30d: 4, JamCount30d: 3, OfflineMinutes30d: 25, AvailabilityPct: 98.9, Status: "warning",
-		})
-	}
-	if sh := roomIDByCode["ROOM-SH-2F"]; sh != "" {
-		_ = s.CreatePrinter(ctx, &domain.PeripheralPrinter{
-			LocationID: sh, Name: "SH-2F-PRT01 (合同打印)", Model: "Canon iR-ADV C3525",
-			IPAddress: "10.20.2.181", FaultCount30d: 1, JamCount30d: 1, OfflineMinutes30d: 0, AvailabilityPct: 99.8, Status: "online",
-		})
-	}
-
-	return nil
 }

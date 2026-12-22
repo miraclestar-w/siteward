@@ -1,0 +1,91 @@
+package api
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestFiveRoleRBACMatrixAndAttachmentSniffing(t *testing.T) {
+	auth := NewAuthManager("test-jwt-secret", "test-peer-secret")
+	srv := &Server{
+		auth:             auth,
+		telemetryEnabled: false,
+		enableSim:        false,
+		mux:              http.NewServeMux(),
+	}
+	srv.routes()
+
+	tokens := map[string]string{}
+	for _, role := range []string{"admin", "reviewer", "site_owner", "vendor", "viewer"} {
+		vid := ""
+		var scopes []string
+		if role == "vendor" {
+			vid = "vnd-1"
+		}
+		if role == "site_owner" {
+			scopes = []string{"room-bj-a3f"}
+		}
+		tok, err := auth.SignToken("u-"+role, role+"-user", role, role, vid, scopes)
+		if err != nil {
+			t.Fatalf("sign token %s: %v", role, err)
+		}
+		tokens[role] = tok
+	}
+
+	// Matrix of critical privileged routes (status expected != 401/403 vs 403 expected)
+	cases := []struct {
+		method string
+		path   string
+		allow  map[string]bool
+	}{
+		{"GET", "/api/v1/system/alert-config", map[string]bool{"admin": true}},
+		{"PUT", "/api/v1/governance/settings", map[string]bool{"admin": true}},
+		{"POST", "/api/v1/governance/plans/generate", map[string]bool{"admin": true, "reviewer": true}},
+		{"POST", "/api/v1/governance/rectifications/r1/verify", map[string]bool{"admin": true, "reviewer": true}},
+		{"POST", "/api/v1/governance/rectifications/r1/submit", map[string]bool{"admin": true, "reviewer": true, "site_owner": true, "vendor": true}},
+		{"POST", "/api/v1/governance/inspections", map[string]bool{"admin": true, "reviewer": true, "site_owner": true}},
+		{"POST", "/api/v1/catalog/import-netbox", map[string]bool{"admin": true}},
+	}
+
+	for _, tc := range cases {
+		// Unauthenticated request MUST always fail 401
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		srv.mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("%s %s unauthenticated expected 401, got %d", tc.method, tc.path, rec.Code)
+		}
+
+		for role, tok := range tokens {
+			rec = httptest.NewRecorder()
+			req = httptest.NewRequest(tc.method, tc.path, nil)
+			req.Header.Set("Authorization", "Bearer "+tok)
+			// Only verify middleware role gate; when allowed, handler runs (nil pg would panic if reached on DB call,
+			// so wrap allowed checks only for handlers with harmless empty JSON body OR check forbidden strictly!).
+			if !tc.allow[role] {
+				srv.mux.ServeHTTP(rec, req)
+				if rec.Code != http.StatusForbidden {
+					t.Fatalf("%s %s role=%s expected 403 Forbidden, got %d", tc.method, tc.path, role, rec.Code)
+				}
+			}
+		}
+	}
+
+	// Verify attachment magic-byte MIME sniffing blocks HTML/SVG XSS & mismatched spoofing
+	if _, _, ok := sniffSafeAttachmentType([]byte("<html><script>alert(1)</script></html>"), ".html"); ok {
+		t.Fatal("must reject .html attachment")
+	}
+	if _, _, ok := sniffSafeAttachmentType([]byte("<svg onload=alert(1)>"), ".svg"); ok {
+		t.Fatal("must reject .svg attachment")
+	}
+	if _, _, ok := sniffSafeAttachmentType([]byte("<script>alert(1)</script>"), ".jpg"); ok {
+		t.Fatal("must reject HTML script disguised as .jpg")
+	}
+	if ext, mime, ok := sniffSafeAttachmentType([]byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"), ".png"); !ok || ext != ".png" || mime != "image/png" {
+		t.Fatalf("expected valid PNG accepted, got ok=%v ext=%s mime=%s", ok, ext, mime)
+	}
+	if ext, mime, ok := sniffSafeAttachmentType([]byte("%PDF-1.4 sample"), ".pdf"); !ok || ext != ".pdf" || mime != "application/pdf" {
+		t.Fatalf("expected valid PDF accepted, got ok=%v ext=%s mime=%s", ok, ext, mime)
+	}
+}

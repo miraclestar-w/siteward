@@ -1,10 +1,10 @@
 # 标准设备清单库（DEVICE_CATALOG）
 
-本清单梳理了数据中心与分支机房最常用的 **6 大类标准基础设施设备**，涵盖 **Huawei、Cisco、H3C、Dell、APC、Vertiv** 以及 **通用标准协议（RFC/Modbus/MQTT）兜底模板**。
+本清单梳理了数据中心与分支机房最常用的 **51 款标准基础设施型号（覆盖 17 大类）**，涵盖 **Huawei、Cisco、H3C、Ruijie、Dell、HPE、APC、Vertiv、Santak、Eaton、Hikvision、Dahua** 以及 **通用标准协议（RFC/Modbus/MQTT）兜底模板**。
 
-> **关于设备图片（能抄就不手画）**：
+> **关于设备图片与生态导入（能抄就不手画）**：
 > 1. **实时交互矢量图（已内置）**：`catalog/assets/*.svg` 提供了清晰的矢量正面板图，支持在前端 2D 机柜中无损缩放并直接绑定端口/指示灯实时状态。
-> 2. **海量真机立面图扩展（直接复用开源库）**：所有设备 `slug` 均兼容开源仓库 **[netbox-community/devicetype-library](https://github.com/netbox-community/devicetype-library)**，可随时拉取 `elevation-images/<Vendor>/<model>.front.png` 叠加显示真机外观。
+> 2. **海量真机模型一键导入**：系统内置 **[netbox-community/devicetype-library](https://github.com/netbox-community/devicetype-library)** YAML 转换导入器（管理端 `设备库 -> 导入 NetBox YAML` 或 `POST /api/v1/catalog/import-netbox`），粘贴开源 YAML 即可自动转换并入库使用。
 
 ---
 

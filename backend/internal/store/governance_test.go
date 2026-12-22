@@ -121,3 +121,30 @@ incomplete_line`
 		t.Fatalf("unexpected second parsed patch row: %+v", rows[1])
 	}
 }
+
+func TestGovernanceV2RiskWeightsAccessAuditAndConfigMasking(t *testing.T) {
+	// 1. Renovated site risk score with configurable weights
+	w := DefaultRiskWeights()
+	score, tier, rec := CalculateWorkplaceRiskScoreWithWeights(0, 0, 0, 10, true, true, w)
+	if score < w.Renovated || tier != "high" || !strings.Contains(rec, "验收") {
+		t.Fatalf("expected renovated site high tier acceptance, got score=%d tier=%s rec=%s", score, tier, rec)
+	}
+
+	// 2. Access control audit by Employee ID + name
+	res := RunAccessAudit(
+		[]string{"张三, 研发部, EMP101", "李四, 运维部, EMP102"},
+		[]string{"EMP102 李四"},
+	)
+	if res.ViolationCount != 1 || !strings.Contains(res.Violations[0].BadgeHolder, "EMP102") {
+		t.Fatalf("expected EMP102 violation matched, got %+v", res)
+	}
+
+	// 3. Config secret redaction before storing pushed snapshots
+	rawCfg := "snmp-agent community read cipher MySecretRO\nlocal-user admin password cipher AdminPwd123\npre-shared-key simple VpnKey99"
+	masked := MaskConfigSecrets(rawCfg)
+	for _, secret := range []string{"MySecretRO", "AdminPwd123", "VpnKey99"} {
+		if strings.Contains(masked, secret) {
+			t.Fatalf("expected secret %q redacted in:\n%s", secret, masked)
+		}
+	}
+}

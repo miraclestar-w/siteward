@@ -23,6 +23,21 @@ export function InspectionsPage({
   onOpenRectifications,
 }: Props) {
   const qc = useQueryClient()
+  const [inspErr, setInspErr] = useState('')
+  const [offlineQueue, setOfflineQueue] = useState<{ inspectionId: string; itemId: string; body: Record<string, unknown>; title: string }[]>(() => {
+    try {
+      const raw = localStorage.getItem('siteward_inspect_offline_queue')
+      return raw ? JSON.parse(raw) : []
+    } catch {
+      return []
+    }
+  })
+
+  const saveOfflineQueue = (next: typeof offlineQueue) => {
+    setOfflineQueue(next)
+    localStorage.setItem('siteward_inspect_offline_queue', JSON.stringify(next))
+  }
+
   const { data: listData } = useQuery({ queryKey: ['gov-inspections'], queryFn: () => api.inspections() })
   const { data: locData } = useQuery({ queryKey: ['locations'], queryFn: api.locationsTree })
   const { data: tplData } = useQuery({ queryKey: ['gov-checklists'], queryFn: api.checklists })
@@ -59,18 +74,33 @@ export function InspectionsPage({
   })
 
   const itemMut = useMutation({
-    mutationFn: (args: { itemId: string; body: { result?: string; measured_value?: string; scanned_code?: string; notes?: string; photo_urls?: string[] } }) =>
+    mutationFn: (args: { itemId: string; title?: string; body: { result?: string; measured_value?: string; scanned_code?: string; notes?: string; photo_urls?: string[] } }) =>
       api.updateInspectionItem(activeInspectionId, args.itemId, args.body),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['gov-inspection-detail', activeInspectionId] }),
+    onSuccess: () => {
+      setInspErr('')
+      void qc.invalidateQueries({ queryKey: ['gov-inspection-detail', activeInspectionId] })
+    },
+    onError: (err: Error, vars) => {
+      setInspErr(err.message)
+      if (!navigator.onLine || /failed to fetch|network/i.test(err.message)) {
+        saveOfflineQueue([
+          ...offlineQueue.filter((q) => !(q.inspectionId === activeInspectionId && q.itemId === vars.itemId)),
+          { inspectionId: activeInspectionId, itemId: vars.itemId, body: vars.body, title: vars.title || '检查项草稿' },
+        ])
+      }
+    },
   })
 
   const completeMut = useMutation({
     mutationFn: () => api.completeInspection(activeInspectionId, detail?.summary || '现场检查完成'),
     onSuccess: () => {
+      setInspErr('')
       void qc.invalidateQueries({ queryKey: ['gov-inspection-detail', activeInspectionId] })
       void qc.invalidateQueries({ queryKey: ['gov-inspections'] })
+      void qc.invalidateQueries({ queryKey: ['gov-rectifications'] })
       void qc.invalidateQueries({ queryKey: ['gov-overview'] })
     },
+    onError: (err: Error) => setInspErr(err.message),
   })
 
   const toRectMut = useMutation({
@@ -93,17 +123,85 @@ export function InspectionsPage({
     },
   })
 
+  const compressAndWatermarkPhoto = async (file: File, watermarkText: string): Promise<File> => {
+    if (!file.type.startsWith('image/')) return file
+    try {
+      const bitmap = await createImageBitmap(file)
+      const maxEdge = 1600
+      const ratio = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height))
+      const w = Math.max(1, Math.round(bitmap.width * ratio))
+      const h = Math.max(1, Math.round(bitmap.height * ratio))
+      const canvas = document.createElement('canvas')
+      canvas.width = w
+      canvas.height = h
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return file
+      ctx.drawImage(bitmap, 0, 0, w, h)
+      // Tamper-resistant evidence watermark strip
+      const barH = Math.max(28, Math.round(h * 0.045))
+      ctx.fillStyle = 'rgba(9, 11, 15, 0.72)'
+      ctx.fillRect(0, h - barH, w, barH)
+      ctx.fillStyle = '#38bdf8'
+      ctx.font = `600 ${Math.max(12, Math.round(barH * 0.5))}px ui-monospace, monospace`
+      ctx.fillText(watermarkText, 12, h - Math.round(barH * 0.32))
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.76))
+      if (!blob) return file
+      return new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' })
+    } catch {
+      return file
+    }
+  }
+
   const handlePhotoUpload = async (it: InspectionItem, file: File | undefined) => {
     if (!file) return
-    const uploaded = await api.uploadAttachment(file)
-    const nextPhotos = [...(it.photo_urls || []), uploaded.url]
-    itemMut.mutate({ itemId: it.id, body: { photo_urls: nextPhotos } })
+    const ts = new Date().toLocaleString('zh-CN', { hour12: false })
+    const wm = `SiteWard · ${ts} · ${detail?.location_name || ''} · ${detail?.code || ''}`
+    const processed = await compressAndWatermarkPhoto(file, wm)
+    try {
+      const uploaded = await api.uploadAttachment(processed, {
+        location_id: detail?.location_id,
+        entity_type: 'inspection',
+        entity_id: detail?.id,
+      })
+      const nextPhotos = [...(it.photo_urls || []), uploaded.url]
+      itemMut.mutate({ itemId: it.id, title: it.title, body: { photo_urls: nextPhotos } })
+    } catch (e) {
+      setInspErr((e as Error).message)
+    }
+  }
+
+  const flushOfflineQueue = async () => {
+    const remaining: typeof offlineQueue = []
+    for (const q of offlineQueue) {
+      try {
+        await api.updateInspectionItem(q.inspectionId, q.itemId, q.body)
+      } catch {
+        remaining.push(q)
+      }
+    }
+    saveOfflineQueue(remaining)
+    void qc.invalidateQueries({ queryKey: ['gov-inspection-detail', activeInspectionId] })
   }
 
   // Mobile-optimized field execution view
   if (activeInspectionId && detail) {
     return (
       <div className={`space-y-4 ${mobileMode ? 'max-w-xl mx-auto' : ''}`}>
+        {offlineQueue.length > 0 && (
+          <div className="dcim-card p-3 border-amber-500/60 flex items-center justify-between gap-2 text-xs">
+            <span className="text-amber-400 font-mono">
+              弱网/离线草稿待同步：{offlineQueue.length} 项
+            </span>
+            <button type="button" onClick={() => void flushOfflineQueue()} className="sw-btn py-1 px-2.5">
+              立即重试上传
+            </button>
+          </div>
+        )}
+        {inspErr && (
+          <div className="dcim-card p-3 border-rose-500/60 text-xs text-rose-400 font-mono">
+            {inspErr}
+          </div>
+        )}
         <div className="dcim-card p-4 flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2 flex-wrap">

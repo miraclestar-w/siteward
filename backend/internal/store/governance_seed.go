@@ -1,3 +1,5 @@
+//go:build !nodemo
+
 package store
 
 import (
@@ -167,10 +169,17 @@ func (s *PGStore) SeedGovernanceDemoData(ctx context.Context) error {
 					res = "fail"
 					val = "3 根跳线缺标签"
 				}
-				_ = s.UpdateInspectionItem(ctx, it.ID, res, val, "TAG-BJ-A01", "现场实测核验完成", nil)
+				scanTag := "TAG-BJ-A01"
+				noteText := "现场实测核验完成"
+				_ = s.UpdateInspectionItem(ctx, inspBJ.ID, it.ID, domain.InspectionItemPatch{
+					Result:        &res,
+					MeasuredValue: &val,
+					ScannedCode:   &scanTag,
+					Notes:         &noteText,
+				})
 			}
 		}
-		_, _ = s.CompleteInspection(ctx, inspBJ.ID, inspBJ.Summary)
+		_, _, _ = s.CompleteInspection(ctx, inspBJ.ID, "admin", inspBJ.Summary)
 	}
 
 	inspSH := &domain.Inspection{
@@ -231,5 +240,62 @@ func (s *PGStore) SeedGovernanceDemoData(ctx context.Context) error {
 
 	_ = strPtr
 	_ = fltPtr
+	return nil
+}
+
+// EnsureGovernanceSites groups multi-floor workplace buildings' rooms under workplace 'site' hierarchy nodes
+// and flags a renovated workplace so risk aggregation & monthly spot-check planning work cleanly.
+func (s *PGStore) EnsureGovernanceSites(ctx context.Context) error {
+	siteMappings := []struct {
+		buildingCode string
+		siteCode     string
+		siteName     string
+		attrsJSON    string
+	}{
+		{"BLD-BJ-A", "SITE-BJ-A", "北京总部 A 栋研发职场", `{"owner":"张工","seat_count":420}`},
+		{"BLD-BJ-B", "SITE-BJ-B", "北京 B 栋客服运维职场", `{"owner":"李工","seat_count":260}`},
+		{"BLD-SH-R", "SITE-SH-ZJ", "上海张江研发中心职场", `{"owner":"王工","seat_count":360}`},
+		{"BLD-SZ-S", "SITE-SZ-NQ", "深圳华南节点职场", `{"owner":"陈工","seat_count":210}`},
+		{"BLD-HZ-C", "SITE-HZ-YJ", "杭州云研发园职场", `{"owner":"林工","seat_count":240}`},
+		{"BLD-CD-W", "SITE-CD-XB", "成都西部智算职场", `{"owner":"周工","seat_count":180}`},
+	}
+
+	for _, m := range siteMappings {
+		var bldID, siteID string
+		_ = s.Pool.QueryRow(ctx, `SELECT id::text FROM locations WHERE code = $1 AND type = 'building' LIMIT 1`, m.buildingCode).Scan(&bldID)
+		if bldID == "" {
+			continue
+		}
+		_ = s.Pool.QueryRow(ctx, `SELECT id::text FROM locations WHERE code = $1 LIMIT 1`, m.siteCode).Scan(&siteID)
+		if siteID == "" {
+			_ = s.Pool.QueryRow(ctx, `
+				INSERT INTO locations (parent_id, type, code, name, attrs)
+				VALUES ($1, 'site', $2, $3, $4::jsonb)
+				RETURNING id::text`, bldID, m.siteCode, m.siteName, m.attrsJSON).Scan(&siteID)
+		}
+		if siteID != "" {
+			_, _ = s.Pool.Exec(ctx, `
+				UPDATE locations SET parent_id = $1
+				WHERE parent_id = $2 AND type IN ('floor','room') AND id <> $1`, siteID, bldID)
+		}
+	}
+
+	_, _ = s.Pool.Exec(ctx, `
+		UPDATE locations
+		SET is_recently_renovated = true, site_event_type = 'renovation', renovation_date = (now() AT TIME ZONE 'Asia/Shanghai')::date - 5
+		WHERE code IN ('ROOM-HZ-5F', 'SITE-HZ-YJ') AND is_recently_renovated = false`)
+	_, _ = s.Pool.Exec(ctx, `
+		INSERT INTO rectification_transitions (rectification_id, from_status, to_status, actor, notes)
+		SELECT id, 'open', 'in_progress', 'vendor_ups', '已领单并安排现场施工整改'
+		FROM rectifications r
+		WHERE r.code = 'REC-2026-003'
+		  AND NOT EXISTS (SELECT 1 FROM rectification_transitions t WHERE t.rectification_id = r.id)`)
+	_, _ = s.Pool.Exec(ctx, `
+		INSERT INTO rectification_transitions (rectification_id, from_status, to_status, actor, notes)
+		SELECT id, 'in_progress', 'submitted', 'vendor_ups', '已补齐双端热缩标签并提交复验'
+		FROM rectifications r
+		WHERE r.code = 'REC-2026-003'
+		  AND NOT EXISTS (SELECT 1 FROM rectification_transitions t WHERE t.rectification_id = r.id AND t.to_status = 'submitted')`)
+	_ = s.SyncLocationLtreePaths(ctx)
 	return nil
 }

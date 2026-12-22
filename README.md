@@ -21,11 +21,13 @@
 
 | 文档 | 内容说明 |
 | :--- | :--- |
-| [ARCHITECTURE.md](./ARCHITECTURE.md) | 总体架构、24+ 数据表模型、三层物模型回退、HA 容灾与指标规范 |
+| [GOVERNANCE.md](./GOVERNANCE.md) | **主航道手册**：职场级风险聚合、可审计月度飞检计划、整改状态机、5 类角色隔离与不可变月报 |
+| [MONITORING.md](./MONITORING.md) | **可选监控手册**：`ENABLE_TELEMETRY=false` 降级模式、64 位 SNMP 采集、边缘认证与多节点 HA |
+| [ARCHITECTURE.md](./ARCHITECTURE.md) | 总体架构、数据表模型、三层物模型回退、HA 容灾与指标规范 |
 | [BRAND_KIT.md](./BRAND_KIT.md) | SiteWard 品牌 Logo、颜色体系、字体与几何规范 |
 | [USER_GUIDE.md](./USER_GUIDE.md) | 日常使用指南（五类角色操作、手机打卡、95 峰值、伪双电核查、月报） |
 | [ADMIN_GUIDE.md](./ADMIN_GUIDE.md) | 部署、三种运行模式、数据库迁移、钉钉推送、NAT 边缘采集与 HA 验证 |
-| [DEVICE_CATALOG.md](./DEVICE_CATALOG.md) | 30 款标准硬件设备型号库（交换/防火墙/AC/AP/ODF/服务器/UPS主机与电池/门禁/视频监控/动环） |
+| [DEVICE_CATALOG.md](./DEVICE_CATALOG.md) | **51 款**标准硬件设备型号库（17 大类 + 支持 NetBox devicetype-library YAML 导入） |
 | [AGENTS.md](./AGENTS.md) | 工程约束、架构红线与新增硬件型号标准流程 |
 
 ## 快速启动
@@ -36,7 +38,7 @@
 # 1. 启动 PostgreSQL 16
 make up-pg
 
-# 2. 启动纯 PG 治理后端（自动执行 001~005 迁移并写入多楼层演示数据）
+# 2. 启动纯 PG 治理后端（自动执行 001~006 迁移；生产编译可加 -tags nodemo 剥离演示数据）
 make dev-gov
 
 # 3. 启动前端开发服务（工作台: http://localhost:5173/ ，系统门户: http://localhost:5173/welcome）

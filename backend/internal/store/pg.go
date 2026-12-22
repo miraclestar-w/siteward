@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"dcim/internal/domain"
@@ -45,6 +46,54 @@ func (s *PGStore) ApplyMigrationFile(ctx context.Context, path string) error {
 	_, err = s.Pool.Exec(ctx, string(sqlBytes))
 	if err != nil {
 		return fmt.Errorf("exec migration: %w", err)
+	}
+	return nil
+}
+
+// RunMigrations acquires a dedicated single connection for pg_advisory_lock so session locks
+// always unlock on the exact same connection, and records applied versions in schema_migrations.
+func (s *PGStore) RunMigrations(ctx context.Context, migrationsDir string, files []string) error {
+	conn, err := s.Pool.Acquire(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire migration connection: %w", err)
+	}
+	defer conn.Release()
+
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(7042001)`); err != nil {
+		return fmt.Errorf("advisory lock failed: %w", err)
+	}
+	defer func() {
+		_, _ = conn.Exec(context.Background(), `SELECT pg_advisory_unlock(7042001)`)
+	}()
+
+	if _, err := conn.Exec(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version    TEXT PRIMARY KEY,
+			applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+		)`); err != nil {
+		return fmt.Errorf("ensure schema_migrations: %w", err)
+	}
+
+	for _, name := range files {
+		var already bool
+		_ = conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = $1)`, name).Scan(&already)
+		if already {
+			continue
+		}
+		migPath := filepath.Join(migrationsDir, name)
+		if _, statErr := os.Stat(migPath); statErr != nil {
+			continue
+		}
+		sqlBytes, err := os.ReadFile(migPath)
+		if err != nil {
+			return fmt.Errorf("read migration %s: %w", name, err)
+		}
+		if _, err := conn.Exec(ctx, string(sqlBytes)); err != nil {
+			return fmt.Errorf("apply migration %s: %w", name, err)
+		}
+		if _, err := conn.Exec(ctx, `INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT (version) DO NOTHING`, name); err != nil {
+			return fmt.Errorf("record migration %s: %w", name, err)
+		}
 	}
 	return nil
 }

@@ -15,10 +15,21 @@ export function RectificationsPage({ role, onOpenDevice }: Props) {
   const [activeId, setActiveId] = useState('')
   const [noteInput, setNoteInput] = useState('')
   const [evidenceURLs, setEvidenceURLs] = useState<string[]>([])
+  const [actionErr, setActionErr] = useState('')
 
   const { data } = useQuery({
     queryKey: ['gov-rectifications', filter],
     queryFn: () => api.rectifications(filter || undefined),
+  })
+
+  const startMut = useMutation({
+    mutationFn: (id: string) => api.startRectification(id, '已接单并启动现场整改'),
+    onSuccess: () => {
+      setActionErr('')
+      void qc.invalidateQueries({ queryKey: ['gov-rectifications'] })
+      void qc.invalidateQueries({ queryKey: ['gov-overview'] })
+    },
+    onError: (e: Error) => setActionErr(e.message),
   })
 
   const submitMut = useMutation({
@@ -27,9 +38,11 @@ export function RectificationsPage({ role, onOpenDevice }: Props) {
       setActiveId('')
       setNoteInput('')
       setEvidenceURLs([])
+      setActionErr('')
       void qc.invalidateQueries({ queryKey: ['gov-rectifications'] })
       void qc.invalidateQueries({ queryKey: ['gov-overview'] })
     },
+    onError: (e: Error) => setActionErr(e.message),
   })
 
   const verifyMut = useMutation({
@@ -38,9 +51,11 @@ export function RectificationsPage({ role, onOpenDevice }: Props) {
     onSuccess: () => {
       setActiveId('')
       setNoteInput('')
+      setActionErr('')
       void qc.invalidateQueries({ queryKey: ['gov-rectifications'] })
       void qc.invalidateQueries({ queryKey: ['gov-overview'] })
     },
+    onError: (e: Error) => setActionErr(e.message),
   })
 
   const canSubmit = role === 'admin' || role === 'reviewer' || role === 'site_owner' || role === 'vendor'
@@ -48,7 +63,7 @@ export function RectificationsPage({ role, onOpenDevice }: Props) {
 
   const allItems = data?.items ?? []
   const overdueCnt = allItems.filter((r) => r.is_overdue).length
-  const openCnt = allItems.filter((r) => !r.is_overdue && (r.status === 'open' || r.status === 'rejected')).length
+  const openCnt = allItems.filter((r) => !r.is_overdue && (r.status === 'open' || r.status === 'in_progress' || r.status === 'rejected')).length
   const submittedCnt = allItems.filter((r) => r.status === 'submitted').length
   const verifiedCnt = allItems.filter((r) => r.status === 'verified').length
   const bySite = new Map<string, number>()
@@ -94,6 +109,7 @@ export function RectificationsPage({ role, onOpenDevice }: Props) {
               ['', '全部'],
               ['overdue', '逾期告警'],
               ['open', '待整改'],
+              ['in_progress', '整改中'],
               ['submitted', '待复验'],
               ['verified', '已闭环'],
             ] as const
@@ -108,6 +124,12 @@ export function RectificationsPage({ role, onOpenDevice }: Props) {
           ))}
         </div>
       </div>
+
+      {actionErr && (
+        <div className="px-3 py-2 border border-rose-500/45 bg-rose-500/12 text-rose-400 text-xs">
+          操作受限：{actionErr}
+        </div>
+      )}
 
       <div className="space-y-3 text-xs">
         {(data?.items ?? []).map((r) => {
@@ -157,19 +179,61 @@ export function RectificationsPage({ role, onOpenDevice }: Props) {
                       ))}
                     </div>
                   )}
+                  {r.transitions && r.transitions.length > 0 && (
+                    <div className="pt-2 mt-2 border-t space-y-1 font-mono text-[11px]" style={{ borderColor: 'var(--border)' }}>
+                      <div style={{ color: 'var(--text-3)' }}>状态流转审计记录：</div>
+                      {r.transitions.map((tr) => (
+                        <div key={tr.id} className="flex flex-wrap items-center gap-2" style={{ color: 'var(--text-2)' }}>
+                          <span style={{ color: 'var(--text-3)' }}>{new Date(tr.created_at).toLocaleString()}</span>
+                          <span className="text-sky-400">{tr.actor}</span>
+                          <span>{tr.from_status || 'create'} → {tr.to_status}</span>
+                          {tr.notes && <span style={{ color: 'var(--text-3)' }}>({tr.notes})</span>}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-2 shrink-0 flex-wrap">
                   <span className="px-2 py-0.5 dcim-card font-mono text-[11px]">
-                    {r.status === 'verified' ? '已通过' : r.status === 'submitted' ? '待复验' : r.status === 'rejected' ? '已退回' : '待整改'}
+                    {r.status === 'verified'
+                      ? '已通过'
+                      : r.status === 'submitted'
+                        ? '待复验'
+                        : r.status === 'rejected'
+                          ? '已退回'
+                          : r.status === 'in_progress'
+                            ? '整改中'
+                            : '待整改'}
                   </span>
                   {canSubmit && (r.status === 'open' || r.status === 'rejected') && (
-                    <button onClick={() => setActiveId(activeId === r.id ? '' : r.id)} className="sw-btn">
+                    <button
+                      disabled={startMut.isPending}
+                      onClick={() => startMut.mutate(r.id)}
+                      className="sw-btn-ghost py-1 px-2.5"
+                    >
+                      开始整改
+                    </button>
+                  )}
+                  {canSubmit && (r.status === 'open' || r.status === 'in_progress' || r.status === 'rejected') && (
+                    <button
+                      onClick={() => {
+                        setActionErr('')
+                        setActiveId(activeId === r.id ? '' : r.id)
+                      }}
+                      className="sw-btn"
+                    >
                       提交整改
                     </button>
                   )}
                   {canVerify && r.status === 'submitted' && (
-                    <button onClick={() => setActiveId(activeId === r.id ? '' : r.id)} className="sw-btn border-emerald-500/45 text-emerald-400">
+                    <button
+                      onClick={() => {
+                        setActionErr('')
+                        setActiveId(activeId === r.id ? '' : r.id)
+                      }}
+                      className="sw-btn border-emerald-500/45 text-emerald-400"
+                    >
                       复验审核
                     </button>
                   )}
@@ -197,8 +261,17 @@ export function RectificationsPage({ role, onOpenDevice }: Props) {
                             onChange={async (e) => {
                               const f = e.target.files?.[0]
                               if (f) {
-                                const res = await api.uploadAttachment(f)
-                                setEvidenceURLs((prev) => [...prev, res.url])
+                                try {
+                                  const res = await api.uploadAttachment(f, {
+                                    location_id: r.location_id,
+                                    entity_type: 'rectification',
+                                    entity_id: r.id,
+                                  })
+                                  setEvidenceURLs((prev) => [...prev, res.url])
+                                  setActionErr('')
+                                } catch (err) {
+                                  setActionErr(err instanceof Error ? err.message : '附件上传失败')
+                                }
                               }
                             }}
                           />

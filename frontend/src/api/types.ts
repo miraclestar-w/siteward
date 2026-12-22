@@ -405,6 +405,18 @@ export interface Rectification {
   verify_notes: string
   escalated_to_hq: boolean
   created_at: string
+  transitions?: RectificationTransition[]
+}
+
+export interface RectificationTransition {
+  id: string
+  rectification_id: string
+  from_status: string
+  to_status: string
+  actor: string
+  notes: string
+  evidence_urls: string[]
+  created_at: string
 }
 
 export interface Incident {
@@ -432,6 +444,9 @@ export interface Incident {
 
 export interface WorkplaceRiskSummary {
   location_id: string
+  primary_room_id?: string
+  location_type?: string
+  room_count?: number
   city_name: string
   code: string
   name: string
@@ -443,9 +458,45 @@ export interface WorkplaceRiskSummary {
   last_inspected_date?: string
   days_since_inspect: number
   has_dual_circuits: boolean
+  is_recently_renovated?: boolean
+  site_event_type?: string
   rack_count: number
   device_count: number
   schedule_recommendation: string
+}
+
+export interface MonthlyReportSnapshot {
+  id: string
+  month: string
+  version: number
+  scope_key: string
+  generated_by: string
+  title: string
+  markdown: string
+  stats_json: JSONMap
+  created_at: string
+}
+
+export interface InspectionPlanItem {
+  id: string
+  plan_id: string
+  location_id: string
+  site_name: string
+  selection_reason: string
+  risk_score: number
+  inspection_id?: string
+}
+
+export interface InspectionPlan {
+  id: string
+  code: string
+  month: string
+  target_coverage_pct: number
+  random_seed: number
+  candidate_pool: string[]
+  created_by: string
+  created_at: string
+  items: InspectionPlanItem[]
 }
 
 export interface GovernanceOverview {

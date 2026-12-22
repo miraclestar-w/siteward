@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"math/rand"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,14 +15,42 @@ import (
 	"dcim/internal/domain"
 )
 
-// CalculateWorkplaceRiskScore computes a deterministic 0-100 risk score driving monthly spot-check scheduling.
+func DefaultRiskWeights() domain.RiskWeightsConfig {
+	return domain.RiskWeightsConfig{
+		Overdue:       25,
+		HighRisk:      15,
+		Incident:      12,
+		Stale90d:      20,
+		Stale60d:      10,
+		SingleCircuit: 10,
+		Renovated:     18,
+	}
+}
+
+// CalculateWorkplaceRiskScore computes a deterministic 0-100 risk score using default weights.
 func CalculateWorkplaceRiskScore(overdueRects, openHighRects, incidents90d, daysSinceInspect int, hasDualCircuits bool) (int, string, string) {
-	score := overdueRects*25 + openHighRects*15 + incidents90d*12
-	if daysSinceInspect > 30 {
-		score += int(math.Min(25, float64(daysSinceInspect-30)*0.5))
+	return CalculateWorkplaceRiskScoreWithWeights(overdueRects, openHighRects, incidents90d, daysSinceInspect, hasDualCircuits, false, DefaultRiskWeights())
+}
+
+// CalculateWorkplaceRiskScoreWithWeights computes a 0-100 risk score with configurable weights & renovation signal.
+func CalculateWorkplaceRiskScoreWithWeights(
+	overdueRects, openHighRects, incidents90d, daysSinceInspect int,
+	hasDualCircuits, isRenovated bool,
+	w domain.RiskWeightsConfig,
+) (int, string, string) {
+	score := overdueRects*w.Overdue + openHighRects*w.HighRisk + incidents90d*w.Incident
+	if daysSinceInspect >= 90 {
+		score += w.Stale90d
+	} else if daysSinceInspect >= 60 {
+		score += w.Stale60d
+	} else if daysSinceInspect > 30 {
+		score += int(math.Min(15, float64(daysSinceInspect-30)*0.4))
 	}
 	if !hasDualCircuits {
-		score += 10
+		score += w.SingleCircuit
+	}
+	if isRenovated {
+		score += w.Renovated
 	}
 	if score > 100 {
 		score = 100
@@ -33,6 +62,9 @@ func CalculateWorkplaceRiskScore(overdueRects, openHighRects, incidents90d, days
 	case score >= 65 || overdueRects > 0:
 		tier = "critical"
 		rec = "本月必检（存在逾期/重大隐患）"
+	case isRenovated:
+		tier = "high"
+		rec = "本月验收（刚完成改造/新开场）"
 	case score >= 40:
 		tier = "high"
 		rec = "优先飞检（近期故障或高危未闭环）"
@@ -46,16 +78,25 @@ func CalculateWorkplaceRiskScore(overdueRects, openHighRects, incidents90d, days
 	return score, tier, rec
 }
 
-// RunAccessAudit compares active door access badge holders against departed staff names/IDs.
+// RunAccessAudit compares active door access badge holders (by employee ID or name) against departed staff.
 func RunAccessAudit(badgeLines, departedLines []string) domain.AccessAuditResult {
-	depSet := make(map[string]bool)
+	depTokens := make(map[string]bool)
+	depCount := 0
 	for _, raw := range departedLines {
-		n := strings.TrimSpace(raw)
-		if n != "" {
-			depSet[strings.ToLower(n)] = true
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			continue
+		}
+		depCount++
+		// Support "E1001, 李四" or "E1001 李四" or "李四"
+		for _, part := range strings.FieldsFunc(line, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' }) {
+			tok := strings.ToLower(strings.TrimSpace(part))
+			if tok != "" {
+				depTokens[tok] = true
+			}
 		}
 	}
-	res := domain.AccessAuditResult{TotalDeparted: len(depSet)}
+	res := domain.AccessAuditResult{TotalDeparted: depCount}
 	for _, raw := range badgeLines {
 		line := strings.TrimSpace(raw)
 		if line == "" {
@@ -68,9 +109,29 @@ func RunAccessAudit(badgeLines, departedLines []string) domain.AccessAuditResult
 		if len(parts) > 1 {
 			dept = strings.TrimSpace(parts[1])
 		}
-		if depSet[strings.ToLower(holder)] {
+		empID := ""
+		if len(parts) > 2 {
+			empID = strings.TrimSpace(parts[2])
+		}
+		matched := false
+		// Prefer exact Employee ID match when provided, fallback to name/token match
+		if empID != "" && depTokens[strings.ToLower(empID)] {
+			matched = true
+		} else {
+			for _, tok := range strings.Fields(holder) {
+				if depTokens[strings.ToLower(tok)] {
+					matched = true
+					break
+				}
+			}
+		}
+		if matched {
+			label := holder
+			if empID != "" {
+				label = fmt.Sprintf("%s (%s)", holder, empID)
+			}
 			res.Violations = append(res.Violations, domain.AccessAuditMatch{
-				BadgeHolder: holder,
+				BadgeHolder: label,
 				Department:  dept,
 				Reason:      "员工已离职但门禁权限未回收",
 			})
@@ -96,58 +157,194 @@ func (s *PGStore) GetUserSiteScopes(ctx context.Context, userID string) ([]strin
 	return out, rows.Err()
 }
 
-func (s *PGStore) BuildGovernanceOverview(ctx context.Context, telemetryEnabled bool, allowedLocations []string) (*domain.GovernanceOverview, error) {
-	scopeSet := make(map[string]bool, len(allowedLocations))
-	for _, id := range allowedLocations {
-		scopeSet[id] = true
+// ExpandLocationScopes expands site/building/floor IDs downward to include all descendant rooms and enclosing site IDs.
+func (s *PGStore) ExpandLocationScopes(ctx context.Context, rawIDs []string) (map[string]bool, error) {
+	out := make(map[string]bool)
+	if len(rawIDs) == 0 {
+		return out, nil
 	}
-
 	rows, err := s.Pool.Query(ctx, `
+		WITH RECURSIVE tree AS (
+			SELECT id, parent_id FROM locations WHERE id::text = ANY($1)
+			UNION ALL
+			SELECT l.id, l.parent_id FROM locations l JOIN tree t ON l.parent_id = t.id
+		)
+		SELECT id::text FROM tree`, rawIDs)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil && id != "" {
+			out[id] = true
+		}
+	}
+	// Also include enclosing site parent if user was directly assigned a child room
+	pRows, err := s.Pool.Query(ctx, `
+		WITH RECURSIVE up AS (
+			SELECT id, parent_id, type FROM locations WHERE id::text = ANY($1)
+			UNION ALL
+			SELECT l.id, l.parent_id, l.type FROM locations l JOIN up u ON l.id = u.parent_id
+		)
+		SELECT id::text FROM up WHERE type = 'site'`, rawIDs)
+	if err == nil {
+		defer pRows.Close()
+		for pRows.Next() {
+			var sid string
+			if pRows.Scan(&sid) == nil && sid != "" {
+				out[sid] = true
+			}
+		}
+	}
+	return out, rows.Err()
+}
+
+// VendorGovernanceLocations returns all room & enclosing site IDs where the vendor has rectifications or circuits.
+func (s *PGStore) VendorGovernanceLocations(ctx context.Context, vendorID string) (map[string]bool, error) {
+	out := make(map[string]bool)
+	if vendorID == "" {
+		return out, nil
+	}
+	rows, err := s.Pool.Query(ctx, `
+		SELECT DISTINCT location_id::text FROM rectifications WHERE vendor_id = $1
+		UNION
+		SELECT DISTINCT location_id::text FROM circuits WHERE vendor_id = $1`, vendorID)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	var seeds []string
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil && id != "" {
+			seeds = append(seeds, id)
+		}
+	}
+	if len(seeds) == 0 {
+		return out, rows.Err()
+	}
+	return s.ExpandLocationScopes(ctx, seeds)
+}
+
+func (s *PGStore) GetGovernanceRiskWeights(ctx context.Context) domain.RiskWeightsConfig {
+	w := DefaultRiskWeights()
+	var raw []byte
+	if err := s.Pool.QueryRow(ctx, `SELECT risk_weights FROM governance_settings WHERE id = 'default'`).Scan(&raw); err == nil && len(raw) > 0 {
+		_ = json.Unmarshal(raw, &w)
+	}
+	return w
+}
+
+func (s *PGStore) SaveGovernanceRiskWeights(ctx context.Context, actor string, w domain.RiskWeightsConfig) error {
+	raw, _ := json.Marshal(w)
+	_, err := s.Pool.Exec(ctx, `
+		INSERT INTO governance_settings (id, risk_weights, updated_by, updated_at)
+		VALUES ('default', $1, $2, now())
+		ON CONFLICT (id) DO UPDATE SET risk_weights = EXCLUDED.risk_weights, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+		raw, actor)
+	return err
+}
+
+func (s *PGStore) BuildGovernanceOverview(ctx context.Context, telemetryEnabled bool, scope *domain.ScopeFilter) (*domain.GovernanceOverview, error) {
+	weights := s.GetGovernanceRiskWeights(ctx)
+
+	// Aggregate rooms cleanly by enclosing 'site' (职场) when present; otherwise fallback to room itself
+	rows, err := s.Pool.Query(ctx, `
+		WITH RECURSIVE anc AS (
+			SELECT id AS leaf_id, id, parent_id, type, code, name, is_recently_renovated, site_event_type
+			FROM locations WHERE type = 'room'
+			UNION ALL
+			SELECT a.leaf_id, p.id, p.parent_id, p.type, p.code, p.name, p.is_recently_renovated, p.site_event_type
+			FROM locations p JOIN anc a ON p.id = a.parent_id
+		),
+		room_ctx AS (
+			SELECT
+				r.id AS room_id,
+				r.code AS room_code,
+				r.name AS room_name,
+				COALESCE(
+					(SELECT a.id FROM anc a WHERE a.leaf_id = r.id AND a.type = 'site' LIMIT 1),
+					r.id
+				) AS gov_id,
+				COALESCE(
+					(SELECT a.code FROM anc a WHERE a.leaf_id = r.id AND a.type = 'site' LIMIT 1),
+					r.code
+				) AS gov_code,
+				COALESCE(
+					(SELECT a.name FROM anc a WHERE a.leaf_id = r.id AND a.type = 'site' LIMIT 1),
+					r.name
+				) AS gov_name,
+				COALESCE(
+					(SELECT a.type FROM anc a WHERE a.leaf_id = r.id AND a.type = 'site' LIMIT 1),
+					'room'
+				) AS gov_type,
+				COALESCE(
+					(SELECT a.name FROM anc a WHERE a.leaf_id = r.id AND a.type = 'city' LIMIT 1),
+					'未知城市'
+				) AS city_name,
+				(r.is_recently_renovated OR COALESCE((SELECT bool_or(a.is_recently_renovated) FROM anc a WHERE a.leaf_id = r.id AND a.type = 'site'), false)) AS is_renovated,
+				COALESCE(NULLIF((SELECT a.site_event_type FROM anc a WHERE a.leaf_id = r.id AND a.type = 'site' LIMIT 1), ''), r.site_event_type) AS event_type
+			FROM locations r
+			WHERE r.type = 'room'
+		)
 		SELECT
-			r.id::text,
-			COALESCE(
-				CASE WHEN p3.type = 'city' THEN p3.name END,
-				CASE WHEN c.type = 'city' THEN c.name END,
-				CASE WHEN b.type = 'city' THEN b.name END,
-				p3.name, c.name, b.name, '未知城市'
-			),
-			r.code,
-			r.name,
-			(SELECT count(*) FROM racks rk WHERE rk.room_id = r.id),
-			(SELECT count(*) FROM devices d WHERE d.room_id = r.id),
-			(SELECT count(*) FROM rectifications rt WHERE rt.location_id = r.id AND rt.status <> 'verified'),
-			(SELECT count(*) FROM rectifications rt WHERE rt.location_id = r.id AND rt.status <> 'verified' AND rt.due_date < (now() AT TIME ZONE 'Asia/Shanghai')::date),
-			(SELECT count(*) FROM rectifications rt WHERE rt.location_id = r.id AND rt.status <> 'verified' AND rt.risk_level IN ('high','critical')),
-			(SELECT count(*) FROM incidents inc WHERE inc.location_id = r.id AND inc.started_at > now() - interval '90 days'),
-			(SELECT max(ins.completed_at) FROM inspections ins WHERE ins.location_id = r.id AND ins.status = 'completed'),
-			(SELECT count(*) >= 2 FROM circuits cir WHERE cir.location_id = r.id AND cir.status = 'active')
-		FROM locations r
-		LEFT JOIN locations b ON b.id = r.parent_id
-		LEFT JOIN locations c ON c.id = b.parent_id
-		LEFT JOIN locations p3 ON p3.id = c.parent_id
-		WHERE r.type = 'room'
-		ORDER BY r.code`)
+			rc.gov_id::text,
+			MIN(rc.room_id::text) AS primary_room_id,
+			rc.gov_type,
+			COUNT(DISTINCT rc.room_id) AS room_count,
+			MAX(rc.city_name),
+			rc.gov_code,
+			rc.gov_name,
+			bool_or(rc.is_renovated),
+			MAX(rc.event_type),
+			COALESCE((SELECT count(*) FROM racks rk WHERE rk.room_id = ANY(array_agg(rc.room_id))), 0),
+			COALESCE((SELECT count(*) FROM devices d WHERE d.room_id = ANY(array_agg(rc.room_id))), 0),
+			COALESCE((SELECT count(*) FROM rectifications rt WHERE (rt.location_id = rc.gov_id OR rt.location_id = ANY(array_agg(rc.room_id))) AND rt.status <> 'verified'), 0),
+			COALESCE((SELECT count(*) FROM rectifications rt WHERE (rt.location_id = rc.gov_id OR rt.location_id = ANY(array_agg(rc.room_id))) AND rt.status <> 'verified' AND rt.due_date < (now() AT TIME ZONE 'Asia/Shanghai')::date), 0),
+			COALESCE((SELECT count(*) FROM rectifications rt WHERE (rt.location_id = rc.gov_id OR rt.location_id = ANY(array_agg(rc.room_id))) AND rt.status <> 'verified' AND rt.risk_level IN ('high','critical')), 0),
+			COALESCE((SELECT count(*) FROM incidents inc WHERE (inc.location_id = rc.gov_id OR inc.location_id = ANY(array_agg(rc.room_id))) AND inc.started_at > now() - interval '90 days'), 0),
+			(SELECT max(ins.completed_at) FROM inspections ins WHERE (ins.location_id = rc.gov_id OR ins.location_id = ANY(array_agg(rc.room_id))) AND ins.status = 'completed'),
+			COALESCE((SELECT count(*) >= 2 FROM circuits cir WHERE (cir.location_id = rc.gov_id OR cir.location_id = ANY(array_agg(rc.room_id))) AND cir.status = 'active'), false),
+			array_agg(rc.room_id::text)
+		FROM room_ctx rc
+		GROUP BY rc.gov_id, rc.gov_type, rc.gov_code, rc.gov_name
+		ORDER BY rc.gov_code`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	ov := &domain.GovernanceOverview{TelemetryEnabled: telemetryEnabled}
+	ov := &domain.GovernanceOverview{TelemetryEnabled: telemetryEnabled, Workplaces: make([]domain.WorkplaceRiskSummary, 0)}
 	covered90d := 0
 	for rows.Next() {
 		var ws domain.WorkplaceRiskSummary
 		var openHigh int
 		var lastInsp *time.Time
+		var childRoomIDs []string
 		if err := rows.Scan(
-			&ws.LocationID, &ws.CityName, &ws.Code, &ws.Name,
+			&ws.LocationID, &ws.PrimaryRoomID, &ws.LocationType, &ws.RoomCount,
+			&ws.CityName, &ws.Code, &ws.Name, &ws.IsRecentlyRenovated, &ws.SiteEventType,
 			&ws.RackCount, &ws.DeviceCount,
 			&ws.OpenRectifications, &ws.OverdueCount, &openHigh,
-			&ws.Incidents90d, &lastInsp, &ws.HasDualCircuits,
+			&ws.Incidents90d, &lastInsp, &ws.HasDualCircuits, &childRoomIDs,
 		); err != nil {
 			return nil, err
 		}
-		if len(scopeSet) > 0 && !scopeSet[ws.LocationID] {
-			continue
+		if scope != nil && scope.Restricted {
+			matched := scope.AllowsLocation(ws.LocationID)
+			if !matched {
+				for _, rid := range childRoomIDs {
+					if scope.AllowsLocation(rid) {
+						matched = true
+						ws.PrimaryRoomID = rid
+						break
+					}
+				}
+			}
+			if !matched {
+				continue
+			}
 		}
 		if lastInsp != nil {
 			ds := lastInsp.Format("2006-01-02")
@@ -160,8 +357,8 @@ func (s *PGStore) BuildGovernanceOverview(ctx context.Context, telemetryEnabled 
 			ws.DaysSinceInspect = 999
 		}
 
-		ws.RiskScore, ws.RiskTier, ws.ScheduleRecommendation = CalculateWorkplaceRiskScore(
-			ws.OverdueCount, openHigh, ws.Incidents90d, ws.DaysSinceInspect, ws.HasDualCircuits,
+		ws.RiskScore, ws.RiskTier, ws.ScheduleRecommendation = CalculateWorkplaceRiskScoreWithWeights(
+			ws.OverdueCount, openHigh, ws.Incidents90d, ws.DaysSinceInspect, ws.HasDualCircuits, ws.IsRecentlyRenovated, weights,
 		)
 		ov.Workplaces = append(ov.Workplaces, ws)
 		ov.TotalWorkplaces++
@@ -175,7 +372,26 @@ func (s *PGStore) BuildGovernanceOverview(ctx context.Context, telemetryEnabled 
 	if ov.TotalWorkplaces > 0 {
 		ov.RollingCoveragePct = math.Round((float64(covered90d)/float64(ov.TotalWorkplaces))*1000) / 10
 	}
-	_ = s.Pool.QueryRow(ctx, `SELECT count(*) FROM rectifications WHERE status = 'submitted'`).Scan(&ov.PendingVerifyCount)
+
+	// Count pending_verify within caller's scope
+	pvRows, err := s.Pool.Query(ctx, `SELECT location_id::text, COALESCE(vendor_id::text,'') FROM rectifications WHERE status = 'submitted'`)
+	if err == nil {
+		for pvRows.Next() {
+			var lid, vid string
+			if pvRows.Scan(&lid, &vid) == nil {
+				if scope != nil && scope.Restricted {
+					if scope.VendorID != "" && vid != scope.VendorID {
+						continue
+					}
+					if !scope.AllowsLocation(lid) && !(scope.VendorID != "" && vid == scope.VendorID) {
+						continue
+					}
+				}
+				ov.PendingVerifyCount++
+			}
+		}
+		pvRows.Close()
+	}
 
 	sort.Slice(ov.Workplaces, func(i, j int) bool {
 		return ov.Workplaces[i].RiskScore > ov.Workplaces[j].RiskScore
@@ -185,18 +401,48 @@ func (s *PGStore) BuildGovernanceOverview(ctx context.Context, telemetryEnabled 
 
 // --- Vendors ---
 
-func (s *PGStore) ListVendors(ctx context.Context) ([]domain.Vendor, error) {
+func (s *PGStore) ListVendors(ctx context.Context, scope *domain.ScopeFilter) ([]domain.Vendor, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT id, code, name, service_type, contact_name, contact_phone, sla_hours, attrs, created_at FROM vendors ORDER BY service_type, name`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []domain.Vendor
+
+	var allowedVendorIDs map[string]bool
+	if scope != nil && scope.Restricted {
+		allowedVendorIDs = make(map[string]bool)
+		if scope.VendorID != "" {
+			allowedVendorIDs[scope.VendorID] = true
+		} else {
+			locKeys := make([]string, 0, len(scope.Locations))
+			for k := range scope.Locations {
+				locKeys = append(locKeys, k)
+			}
+			vRows, _ := s.Pool.Query(ctx, `
+				SELECT DISTINCT vendor_id::text FROM rectifications WHERE vendor_id IS NOT NULL AND location_id::text = ANY($1)
+				UNION
+				SELECT DISTINCT vendor_id::text FROM circuits WHERE vendor_id IS NOT NULL AND location_id::text = ANY($1)`, locKeys)
+			if vRows != nil {
+				for vRows.Next() {
+					var vid string
+					if vRows.Scan(&vid) == nil {
+						allowedVendorIDs[vid] = true
+					}
+				}
+				vRows.Close()
+			}
+		}
+	}
+
+	out := make([]domain.Vendor, 0)
 	for rows.Next() {
 		var v domain.Vendor
 		var raw []byte
 		if err := rows.Scan(&v.ID, &v.Code, &v.Name, &v.ServiceType, &v.ContactName, &v.ContactPhone, &v.SLAHours, &raw, &v.CreatedAt); err != nil {
 			return nil, err
+		}
+		if allowedVendorIDs != nil && !allowedVendorIDs[v.ID] {
+			continue
 		}
 		_ = json.Unmarshal(raw, &v.Attrs)
 		out = append(out, v)
@@ -214,7 +460,7 @@ func (s *PGStore) CreateVendor(ctx context.Context, v *domain.Vendor) error {
 
 // --- Circuits ---
 
-func (s *PGStore) ListCircuits(ctx context.Context, locationID string) ([]domain.Circuit, error) {
+func (s *PGStore) ListCircuits(ctx context.Context, locationID string, scope *domain.ScopeFilter) ([]domain.Circuit, error) {
 	rows, err := s.Pool.Query(ctx, `
 		SELECT c.id, c.location_id, l.name, c.vendor_id, COALESCE(v.name,''), c.carrier, c.circuit_code, c.role,
 		       c.bandwidth_mbps, c.gateway_device_id, COALESCE(d.name,''), c.gateway_interface,
@@ -229,7 +475,7 @@ func (s *PGStore) ListCircuits(ctx context.Context, locationID string) ([]domain
 		return nil, err
 	}
 	defer rows.Close()
-	var out []domain.Circuit
+	out := make([]domain.Circuit, 0)
 	for rows.Next() {
 		var c domain.Circuit
 		var raw []byte
@@ -237,6 +483,15 @@ func (s *PGStore) ListCircuits(ctx context.Context, locationID string) ([]domain
 			&c.BandwidthMbps, &c.GatewayDeviceID, &c.GatewayDeviceName, &c.GatewayInterface,
 			&c.ContractExpire, &c.LastFailoverSec, &c.LastFailoverTested, &c.Status, &raw); err != nil {
 			return nil, err
+		}
+		if scope != nil && scope.Restricted {
+			if scope.VendorID != "" {
+				if c.VendorID == nil || *c.VendorID != scope.VendorID {
+					continue
+				}
+			} else if !scope.AllowsLocation(c.LocationID) {
+				continue
+			}
 		}
 		_ = json.Unmarshal(raw, &c.Attrs)
 		out = append(out, c)
@@ -255,7 +510,7 @@ func (s *PGStore) CreateCircuit(ctx context.Context, c *domain.Circuit) error {
 
 // --- Workplace Zones (UPS Coverage) ---
 
-func (s *PGStore) ListZones(ctx context.Context, locationID string) ([]domain.WorkplaceZone, error) {
+func (s *PGStore) ListZones(ctx context.Context, locationID string, scope *domain.ScopeFilter) ([]domain.WorkplaceZone, error) {
 	rows, err := s.Pool.Query(ctx, `
 		SELECT z.id, z.location_id, l.name, z.name, z.workstation_count, z.ups_device_id, COALESCE(d.name,''),
 		       z.target_runtime_min, z.actual_runtime_min, z.attrs
@@ -268,13 +523,16 @@ func (s *PGStore) ListZones(ctx context.Context, locationID string) ([]domain.Wo
 		return nil, err
 	}
 	defer rows.Close()
-	var out []domain.WorkplaceZone
+	out := make([]domain.WorkplaceZone, 0)
 	for rows.Next() {
 		var z domain.WorkplaceZone
 		var raw []byte
 		if err := rows.Scan(&z.ID, &z.LocationID, &z.LocationName, &z.Name, &z.WorkstationCount,
 			&z.UPSDeviceID, &z.UPSDeviceName, &z.TargetRuntimeMin, &z.ActualRuntimeMin, &raw); err != nil {
 			return nil, err
+		}
+		if !scope.AllowsLocation(z.LocationID) {
+			continue
 		}
 		_ = json.Unmarshal(raw, &z.Attrs)
 		out = append(out, z)
@@ -450,7 +708,7 @@ func (s *PGStore) ApproveChecklist(ctx context.Context, id, approver string) err
 
 // --- Inspections & Items ---
 
-func (s *PGStore) ListInspections(ctx context.Context, locationID string) ([]domain.Inspection, error) {
+func (s *PGStore) ListInspections(ctx context.Context, locationID string, scope *domain.ScopeFilter) ([]domain.Inspection, error) {
 	rows, err := s.Pool.Query(ctx, `
 		SELECT i.id, i.code, i.location_id, l.name, i.template_id, t.name, i.inspection_type, i.schedule_reason,
 		       i.status, i.inspector, to_char(i.scheduled_date, 'YYYY-MM-DD'), i.completed_at, i.score_pct, i.summary, i.created_at,
@@ -466,13 +724,16 @@ func (s *PGStore) ListInspections(ctx context.Context, locationID string) ([]dom
 		return nil, err
 	}
 	defer rows.Close()
-	var out []domain.Inspection
+	out := make([]domain.Inspection, 0)
 	for rows.Next() {
 		var ins domain.Inspection
 		if err := rows.Scan(&ins.ID, &ins.Code, &ins.LocationID, &ins.LocationName, &ins.TemplateID, &ins.TemplateName,
 			&ins.InspectionType, &ins.ScheduleReason, &ins.Status, &ins.Inspector, &ins.ScheduledDate, &ins.CompletedAt,
 			&ins.ScorePct, &ins.Summary, &ins.CreatedAt, &ins.PassCount, &ins.FailCount, &ins.TotalCount); err != nil {
 			return nil, err
+		}
+		if !scope.AllowsLocation(ins.LocationID) {
+			continue
 		}
 		out = append(out, ins)
 	}
@@ -521,6 +782,14 @@ func (s *PGStore) GetInspectionDetail(ctx context.Context, id string) (*domain.I
 	return &ins, rows.Err()
 }
 
+func (s *PGStore) nextSeqCode(ctx context.Context, prefix, seqName string) string {
+	var seq int64
+	if err := s.Pool.QueryRow(ctx, "SELECT nextval('"+seqName+"')").Scan(&seq); err == nil && seq > 0 {
+		return fmt.Sprintf("%s-%s-%04d", prefix, time.Now().Format("20060102"), seq)
+	}
+	return fmt.Sprintf("%s-%s-%06d", prefix, time.Now().Format("20060102"), time.Now().UnixNano()%1000000)
+}
+
 func (s *PGStore) CreateInspection(ctx context.Context, ins *domain.Inspection) error {
 	var rawItems []byte
 	var tplCat string
@@ -531,7 +800,7 @@ func (s *PGStore) CreateInspection(ctx context.Context, ins *domain.Inspection) 
 	_ = json.Unmarshal(rawItems, &specs)
 
 	if ins.Code == "" {
-		ins.Code = fmt.Sprintf("INS-%s-%04d", time.Now().Format("20060102"), time.Now().Unix()%10000)
+		ins.Code = s.nextSeqCode(ctx, "INS", "seq_inspection_code")
 	}
 	if ins.ScheduledDate == "" {
 		ins.ScheduledDate = time.Now().Format("2006-01-02")
@@ -559,43 +828,135 @@ func (s *PGStore) CreateInspection(ctx context.Context, ins *domain.Inspection) 
 	return nil
 }
 
-func (s *PGStore) UpdateInspectionItem(ctx context.Context, itemID string, result, measured, scanned, notes string, photoURLs []string) error {
-	var photosJSON []byte
-	if photoURLs != nil {
-		photosJSON, _ = json.Marshal(photoURLs)
+// UpdateInspectionItem enforces parent inspection lock, prevents cross-inspection IDOR,
+// and uses pointer fields so omitted inputs never overwrite measured_value/notes/scanned_code.
+func (s *PGStore) UpdateInspectionItem(ctx context.Context, inspectionID, itemID string, patch domain.InspectionItemPatch) error {
+	var parentStatus string
+	if err := s.Pool.QueryRow(ctx, `SELECT status FROM inspections WHERE id = $1`, inspectionID).Scan(&parentStatus); err != nil {
+		return fmt.Errorf("inspection not found")
 	}
-	_, err := s.Pool.Exec(ctx, `
+	if parentStatus == "completed" {
+		return fmt.Errorf("forbidden: 飞检单已完成归档，现场检查项已锁定不可篡改")
+	}
+	var photosJSON []byte
+	if patch.PhotoURLs != nil {
+		photosJSON, _ = json.Marshal(*patch.PhotoURLs)
+	}
+	tag, err := s.Pool.Exec(ctx, `
 		UPDATE inspection_items
-		SET result = COALESCE(NULLIF($2,''), result),
-		    measured_value = COALESCE($3, measured_value),
-		    scanned_code = COALESCE($4, scanned_code),
-		    notes = COALESCE($5, notes),
-		    photo_urls = COALESCE($6::jsonb, photo_urls),
+		SET result = COALESCE(NULLIF($3,''), result),
+		    measured_value = COALESCE($4, measured_value),
+		    scanned_code = COALESCE($5, scanned_code),
+		    notes = COALESCE($6, notes),
+		    photo_urls = COALESCE($7::jsonb, photo_urls),
 		    updated_at = now()
-		WHERE id = $1`, itemID, result, measured, scanned, notes, photosJSON)
-	return err
+		WHERE id = $1 AND inspection_id = $2`,
+		itemID, inspectionID, patch.Result, patch.MeasuredValue, patch.ScannedCode, patch.Notes, photosJSON)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("inspection item not found in this inspection")
+	}
+	return nil
 }
 
-func (s *PGStore) CompleteInspection(ctx context.Context, id, summary string) (float64, error) {
-	var passCnt, totalApplicable int
-	_ = s.Pool.QueryRow(ctx, `
+// CompleteInspection enforces completion preconditions (no pending items; required photos present),
+// calculates score, marks inspection completed, and automatically opens draft rectifications for failed items.
+func (s *PGStore) CompleteInspection(ctx context.Context, id, actor, summary string) (float64, int, error) {
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var locID, curStatus, inspCode string
+	if err := tx.QueryRow(ctx, `SELECT location_id::text, status, code FROM inspections WHERE id = $1 FOR UPDATE`, id).Scan(&locID, &curStatus, &inspCode); err != nil {
+		return 0, 0, fmt.Errorf("inspection not found")
+	}
+	if curStatus == "completed" {
+		return 0, 0, fmt.Errorf("飞检单已完成，不可重复提交")
+	}
+
+	var pendingCnt, missingPhotoCnt, passCnt, totalApplicable int
+	if err := tx.QueryRow(ctx, `
 		SELECT
+			count(*) FILTER (WHERE result = 'pending'),
+			count(*) FILTER (WHERE require_photo = true AND result IN ('pass','fail') AND jsonb_array_length(photo_urls) = 0),
 			count(*) FILTER (WHERE result = 'pass'),
 			count(*) FILTER (WHERE result IN ('pass','fail'))
-		FROM inspection_items WHERE inspection_id = $1`, id).Scan(&passCnt, &totalApplicable)
+		FROM inspection_items WHERE inspection_id = $1`, id).Scan(&pendingCnt, &missingPhotoCnt, &passCnt, &totalApplicable); err != nil {
+		return 0, 0, err
+	}
+	if pendingCnt > 0 {
+		return 0, 0, fmt.Errorf("仍有 %d 项处于待检查状态，无法完成归档", pendingCnt)
+	}
+	if missingPhotoCnt > 0 {
+		return 0, 0, fmt.Errorf("仍有 %d 项必拍核验项尚未上传现场照片证据", missingPhotoCnt)
+	}
+
 	score := 100.0
 	if totalApplicable > 0 {
 		score = math.Round((float64(passCnt)/float64(totalApplicable))*1000) / 10
 	}
-	_, err := s.Pool.Exec(ctx, `
+	if _, err := tx.Exec(ctx, `
 		UPDATE inspections SET status = 'completed', completed_at = now(), score_pct = $2, summary = COALESCE(NULLIF($3,''), summary)
-		WHERE id = $1`, id, score, summary)
-	return score, err
+		WHERE id = $1`, id, score, summary); err != nil {
+		return 0, 0, err
+	}
+
+	// Backend-guaranteed auto creation of draft rectifications for failed inspection items
+	fRows, err := tx.Query(ctx, `
+		SELECT ii.id::text, ii.title, ii.target, ii.pass_criteria, ii.notes, ii.measured_value
+		FROM inspection_items ii
+		WHERE ii.inspection_id = $1 AND ii.result = 'fail'
+		  AND NOT EXISTS (SELECT 1 FROM rectifications r WHERE r.inspection_item_id = ii.id)`, id)
+	if err != nil {
+		return 0, 0, err
+	}
+	type failRow struct{ id, title, target, criteria, notes, measured string }
+	var fails []failRow
+	for fRows.Next() {
+		var fr failRow
+		if fRows.Scan(&fr.id, &fr.title, &fr.target, &fr.criteria, &fr.notes, &fr.measured) == nil {
+			fails = append(fails, fr)
+		}
+	}
+	fRows.Close()
+
+	dueDate := time.Now().AddDate(0, 0, 7).Format("2006-01-02")
+	autoRects := 0
+	for _, fr := range fails {
+		var seq int64
+		_ = tx.QueryRow(ctx, `SELECT nextval('seq_rectification_code')`).Scan(&seq)
+		recCode := fmt.Sprintf("REC-%s-%04d", time.Now().Format("20060102"), seq)
+		desc := strings.TrimSpace(fmt.Sprintf("[%s] %s · 实测: %s · %s", inspCode, fr.target, fr.measured, fr.notes))
+		var recID string
+		if err := tx.QueryRow(ctx, `
+			INSERT INTO rectifications (code, location_id, inspection_id, inspection_item_id, title, description, impact_scope, risk_level, owner_name, due_date, verify_criteria, status, created_by)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,'high',$8,$9::date,$10,'open',$8) RETURNING id::text`,
+			recCode, locID, id, fr.id, fr.title+"（飞检不合格待整改）", desc, fr.target, actor, dueDate, fr.criteria).Scan(&recID); err == nil {
+			_, _ = tx.Exec(ctx, `
+				INSERT INTO rectification_transitions (rectification_id, from_status, to_status, actor, notes)
+				VALUES ($1,'','open',$2,$3)`, recID, actor, "飞检归档自动生成整改单")
+			autoRects++
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return 0, 0, err
+	}
+	return score, autoRects, nil
 }
 
 // --- Rectifications (Scoped by vendor & location!) ---
 
-func (s *PGStore) ListRectifications(ctx context.Context, status, locationID, vendorID string, allowedLocations []string) ([]domain.Rectification, error) {
+func (s *PGStore) GetRectificationScope(ctx context.Context, id string) (locationID, vendorID string, err error) {
+	err = s.Pool.QueryRow(ctx, `SELECT location_id::text, COALESCE(vendor_id::text,'') FROM rectifications WHERE id = $1`, id).Scan(&locationID, &vendorID)
+	return
+}
+
+func (s *PGStore) ListRectifications(ctx context.Context, status, locationID, vendorID string, scope *domain.ScopeFilter) ([]domain.Rectification, error) {
 	rows, err := s.Pool.Query(ctx, `
 		SELECT r.id, r.code, r.location_id, l.name, r.inspection_id, r.inspection_item_id, r.device_id, COALESCE(d.name,''),
 		       r.title, r.description, r.impact_scope, r.risk_level, r.owner_name, r.vendor_id, COALESCE(v.name,''),
@@ -614,11 +975,8 @@ func (s *PGStore) ListRectifications(ctx context.Context, status, locationID, ve
 		return nil, err
 	}
 	defer rows.Close()
-	scopeSet := make(map[string]bool, len(allowedLocations))
-	for _, id := range allowedLocations {
-		scopeSet[id] = true
-	}
-	var out []domain.Rectification
+	out := make([]domain.Rectification, 0)
+	rectIdx := make(map[string]int)
 	for rows.Next() {
 		var r domain.Rectification
 		var evRaw []byte
@@ -628,60 +986,161 @@ func (s *PGStore) ListRectifications(ctx context.Context, status, locationID, ve
 			&r.SubmittedBy, &r.SubmittedAt, &r.VerifiedBy, &r.VerifiedAt, &r.VerifyNotes, &r.EscalatedToHQ, &r.CreatedBy, &r.CreatedAt); err != nil {
 			return nil, err
 		}
-		if len(scopeSet) > 0 && !scopeSet[r.LocationID] {
-			continue
+		if scope != nil && scope.Restricted {
+			if scope.VendorID != "" {
+				if r.VendorID == nil || *r.VendorID != scope.VendorID {
+					continue
+				}
+			} else if !scope.AllowsLocation(r.LocationID) {
+				continue
+			}
 		}
 		_ = json.Unmarshal(evRaw, &r.FixEvidenceURLs)
+		rectIdx[r.ID] = len(out)
 		out = append(out, r)
+	}
+	if len(out) > 0 {
+		ids := make([]string, len(out))
+		for i, r := range out {
+			ids[i] = r.ID
+		}
+		tRows, tErr := s.Pool.Query(ctx, `
+			SELECT id::text, rectification_id::text, from_status, to_status, actor, notes, evidence_urls, created_at
+			FROM rectification_transitions
+			WHERE rectification_id::text = ANY($1)
+			ORDER BY created_at ASC`, ids)
+		if tErr == nil {
+			defer tRows.Close()
+			for tRows.Next() {
+				var tr domain.RectificationTransition
+				var evRaw []byte
+				if tRows.Scan(&tr.ID, &tr.RectificationID, &tr.FromStatus, &tr.ToStatus, &tr.Actor, &tr.Notes, &evRaw, &tr.CreatedAt) == nil {
+					_ = json.Unmarshal(evRaw, &tr.EvidenceURLs)
+					if idx, ok := rectIdx[tr.RectificationID]; ok {
+						out[idx].Transitions = append(out[idx].Transitions, tr)
+					}
+				}
+			}
+		}
 	}
 	return out, rows.Err()
 }
 
 func (s *PGStore) CreateRectification(ctx context.Context, r *domain.Rectification) error {
 	if r.Code == "" {
-		r.Code = fmt.Sprintf("REC-%s-%04d", time.Now().Format("20060102"), time.Now().Unix()%10000)
+		r.Code = s.nextSeqCode(ctx, "REC", "seq_rectification_code")
 	}
-	return s.Pool.QueryRow(ctx, `
+	if err := s.Pool.QueryRow(ctx, `
 		INSERT INTO rectifications (code, location_id, inspection_id, inspection_item_id, device_id, title, description, impact_scope, risk_level, owner_name, vendor_id, due_date, verify_criteria, escalated_to_hq, created_by)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::date,$13,$14,$15) RETURNING id, created_at`,
 		r.Code, r.LocationID, r.InspectionID, r.InspectionItemID, r.DeviceID, r.Title, r.Description,
 		r.ImpactScope, r.RiskLevel, r.OwnerName, r.VendorID, r.DueDate, r.VerifyCriteria, r.EscalatedToHQ, r.CreatedBy,
-	).Scan(&r.ID, &r.CreatedAt)
+	).Scan(&r.ID, &r.CreatedAt); err != nil {
+		return err
+	}
+	_, _ = s.Pool.Exec(ctx, `
+		INSERT INTO rectification_transitions (rectification_id, from_status, to_status, actor, notes)
+		VALUES ($1,'','open',$2,$3)`, r.ID, r.CreatedBy, r.Description)
+	return nil
 }
 
-func (s *PGStore) SubmitRectification(ctx context.Context, id, actor, vendorGuard, notes string, evidenceURLs []string) error {
-	evJSON, _ := json.Marshal(evidenceURLs)
-	tag, err := s.Pool.Exec(ctx, `
-		UPDATE rectifications
-		SET status = 'submitted', fix_notes = $2, fix_evidence_urls = COALESCE($3::jsonb, fix_evidence_urls),
-		    submitted_by = $4, submitted_at = now(), updated_at = now()
-		WHERE id = $1 AND ($5 = '' OR vendor_id::text = $5)`, id, notes, evJSON, actor, vendorGuard)
+func (s *PGStore) StartRectification(ctx context.Context, id, actor, vendorGuard, notes string) error {
+	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("rectification not found or forbidden")
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var curStatus, vid string
+	if err := tx.QueryRow(ctx, `SELECT status, COALESCE(vendor_id::text,'') FROM rectifications WHERE id = $1 FOR UPDATE`, id).Scan(&curStatus, &vid); err != nil {
+		return fmt.Errorf("rectification not found")
 	}
-	return nil
+	if vendorGuard != "" && vid != vendorGuard {
+		return fmt.Errorf("forbidden: 仅本司整改单可接单")
+	}
+	if curStatus != "open" && curStatus != "rejected" {
+		return fmt.Errorf("当前状态 %q 不允许转为整改中（仅 open/rejected）", curStatus)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE rectifications SET status = 'in_progress', updated_at = now() WHERE id = $1`, id); err != nil {
+		return err
+	}
+	_, _ = tx.Exec(ctx, `
+		INSERT INTO rectification_transitions (rectification_id, from_status, to_status, actor, notes)
+		VALUES ($1,$2,'in_progress',$3,$4)`, id, curStatus, actor, notes)
+	return tx.Commit(ctx)
+}
+
+func (s *PGStore) SubmitRectification(ctx context.Context, id, actor, vendorGuard, notes string, evidenceURLs []string) error {
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var curStatus, vid string
+	if err := tx.QueryRow(ctx, `SELECT status, COALESCE(vendor_id::text,'') FROM rectifications WHERE id = $1 FOR UPDATE`, id).Scan(&curStatus, &vid); err != nil {
+		return fmt.Errorf("rectification not found")
+	}
+	if vendorGuard != "" && vid != vendorGuard {
+		return fmt.Errorf("forbidden: 无权提交非本司整改单")
+	}
+	if curStatus != "open" && curStatus != "in_progress" && curStatus != "rejected" {
+		return fmt.Errorf("当前状态 %q 不允许提交验收（已闭环或已提交）", curStatus)
+	}
+
+	evJSON, _ := json.Marshal(evidenceURLs)
+	if _, err := tx.Exec(ctx, `
+		UPDATE rectifications
+		SET status = 'submitted', fix_notes = $2, fix_evidence_urls = COALESCE($3::jsonb, fix_evidence_urls),
+		    submitted_by = $4, submitted_at = now(), updated_at = now()
+		WHERE id = $1`, id, notes, evJSON, actor); err != nil {
+		return err
+	}
+	_, _ = tx.Exec(ctx, `
+		INSERT INTO rectification_transitions (rectification_id, from_status, to_status, actor, notes, evidence_urls)
+		VALUES ($1,$2,'submitted',$3,$4,COALESCE($5::jsonb,'[]'::jsonb))`, id, curStatus, actor, notes, evJSON)
+	return tx.Commit(ctx)
 }
 
 func (s *PGStore) VerifyRectification(ctx context.Context, id, actor, decision, notes string) error {
 	if decision != "verified" && decision != "rejected" {
 		return fmt.Errorf("decision must be verified or rejected")
 	}
-	_, err := s.Pool.Exec(ctx, `
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var curStatus, submittedBy string
+	if err := tx.QueryRow(ctx, `SELECT status, COALESCE(submitted_by,'') FROM rectifications WHERE id = $1 FOR UPDATE`, id).Scan(&curStatus, &submittedBy); err != nil {
+		return fmt.Errorf("rectification not found")
+	}
+	if curStatus != "submitted" {
+		return fmt.Errorf("仅待复验 (submitted) 状态的整改单可执行复验，当前状态为 %q", curStatus)
+	}
+	if decision == "verified" && submittedBy != "" && submittedBy == actor {
+		return fmt.Errorf("合规要求：提交人与复验核销人不能为同一账号 (%s)", actor)
+	}
+
+	if _, err := tx.Exec(ctx, `
 		UPDATE rectifications
 		SET status = $2, verified_by = $3, verified_at = now(), verify_notes = $4, updated_at = now()
-		WHERE id = $1`, id, decision, actor, notes)
-	return err
+		WHERE id = $1`, id, decision, actor, notes); err != nil {
+		return err
+	}
+	_, _ = tx.Exec(ctx, `
+		INSERT INTO rectification_transitions (rectification_id, from_status, to_status, actor, notes)
+		VALUES ($1,'submitted',$2,$3,$4)`, id, decision, actor, notes)
+	return tx.Commit(ctx)
 }
 
 // --- Incidents & Cross-Workplace Similar-Cause Search ---
 
-func (s *PGStore) ListIncidents(ctx context.Context, category, carrier, deviceModel, vendorID string) ([]domain.Incident, error) {
+func (s *PGStore) ListIncidents(ctx context.Context, category, carrier, deviceModel, vendorID, profileID string, scope *domain.ScopeFilter) ([]domain.Incident, error) {
 	rows, err := s.Pool.Query(ctx, `
 		SELECT inc.id, inc.code, inc.location_id, l.name, inc.device_id, COALESCE(d.name,''), inc.circuit_id,
-		       inc.vendor_id, COALESCE(v.name,''), inc.related_event_id, inc.title, inc.severity, inc.category,
+		       inc.vendor_id, COALESCE(v.name,''), inc.zone_id, inc.profile_id, inc.related_event_id, inc.title, inc.severity, inc.category,
 		       inc.carrier, inc.device_model, inc.affected_workstations, inc.started_at, inc.recovered_at,
 		       inc.downtime_minutes, inc.root_cause, inc.action_items, inc.hq_coordination_note, inc.created_by, inc.created_at
 		FROM incidents inc
@@ -692,19 +1151,29 @@ func (s *PGStore) ListIncidents(ctx context.Context, category, carrier, deviceMo
 		  AND ($2 = '' OR inc.carrier ILIKE '%' || $2 || '%')
 		  AND ($3 = '' OR inc.device_model ILIKE '%' || $3 || '%')
 		  AND ($4 = '' OR inc.vendor_id::text = $4)
-		ORDER BY inc.started_at DESC`, category, carrier, deviceModel, vendorID)
+		  AND ($5 = '' OR inc.profile_id::text = $5)
+		ORDER BY inc.started_at DESC`, category, carrier, deviceModel, vendorID, profileID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []domain.Incident
+	out := make([]domain.Incident, 0)
 	for rows.Next() {
 		var inc domain.Incident
 		if err := rows.Scan(&inc.ID, &inc.Code, &inc.LocationID, &inc.LocationName, &inc.DeviceID, &inc.DeviceName,
-			&inc.CircuitID, &inc.VendorID, &inc.VendorName, &inc.RelatedEventID, &inc.Title, &inc.Severity, &inc.Category,
+			&inc.CircuitID, &inc.VendorID, &inc.VendorName, &inc.ZoneID, &inc.ProfileID, &inc.RelatedEventID, &inc.Title, &inc.Severity, &inc.Category,
 			&inc.Carrier, &inc.DeviceModel, &inc.AffectedWorkstations, &inc.StartedAt, &inc.RecoveredAt,
 			&inc.DowntimeMinutes, &inc.RootCause, &inc.ActionItems, &inc.HQCoordinationNote, &inc.CreatedBy, &inc.CreatedAt); err != nil {
 			return nil, err
+		}
+		if scope != nil && scope.Restricted {
+			if scope.VendorID != "" {
+				if inc.VendorID == nil || *inc.VendorID != scope.VendorID {
+					continue
+				}
+			} else if !scope.AllowsLocation(inc.LocationID) {
+				continue
+			}
 		}
 		out = append(out, inc)
 	}
@@ -713,74 +1182,327 @@ func (s *PGStore) ListIncidents(ctx context.Context, category, carrier, deviceMo
 
 func (s *PGStore) CreateIncident(ctx context.Context, inc *domain.Incident) error {
 	if inc.Code == "" {
-		inc.Code = fmt.Sprintf("INC-%s-%04d", time.Now().Format("20060102"), time.Now().Unix()%10000)
+		inc.Code = s.nextSeqCode(ctx, "INC", "seq_incident_code")
 	}
 	if inc.StartedAt.IsZero() {
 		inc.StartedAt = time.Now()
 	}
+	// Derive downtime_minutes automatically from recovered_at - started_at when unset
+	if inc.RecoveredAt != nil && !inc.RecoveredAt.IsZero() && inc.DowntimeMinutes <= 0 {
+		diff := int(math.Round(inc.RecoveredAt.Sub(inc.StartedAt).Minutes()))
+		if diff > 0 {
+			inc.DowntimeMinutes = diff
+		}
+	}
+	// Link affected_workstations from workplace_zones if zone_id is provided and count is unset
+	if inc.ZoneID != nil && *inc.ZoneID != "" && inc.AffectedWorkstations <= 0 {
+		var wsCnt int
+		if s.Pool.QueryRow(ctx, `SELECT workstation_count FROM workplace_zones WHERE id = $1`, *inc.ZoneID).Scan(&wsCnt) == nil && wsCnt > 0 {
+			inc.AffectedWorkstations = wsCnt
+		}
+	}
+	// Populate profile_id automatically from device if device_id is given
+	if inc.DeviceID != nil && *inc.DeviceID != "" && inc.ProfileID == nil {
+		var pid string
+		if s.Pool.QueryRow(ctx, `SELECT profile_id::text FROM devices WHERE id = $1`, *inc.DeviceID).Scan(&pid) == nil && pid != "" {
+			inc.ProfileID = &pid
+		}
+	}
 	return s.Pool.QueryRow(ctx, `
-		INSERT INTO incidents (code, location_id, device_id, circuit_id, vendor_id, related_event_id, title, severity, category, carrier, device_model, affected_workstations, started_at, recovered_at, downtime_minutes, root_cause, action_items, hq_coordination_note, created_by)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING id, created_at`,
-		inc.Code, inc.LocationID, inc.DeviceID, inc.CircuitID, inc.VendorID, inc.RelatedEventID, inc.Title,
+		INSERT INTO incidents (code, location_id, device_id, circuit_id, vendor_id, zone_id, profile_id, related_event_id, title, severity, category, carrier, device_model, affected_workstations, started_at, recovered_at, downtime_minutes, root_cause, action_items, hq_coordination_note, created_by)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) RETURNING id, created_at`,
+		inc.Code, inc.LocationID, inc.DeviceID, inc.CircuitID, inc.VendorID, inc.ZoneID, inc.ProfileID, inc.RelatedEventID, inc.Title,
 		inc.Severity, inc.Category, inc.Carrier, inc.DeviceModel, inc.AffectedWorkstations, inc.StartedAt,
 		inc.RecoveredAt, inc.DowntimeMinutes, inc.RootCause, inc.ActionItems, inc.HQCoordinationNote, inc.CreatedBy,
 	).Scan(&inc.ID, &inc.CreatedAt)
 }
 
-// --- Attachments ---
+func (s *PGStore) SaveAccessAuditRecord(ctx context.Context, locationID *string, actor string, res domain.AccessAuditResult) {
+	raw, _ := json.Marshal(res.Violations)
+	_, _ = s.Pool.Exec(ctx, `
+		INSERT INTO access_audit_records (location_id, audited_by, total_badge_holders, total_departed, violation_count, violations_json)
+		VALUES ($1,$2,$3,$4,$5,$6)`,
+		locationID, actor, res.TotalBadgeHolders, res.TotalDeparted, res.ViolationCount, raw)
+}
+
+// --- Attachments (Scoped + Metadata Bound) ---
 
 func (s *PGStore) InsertAttachment(ctx context.Context, a *domain.Attachment) error {
 	return s.Pool.QueryRow(ctx, `
-		INSERT INTO attachments (file_name, content_type, size_bytes, storage_path, uploaded_by)
-		VALUES ($1,$2,$3,$4,$5) RETURNING id, created_at`,
-		a.FileName, a.ContentType, a.SizeBytes, a.StoragePath, a.UploadedBy).Scan(&a.ID, &a.CreatedAt)
+		INSERT INTO attachments (file_name, content_type, size_bytes, storage_path, uploaded_by, location_id, entity_type, entity_id, vendor_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id, created_at`,
+		a.FileName, a.ContentType, a.SizeBytes, a.StoragePath, a.UploadedBy, a.LocationID, a.EntityType, a.EntityID, a.VendorID).Scan(&a.ID, &a.CreatedAt)
 }
 
 func (s *PGStore) GetAttachment(ctx context.Context, id string) (*domain.Attachment, error) {
 	var a domain.Attachment
 	err := s.Pool.QueryRow(ctx, `
-		SELECT id, file_name, content_type, size_bytes, storage_path, uploaded_by, created_at
-		FROM attachments WHERE id = $1`, id).Scan(&a.ID, &a.FileName, &a.ContentType, &a.SizeBytes, &a.StoragePath, &a.UploadedBy, &a.CreatedAt)
+		SELECT id, file_name, content_type, size_bytes, storage_path, uploaded_by, location_id::text, entity_type, entity_id::text, vendor_id::text, created_at
+		FROM attachments WHERE id = $1`, id).Scan(
+		&a.ID, &a.FileName, &a.ContentType, &a.SizeBytes, &a.StoragePath, &a.UploadedBy, &a.LocationID, &a.EntityType, &a.EntityID, &a.VendorID, &a.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
 	return &a, nil
 }
 
-// --- Monthly Report Generator ---
+// --- Monthly Report Generator (Strict [MonthStart, NextMonthStart) Filtering + Immutable Snapshots) ---
 
-func (s *PGStore) BuildMonthlyReport(ctx context.Context, month string) (*domain.MonthlyReport, error) {
-	if month == "" {
-		month = time.Now().Format("2006-01")
-	}
-	ov, err := s.BuildGovernanceOverview(ctx, false, nil)
+func (s *PGStore) BuildMonthlyReport(ctx context.Context, month string, scope *domain.ScopeFilter) (*domain.MonthlyReport, error) {
+	monthStart, monthEnd, normMonth := ShanghaiMonthBounds(month)
+	ov, err := s.BuildGovernanceOverview(ctx, false, scope)
 	if err != nil {
 		return nil, err
 	}
-	insps, _ := s.ListInspections(ctx, "")
-	overdue, _ := s.ListRectifications(ctx, "overdue", "", "", nil)
-	incs, _ := s.ListIncidents(ctx, "", "", "", "")
+
+	allInsps, _ := s.ListInspections(ctx, "", scope)
+	completedInMonth := make([]domain.Inspection, 0)
+	for _, ins := range allInsps {
+		if ins.Status == "completed" && ins.CompletedAt != nil && !ins.CompletedAt.Before(monthStart) && ins.CompletedAt.Before(monthEnd) {
+			completedInMonth = append(completedInMonth, ins)
+		}
+	}
+
+	// Point-in-time overdue evaluation as of end of requested month
+	rRows, _ := s.Pool.Query(ctx, `
+		SELECT r.id, r.code, r.location_id, l.name, r.title, r.risk_level, r.owner_name,
+		       r.vendor_id, COALESCE(v.name,''), to_char(r.due_date,'YYYY-MM-DD'), r.status, r.escalated_to_hq
+		FROM rectifications r
+		JOIN locations l ON l.id = r.location_id
+		LEFT JOIN vendors v ON v.id = r.vendor_id
+		WHERE r.created_at < $1
+		  AND (r.verified_at IS NULL OR r.verified_at >= $1)
+		  AND r.due_date < ($1 AT TIME ZONE 'Asia/Shanghai')::date
+		ORDER BY r.due_date ASC`, monthEnd)
+	overdueInMonth := make([]domain.Rectification, 0)
+	if rRows != nil {
+		for rRows.Next() {
+			var r domain.Rectification
+			if rRows.Scan(&r.ID, &r.Code, &r.LocationID, &r.LocationName, &r.Title, &r.RiskLevel, &r.OwnerName,
+				&r.VendorID, &r.VendorName, &r.DueDate, &r.Status, &r.EscalatedToHQ) == nil {
+				if !scope.AllowsLocation(r.LocationID) && !(scope != nil && scope.VendorID != "" && r.VendorID != nil && *r.VendorID == scope.VendorID) {
+					continue
+				}
+				r.IsOverdue = true
+				overdueInMonth = append(overdueInMonth, r)
+			}
+		}
+		rRows.Close()
+	}
+
+	allIncs, _ := s.ListIncidents(ctx, "", "", "", "", "", scope)
+	incsInMonth := make([]domain.Incident, 0)
+	for _, inc := range allIncs {
+		if !inc.StartedAt.Before(monthStart) && inc.StartedAt.Before(monthEnd) {
+			incsInMonth = append(incsInMonth, inc)
+		}
+	}
 
 	rep := &domain.MonthlyReport{
-		Month:                 month,
+		Month:                 normMonth,
 		GeneratedAt:           time.Now(),
 		RollingCoveragePct:    ov.RollingCoveragePct,
-		CompletedInspections:  insps,
-		OverdueRectifications: overdue,
-		RecentIncidents:       incs,
+		CompletedInspections:  completedInMonth,
+		OverdueRectifications: overdueInMonth,
+		RecentIncidents:       incsInMonth,
+		HQEscalations:         make([]string, 0),
 	}
-	for _, r := range overdue {
+	for _, r := range overdueInMonth {
 		if r.EscalatedToHQ || r.RiskLevel == "critical" {
 			rep.HQEscalations = append(rep.HQEscalations, fmt.Sprintf("[%s] %s（%s，截止 %s，责任方：%s）", r.Code, r.Title, r.LocationName, r.DueDate, r.OwnerName))
 		}
 	}
-	for _, inc := range incs {
+	for _, inc := range incsInMonth {
 		if inc.HQCoordinationNote != "" {
 			rep.HQEscalations = append(rep.HQEscalations, fmt.Sprintf("[%s] %s：%s", inc.Code, inc.LocationName, inc.HQCoordinationNote))
 		}
 	}
 	rep.Markdown = RenderMonthlyReportMarkdown(rep)
 	return rep, nil
+}
+
+func (s *PGStore) ArchiveMonthlyReport(ctx context.Context, month, actor, scopeKey string, scope *domain.ScopeFilter) (*domain.MonthlyReportSnapshot, error) {
+	rep, err := s.BuildMonthlyReport(ctx, month, scope)
+	if err != nil {
+		return nil, err
+	}
+	var nextVer int
+	_ = s.Pool.QueryRow(ctx, `
+		SELECT COALESCE(MAX(version), 0) + 1 FROM monthly_report_snapshots
+		WHERE month = $1 AND scope_key = $2`, rep.Month, scopeKey).Scan(&nextVer)
+
+	statsRaw, _ := json.Marshal(domain.JSONMap{
+		"rolling_coverage_pct": rep.RollingCoveragePct,
+		"completed_count":      len(rep.CompletedInspections),
+		"overdue_count":        len(rep.OverdueRectifications),
+		"incident_count":       len(rep.RecentIncidents),
+		"hq_escalation_count":  len(rep.HQEscalations),
+	})
+	var snap domain.MonthlyReportSnapshot
+	snap.Month = rep.Month
+	snap.Version = nextVer
+	snap.ScopeKey = scopeKey
+	snap.GeneratedBy = actor
+	snap.Title = fmt.Sprintf("职场基础设施治理月报 %s v%d", rep.Month, nextVer)
+	snap.Markdown = rep.Markdown
+	err = s.Pool.QueryRow(ctx, `
+		INSERT INTO monthly_report_snapshots (month, version, scope_key, generated_by, title, markdown, stats_json)
+		VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id, created_at`,
+		snap.Month, snap.Version, snap.ScopeKey, snap.GeneratedBy, snap.Title, snap.Markdown, statsRaw).Scan(&snap.ID, &snap.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &snap, nil
+}
+
+func (s *PGStore) ListMonthlyReportSnapshots(ctx context.Context, scopeKey string) ([]domain.MonthlyReportSnapshot, error) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT id, month, version, scope_key, generated_by, title, markdown, stats_json, created_at
+		FROM monthly_report_snapshots
+		WHERE ($1 = '' OR scope_key = $1)
+		ORDER BY month DESC, version DESC LIMIT 30`, scopeKey)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]domain.MonthlyReportSnapshot, 0)
+	for rows.Next() {
+		var sn domain.MonthlyReportSnapshot
+		var raw []byte
+		if err := rows.Scan(&sn.ID, &sn.Month, &sn.Version, &sn.ScopeKey, &sn.GeneratedBy, &sn.Title, &sn.Markdown, &raw, &sn.CreatedAt); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal(raw, &sn.StatsJSON)
+		out = append(out, sn)
+	}
+	return out, rows.Err()
+}
+
+// --- Monthly Spot-Check Plan Generator (Mandatory Pool + Auditable Deterministic Random Sampling) ---
+
+func (s *PGStore) GenerateInspectionPlan(ctx context.Context, month, actor string, targetCoveragePct float64, seed int64, scope *domain.ScopeFilter) (*domain.InspectionPlan, error) {
+	if targetCoveragePct <= 0 {
+		targetCoveragePct = 40
+	}
+	if seed == 0 {
+		seed = time.Now().UnixNano() % 1000000
+	}
+	_, _, normMonth := ShanghaiMonthBounds(month)
+	ov, err := s.BuildGovernanceOverview(ctx, false, scope)
+	if err != nil {
+		return nil, err
+	}
+	weights := s.GetGovernanceRiskWeights(ctx)
+
+	var mandatory []domain.InspectionPlanItem
+	var candidateSites []domain.WorkplaceRiskSummary
+	candidateNames := make([]string, 0)
+	for _, ws := range ov.Workplaces {
+		reason := ""
+		switch {
+		case ws.OverdueCount > 0 || ws.RiskTier == "critical":
+			reason = "overdue"
+		case ws.IsRecentlyRenovated:
+			reason = "renovated"
+		case ws.Incidents90d > 0:
+			reason = "incident"
+		case !ws.HasDualCircuits:
+			reason = "single_circuit"
+		}
+		if reason != "" {
+			mandatory = append(mandatory, domain.InspectionPlanItem{
+				LocationID:      ws.LocationID,
+				SiteName:        fmt.Sprintf("%s · %s", ws.CityName, ws.Name),
+				SelectionReason: reason,
+				RiskScore:       ws.RiskScore,
+			})
+		} else {
+			candidateSites = append(candidateSites, ws)
+			candidateNames = append(candidateNames, fmt.Sprintf("%s·%s(%d分)", ws.CityName, ws.Name, ws.RiskScore))
+		}
+	}
+
+	targetTotal := int(math.Ceil(float64(len(ov.Workplaces)) * targetCoveragePct / 100.0))
+	if targetTotal < len(mandatory) {
+		targetTotal = len(mandatory)
+	}
+	rng := rand.New(rand.NewSource(seed))
+	perm := rng.Perm(len(candidateSites))
+	needRandom := targetTotal - len(mandatory)
+	selected := append([]domain.InspectionPlanItem{}, mandatory...)
+	for i := 0; i < len(perm) && i < needRandom; i++ {
+		ws := candidateSites[perm[i]]
+		selected = append(selected, domain.InspectionPlanItem{
+			LocationID:      ws.LocationID,
+			SiteName:        fmt.Sprintf("%s · %s", ws.CityName, ws.Name),
+			SelectionReason: "random_sample",
+			RiskScore:       ws.RiskScore,
+		})
+	}
+
+	code := s.nextSeqCode(ctx, "PLN", "seq_plan_code")
+	wJSON, _ := json.Marshal(weights)
+	poolJSON, _ := json.Marshal(candidateNames)
+	plan := &domain.InspectionPlan{
+		Code:              code,
+		Month:             normMonth,
+		TargetCoveragePct: targetCoveragePct,
+		RandomSeed:        seed,
+		RiskWeights:       weights,
+		CandidatePool:     candidateNames,
+		CreatedBy:         actor,
+		Items:             selected,
+	}
+	if err := s.Pool.QueryRow(ctx, `
+		INSERT INTO inspection_plans (code, month, target_coverage_pct, random_seed, risk_weights, candidate_pool, created_by)
+		VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id, created_at`,
+		plan.Code, plan.Month, plan.TargetCoveragePct, plan.RandomSeed, wJSON, poolJSON, plan.CreatedBy).Scan(&plan.ID, &plan.CreatedAt); err != nil {
+		return nil, err
+	}
+	for i := range plan.Items {
+		plan.Items[i].PlanID = plan.ID
+		_ = s.Pool.QueryRow(ctx, `
+			INSERT INTO inspection_plan_items (plan_id, location_id, site_name, selection_reason, risk_score)
+			VALUES ($1,$2,$3,$4,$5) RETURNING id`,
+			plan.ID, plan.Items[i].LocationID, plan.Items[i].SiteName, plan.Items[i].SelectionReason, plan.Items[i].RiskScore).Scan(&plan.Items[i].ID)
+	}
+	return plan, nil
+}
+
+func (s *PGStore) ListInspectionPlans(ctx context.Context, scope *domain.ScopeFilter) ([]domain.InspectionPlan, error) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT id, code, month, target_coverage_pct, random_seed, risk_weights, candidate_pool, created_by, created_at
+		FROM inspection_plans ORDER BY created_at DESC LIMIT 12`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]domain.InspectionPlan, 0)
+	for rows.Next() {
+		var p domain.InspectionPlan
+		var wRaw, poolRaw []byte
+		if err := rows.Scan(&p.ID, &p.Code, &p.Month, &p.TargetCoveragePct, &p.RandomSeed, &wRaw, &poolRaw, &p.CreatedBy, &p.CreatedAt); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal(wRaw, &p.RiskWeights)
+		_ = json.Unmarshal(poolRaw, &p.CandidatePool)
+		iRows, _ := s.Pool.Query(ctx, `
+			SELECT id, plan_id, location_id::text, site_name, selection_reason, risk_score, inspection_id::text
+			FROM inspection_plan_items WHERE plan_id = $1 ORDER BY risk_score DESC`, p.ID)
+		if iRows != nil {
+			for iRows.Next() {
+				var it domain.InspectionPlanItem
+				if iRows.Scan(&it.ID, &it.PlanID, &it.LocationID, &it.SiteName, &it.SelectionReason, &it.RiskScore, &it.InspectionID) == nil {
+					if scope.AllowsLocation(it.LocationID) {
+						p.Items = append(p.Items, it)
+					}
+				}
+			}
+			iRows.Close()
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
 }
 
 func RenderMonthlyReportMarkdown(rep *domain.MonthlyReport) string {

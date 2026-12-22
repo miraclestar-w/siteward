@@ -126,6 +126,7 @@ export function RacksPage({
   const [rmCode, setRmCode] = useState('')
   const [rmName, setRmName] = useState('')
   const [rmOwner, setRmOwner] = useState('')
+  const [rmBgUrl, setRmBgUrl] = useState('')
 
   // New Rack form state
   const [rkCode, setRkCode] = useState('')
@@ -211,6 +212,7 @@ export function RacksPage({
       api.updateLocation(activeRoomId, {
         code: rmCode,
         name: rmName,
+        floorplan_cfg: rmBgUrl.trim() ? { bg_image_url: rmBgUrl.trim() } : undefined,
         attrs: rmOwner ? { owner: rmOwner } : undefined,
       }),
     onSuccess: () => {
@@ -404,6 +406,7 @@ export function RacksPage({
     setRmCode(activeRoom.code)
     setRmName(activeRoom.name)
     setRmOwner(String((activeRoom.attrs as Record<string, unknown>)?.owner || ''))
+    setRmBgUrl(String((activeRoom.floorplan_cfg as Record<string, unknown>)?.bg_image_url || ''))
     setPanelMode(panelMode === 'edit_room' ? 'none' : 'edit_room')
   }
 
@@ -583,6 +586,9 @@ export function RacksPage({
             <input value={rmCode} onChange={(e) => setRmCode(e.target.value)} placeholder="编码（如 ROOM-GZ-2F）" className="dcim-subcard px-2.5 py-2 font-mono" style={{ color: 'var(--text)' }} />
             <input value={rmName} onChange={(e) => setRmName(e.target.value)} placeholder="机房名称（如 2F 汇聚机房）" className="dcim-subcard px-2.5 py-2" style={{ color: 'var(--text)' }} />
             <input value={rmOwner} onChange={(e) => setRmOwner(e.target.value)} placeholder="属地负责人（可选）" className="dcim-subcard px-2.5 py-2" style={{ color: 'var(--text)' }} />
+            {panelMode === 'edit_room' && (
+              <input value={rmBgUrl} onChange={(e) => setRmBgUrl(e.target.value)} placeholder="CAD 平面底图 URL（可选）" className="dcim-subcard px-2.5 py-2 font-mono" style={{ color: 'var(--text)' }} />
+            )}
             <button
               disabled={createRoomMut.isPending || updateRoomMut.isPending}
               onClick={() => (panelMode === 'new_room' ? createRoomMut.mutate() : updateRoomMut.mutate())}
@@ -766,6 +772,7 @@ export function RacksPage({
             {mapViewMode === 'floorplan' ? (
               <ArchitecturalFloorplan
                 roomName={activeRoom?.name || '核心机房'}
+                bgImageUrl={String((activeRoom?.floorplan_cfg as Record<string, unknown>)?.bg_image_url || '')}
                 racks={racks}
                 sensors={sensors}
                 activeRackId={activeRack?.id}

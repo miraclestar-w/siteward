@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 export type RoutePage =
   | 'welcome'
@@ -143,6 +143,8 @@ function buildUrl(next: UrlState): string {
 
 export function useUrlRouter() {
   const [state, setState] = useState<UrlState>(parseUrl)
+  const stateRef = useRef<UrlState>(state)
+  stateRef.current = state
 
   useEffect(() => {
     const onPop = () => setState(parseUrl())
@@ -151,16 +153,15 @@ export function useUrlRouter() {
   }, [])
 
   const navigate = useCallback((patch: Partial<UrlState>, replace = false) => {
-    setState((prev) => {
-      const next: UrlState = { ...prev, ...patch }
-      const url = buildUrl(next)
-      if (replace) {
-        window.history.replaceState(null, '', url)
-      } else {
-        window.history.pushState(null, '', url)
-      }
-      return next
-    })
+    const next: UrlState = { ...stateRef.current, ...patch }
+    stateRef.current = next
+    const url = buildUrl(next)
+    if (replace) {
+      window.history.replaceState(null, '', url)
+    } else {
+      window.history.pushState(null, '', url)
+    }
+    setState(next)
   }, [])
 
   return { state, navigate }

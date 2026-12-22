@@ -4,6 +4,7 @@ import { ZoomableCanvasFrame } from './ZoomableCanvasFrame'
 
 interface Props {
   roomName: string
+  bgImageUrl?: string
   racks: Rack[]
   sensors: Device[]
   activeRackId?: string
@@ -19,6 +20,7 @@ interface Props {
 
 export function ArchitecturalFloorplan({
   roomName,
+  bgImageUrl,
   racks,
   sensors,
   activeRackId,
@@ -104,6 +106,18 @@ export function ArchitecturalFloorplan({
 
         {/* Anti-static raised-floor 600mm tile matrix */}
         <rect x="0" y="0" width="680" height="410" fill="url(#dcimTile600)" />
+
+        {bgImageUrl && (
+          <image
+            href={bgImageUrl}
+            x="22"
+            y="22"
+            width="636"
+            height="366"
+            preserveAspectRatio="xMidYMid slice"
+            opacity="0.22"
+          />
+        )}
 
         {/* Architectural Room Double Perimeter Walls */}
         <rect x="16" y="16" width="648" height="378" fill="none" stroke="#2d3340" strokeWidth="4" />

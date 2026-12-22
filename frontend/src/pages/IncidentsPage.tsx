@@ -78,14 +78,31 @@ export function IncidentsPage({ canWrite, onOpenDevice }: Props) {
     },
   })
 
+  const [reportMonth, setReportMonth] = useState(() => new Date().toISOString().slice(0, 7))
+  const [selectedSnapshotMd, setSelectedSnapshotMd] = useState('')
+
   const { data: report } = useQuery({
-    queryKey: ['gov-monthly-report'],
-    queryFn: () => api.monthlyReport(),
+    queryKey: ['gov-monthly-report', reportMonth],
+    queryFn: () => api.monthlyReport(reportMonth),
     enabled: showReport,
   })
 
+  const { data: snapData, refetch: refetchSnaps } = useQuery({
+    queryKey: ['gov-monthly-snapshots'],
+    queryFn: api.monthlyReportSnapshots,
+    enabled: showReport,
+  })
+
+  const archiveMut = useMutation({
+    mutationFn: () => api.archiveMonthlyReport(reportMonth),
+    onSuccess: (snap) => {
+      setSelectedSnapshotMd(snap.markdown)
+      void refetchSnaps()
+    },
+  })
+
   const downloadMarkdown = () => {
-    window.open('/api/v1/governance/reports/monthly?format=markdown', '_blank')
+    window.open(`/api/v1/governance/reports/monthly?month=${encodeURIComponent(reportMonth)}&format=markdown`, '_blank')
   }
 
   return (
@@ -95,6 +112,17 @@ export function IncidentsPage({ canWrite, onOpenDevice }: Props) {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-sm font-semibold">故障复盘与月报</h2>
           <div className="flex items-center gap-2 text-xs flex-wrap">
+            <input
+              type="month"
+              aria-label="月报月份"
+              value={reportMonth}
+              onChange={(e) => {
+                setReportMonth(e.target.value)
+                setSelectedSnapshotMd('')
+              }}
+              className="dcim-subcard px-2.5 py-1.5 font-mono text-xs"
+              style={{ color: 'var(--text)' }}
+            />
             {canWrite && (
               <button onClick={() => setShowCreate(!showCreate)} className="sw-btn-ghost">
                 + 登记故障 / 导入外部告警
@@ -210,14 +238,52 @@ export function IncidentsPage({ canWrite, onOpenDevice }: Props) {
       {/* Monthly Report Preview Card */}
       {showReport && report && (
         <div className="dcim-card p-5 space-y-3">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-semibold">月报预览（{report.month} · 滚动飞检覆盖率 {report.rolling_coverage_pct.toFixed(1)}%）</span>
-            <button onClick={() => void navigator.clipboard.writeText(report.markdown)} className="sw-btn-ghost py-1 px-2.5">
-              复制全文
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold">
+              月报预览（{report.month} · 滚动飞检覆盖率 {report.rolling_coverage_pct.toFixed(1)}%）
+            </span>
+            <div className="flex items-center gap-2">
+              {canWrite && (
+                <button
+                  disabled={archiveMut.isPending}
+                  onClick={() => archiveMut.mutate()}
+                  className="sw-btn-ghost py-1 px-2.5 text-emerald-400 border-emerald-500/40"
+                >
+                  {archiveMut.isPending ? '存档中...' : '存档不可变快照'}
+                </button>
+              )}
+              <button
+                onClick={() => void navigator.clipboard.writeText(selectedSnapshotMd || report.markdown)}
+                className="sw-btn-ghost py-1 px-2.5"
+              >
+                复制全文
+              </button>
+            </div>
           </div>
+
+          {(snapData?.items ?? []).length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+              <span style={{ color: 'var(--text-3)' }}>已存档快照：</span>
+              <button
+                onClick={() => setSelectedSnapshotMd('')}
+                className={`sw-tab py-0.5 px-2 ${selectedSnapshotMd === '' ? 'sw-tab-active' : ''}`}
+              >
+                实时统计 ({report.month})
+              </button>
+              {(snapData?.items ?? []).map((s) => (
+                <button
+                  key={s.id}
+                  onClick={() => setSelectedSnapshotMd(s.markdown)}
+                  className={`sw-tab py-0.5 px-2 ${selectedSnapshotMd === s.markdown ? 'sw-tab-active' : ''}`}
+                >
+                  {s.month} · v{s.version}
+                </button>
+              ))}
+            </div>
+          )}
+
           <pre className="dcim-subcard p-4 text-xs font-mono leading-relaxed overflow-auto max-h-80 m-0 whitespace-pre-wrap">
-            {report.markdown}
+            {selectedSnapshotMd || report.markdown}
           </pre>
         </div>
       )}

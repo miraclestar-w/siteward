@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { ChevronRight, Search } from 'lucide-react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ChevronRight, FileUp, Search } from 'lucide-react'
 import { api } from '../api/client'
 import type { DeviceProfile } from '../api/types'
 import { DeviceCategoryIcon, categoryMeta } from '../components/rack/DeviceCategoryIcon'
@@ -25,7 +25,8 @@ const CATEGORY_ORDER = [
   'gateway',
 ]
 
-export function CatalogPage() {
+export function CatalogPage({ isAdmin = false }: { isAdmin?: boolean }) {
+  const qc = useQueryClient()
   const { data } = useQuery({ queryKey: ['profiles'], queryFn: api.profiles })
   const items = data?.items ?? []
 
@@ -34,6 +35,20 @@ export function CatalogPage() {
   const [vendorFilter, setVendorFilter] = useState('all')
   const [expandedCats, setExpandedCats] = useState<Set<string>>(() => new Set(['switch', 'ups']))
   const [expandedSlug, setExpandedSlug] = useState<string>('')
+  const [importOpen, setImportOpen] = useState(false)
+  const [netboxYaml, setNetboxYaml] = useState('')
+  const [importCat, setImportCat] = useState('switch')
+  const [importResult, setImportResult] = useState('')
+
+  const importMut = useMutation({
+    mutationFn: () => api.importNetBoxProfile(netboxYaml, importCat),
+    onSuccess: (res) => {
+      setImportResult(`已转换并导入物模型：${res.slug}`)
+      setNetboxYaml('')
+      void qc.invalidateQueries({ queryKey: ['profiles'] })
+    },
+    onError: (e: Error) => setImportResult(`导入失败：${e.message}`),
+  })
 
   const vendors = useMemo(
     () => Array.from(new Set(items.map((p) => p.vendor))).sort((a, b) => a.localeCompare(b)),
@@ -142,8 +157,59 @@ export function CatalogPage() {
             >
               全部收起
             </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setImportOpen((v) => !v)}
+                className="sw-btn py-1.5 px-2.5 inline-flex items-center gap-1"
+              >
+                <FileUp size={13} />
+                <span>导入 NetBox YAML</span>
+              </button>
+            )}
           </div>
         </div>
+
+        {importOpen && isAdmin && (
+          <div className="dcim-subcard p-4 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold">从 NetBox devicetype-library 导入设备模板</span>
+              <select
+                value={importCat}
+                onChange={(e) => setImportCat(e.target.value)}
+                className="dcim-card px-2.5 py-1 text-xs"
+                style={{ color: 'var(--text)' }}
+              >
+                {CATEGORY_ORDER.map((c) => (
+                  <option key={c} value={c}>
+                    {categoryMeta(c).label} ({c})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <textarea
+              value={netboxYaml}
+              onChange={(e) => setNetboxYaml(e.target.value)}
+              rows={5}
+              placeholder="粘贴 NetBox devicetype YAML（含 manufacturer / model / u_height / interfaces / console-ports）"
+              className="w-full dcim-card p-2.5 font-mono text-[11px]"
+              style={{ color: 'var(--text)' }}
+            />
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono text-[11px]" style={{ color: importResult.includes('失败') ? '#f43f5e' : '#10b981' }}>
+                {importResult}
+              </span>
+              <button
+                type="button"
+                disabled={!netboxYaml.trim() || importMut.isPending}
+                onClick={() => importMut.mutate()}
+                className="sw-btn px-4"
+              >
+                {importMut.isPending ? '转换入库中...' : '转换并入库'}
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Category Filter Tabs */}
         <div className="flex flex-wrap gap-1.5 text-xs">

@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, Radio } from 'lucide-react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ArrowLeft, ChevronRight, Radio, X } from 'lucide-react'
 import { api } from '../api/client'
+import type { EventItem, Location } from '../api/types'
 import { EChartsAreaChart } from '../components/telemetry/EChartsAreaChart'
 import { StatusBadge } from '../components/ui/StatusBadge'
 
@@ -24,7 +25,13 @@ export function DashboardPage({
   onOpenAlarms,
   onOpenGovernance,
 }: Props) {
+  const qc = useQueryClient()
   const [showAllRooms, setShowAllRooms] = useState(false)
+  const [cityFilter, setCityFilter] = useState('all')
+  const [roomSnapshot, setRoomSnapshot] = useState<Location | null>(null)
+  const [eventModal, setEventModal] = useState<EventItem | null>(null)
+  const [clusterModalOpen, setClusterModalOpen] = useState(false)
+
   const { data, isLoading } = useQuery({
     queryKey: ['overview'],
     queryFn: api.overviewView,
@@ -39,6 +46,26 @@ export function DashboardPage({
     queryKey: ['monitoring-isp-summaries'],
     queryFn: api.ispSummaries,
     refetchInterval: 15000,
+  })
+  const { data: clusterData } = useQuery({
+    queryKey: ['cluster-status-snapshot'],
+    queryFn: api.clusterStatus,
+    enabled: clusterModalOpen,
+  })
+
+  const ackMut = useMutation({
+    mutationFn: (id: number) => api.ackEvent(id),
+    onSuccess: () => {
+      setEventModal(null)
+      void qc.invalidateQueries({ queryKey: ['overview'] })
+    },
+  })
+  const resolveMut = useMutation({
+    mutationFn: (id: number) => api.resolveEvent(id),
+    onSuccess: () => {
+      setEventModal(null)
+      void qc.invalidateQueries({ queryKey: ['overview'] })
+    },
   })
 
   if (isLoading || !data) {
@@ -55,10 +82,11 @@ export function DashboardPage({
   const uPct = data.total_u > 0 ? Math.round((data.used_u / data.total_u) * 100) : 0
   const powerPct = data.rated_power_kw > 0 ? Math.min(100, Math.round((data.total_power_kw / data.rated_power_kw) * 100)) : 0
 
-  // Sort rooms worst-first (alerts -> temperature -> name)
+  // Sort rooms worst-first & group concisely into compact table rows (saves ~65% vertical space vs 16-card grid)
   const sortedRooms = [...data.rooms].sort((a, b) => (b.alert_count ?? 0) - (a.alert_count ?? 0))
+  const roomCities = Array.from(new Set(sortedRooms.map((r) => r.code.split('-')[1] || '其他')))
+  const filteredRooms = sortedRooms.filter((r) => cityFilter === 'all' || (r.code.split('-')[1] || '其他') === cityFilter)
 
-  // Merge real alerts + ISP ping anomalies cleanly
   const ispAnomalies = (ispData?.items ?? []).filter((s) => s.is_anomaly)
   const allDevs = allDevicesData?.items ?? []
   const upsHosts = allDevs.filter((d) => d.category === 'ups').slice(0, 8)
@@ -68,7 +96,6 @@ export function DashboardPage({
     const paired = String((b.attrs as Record<string, unknown>)?.paired_ups_name || '')
     if (paired) batByHost.set(paired, b)
   }
-
   const hasLiveTemp = telemetryEnabled && data.avg_temp_c > 0
 
   return (
@@ -78,7 +105,7 @@ export function DashboardPage({
         <div className="space-y-0.5">
           <div className="text-sm font-semibold">监控总览 · 基础设施运行与采集态势</div>
           <div className="font-mono text-[11px]" style={{ color: 'var(--text-3)' }}>
-            实时监测设备在线状态、电力负载、动环告警、链路波动与 UPS 备电健康
+            点击机房或告警默认先弹出运行快照卡片；仅点击卡片内明确跳转按钮时切换页面
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -101,7 +128,7 @@ export function DashboardPage({
         </div>
       </div>
 
-      {/* Row 1: 4 Operational Metrics (Zero fake fallbacks when telemetry is off) */}
+      {/* Row 1: 4 Operational Metrics */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
         <div className="dcim-card p-5 flex items-center justify-between gap-4">
           <div>
@@ -193,15 +220,16 @@ export function DashboardPage({
           </div>
         </div>
 
+        {/* Opens Popover Card instead of jumping immediately */}
         <button
-          onClick={onOpenClusterView}
+          onClick={() => setClusterModalOpen(true)}
           className="dcim-card p-5 text-left flex flex-col justify-between cursor-pointer hover:border-[#4a4c52] transition"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium" style={{ color: 'var(--text-2)' }}>
               全网吞吐与集群采集
             </span>
-            <span className="text-[11px] font-mono text-sky-400">{data.total_interfaces} 接口</span>
+            <span className="text-[11px] font-mono text-sky-400">点击看节点卡片</span>
           </div>
           <div className="text-2xl font-semibold tracking-tight tabular-nums mt-1.5">
             {telemetryEnabled ? data.total_throughput_gbps.toFixed(2) : '—'}
@@ -215,84 +243,106 @@ export function DashboardPage({
         </button>
       </div>
 
-      {/* Row 2: Room Status Matrix (8 cols) + Live Events & ISP Feed (4 cols) */}
+      {/* Row 2: Compact High-Density Room Table (8 cols) + Event/ISP Feed (4 cols) */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-        <div className="xl:col-span-8 space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold">各机房运行态势矩阵 ({sortedRooms.length})</h2>
-            {sortedRooms.length > 4 && (
-              <button
-                type="button"
-                onClick={() => setShowAllRooms((v) => !v)}
-                className="sw-btn-ghost py-1 px-2.5 text-xs"
+        <div className="xl:col-span-8 dcim-card p-5 space-y-3 overflow-x-auto">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold">各机房运行压缩清单 ({sortedRooms.length})</h2>
+              <div className="text-[11px] font-mono" style={{ color: 'var(--text-3)' }}>
+                点击行弹出机房运行快照卡片，不直接离开总览页
+              </div>
+            </div>
+            <div className="flex items-center gap-2 text-xs">
+              <select
+                value={cityFilter}
+                onChange={(e) => setCityFilter(e.target.value)}
+                className="dcim-subcard px-2 py-1 text-[11px]"
+                style={{ color: 'var(--text-2)' }}
               >
-                {showAllRooms ? '收起仅看前 4 个 ▴' : `展开全部 ${sortedRooms.length} 个机房 ▾`}
-              </button>
-            )}
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {sortedRooms.slice(0, showAllRooms ? sortedRooms.length : 4).map((rm) => {
-              const temp = rm.avg_temp_c
-              const pwr = rm.total_power_kw
-              const st = (rm.alert_count ?? 0) > 0 ? 'critical' : temp && temp > 27 ? 'warning' : 'online'
-              return (
+                <option value="all">全部区域</option>
+                {roomCities.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+              {filteredRooms.length > 6 && (
                 <button
-                  key={rm.id}
-                  onClick={() => onSelectRoom(rm.id)}
-                  className="dcim-card p-4 text-left transition cursor-pointer hover:border-sky-500/50 group"
+                  type="button"
+                  onClick={() => setShowAllRooms((v) => !v)}
+                  className="sw-btn-ghost py-1 px-2.5 text-xs"
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-mono" style={{ color: 'var(--text-3)' }}>
-                      {rm.code}
-                    </span>
-                    <StatusBadge status={st} label={(rm.alert_count ?? 0) > 0 ? `${rm.alert_count} 告警` : undefined} />
-                  </div>
-                  <div className="text-sm font-semibold mt-1 group-hover:text-sky-400 transition">{rm.name}</div>
-                  <div
-                    className="grid grid-cols-3 gap-2 mt-4 pt-3 border-t text-xs font-mono tabular-nums"
-                    style={{ borderColor: 'var(--border)' }}
-                  >
-                    <div>
-                      <div className="text-[11px]" style={{ color: 'var(--text-3)' }}>
-                        机柜 / 设备
-                      </div>
-                      <div className="mt-0.5">
-                        {rm.rack_count}柜 · {rm.device_count}台
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[11px]" style={{ color: 'var(--text-3)' }}>
-                        环境温度
-                      </div>
-                      <div className={`mt-0.5 ${temp && temp > 27 ? 'text-amber-500' : 'text-emerald-500'}`}>
-                        {temp !== undefined && telemetryEnabled ? `${temp.toFixed(1)}°C` : '—'}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[11px]" style={{ color: 'var(--text-3)' }}>
-                        估算/实测功耗
-                      </div>
-                      <div className="mt-0.5">{pwr !== undefined ? `${pwr.toFixed(1)} kW` : '—'}</div>
-                    </div>
-                  </div>
+                  {showAllRooms ? '收起仅看前 6 行' : `展开全部 ${filteredRooms.length} 行`}
                 </button>
-              )
-            })}
+              )}
+            </div>
           </div>
+
+          <table className="w-full text-xs text-left border-collapse">
+            <thead>
+              <tr className="border-b font-mono" style={{ borderColor: 'var(--border)', color: 'var(--text-3)' }}>
+                <th className="py-2 pr-3">机房编号 / 名称</th>
+                <th className="py-2 pr-3">规模</th>
+                <th className="py-2 pr-3">环境温度</th>
+                <th className="py-2 pr-3">负荷估算</th>
+                <th className="py-2 pr-3">告警态</th>
+                <th className="py-2 text-right">快捷</th>
+              </tr>
+            </thead>
+            <tbody className="font-mono tabular-nums">
+              {filteredRooms.slice(0, showAllRooms ? filteredRooms.length : 6).map((rm, idx) => {
+                const temp = rm.avg_temp_c
+                const pwr = rm.total_power_kw
+                const st = (rm.alert_count ?? 0) > 0 ? 'critical' : temp && temp > 27 ? 'warning' : 'online'
+                return (
+                  <tr
+                    key={rm.id}
+                    onClick={() => setRoomSnapshot(rm)}
+                    className="cursor-pointer hover:opacity-90"
+                    style={{ background: idx % 2 === 0 ? 'rgba(255,255,255,0.015)' : 'rgba(255,255,255,0.035)' }}
+                  >
+                    <td className="py-2 px-2 font-sans">
+                      <span className="font-semibold">{rm.name}</span>
+                      <span className="ml-2 font-mono text-[11px]" style={{ color: 'var(--text-3)' }}>
+                        {rm.code}
+                      </span>
+                    </td>
+                    <td className="py-2 pr-3 text-[11px]">
+                      {rm.rack_count}柜 · {rm.device_count}台
+                    </td>
+                    <td className={`py-2 pr-3 text-[11px] ${temp && temp > 27 ? 'text-amber-500' : 'text-emerald-500'}`}>
+                      {temp !== undefined && telemetryEnabled ? `${temp.toFixed(1)}°C` : '—'}
+                    </td>
+                    <td className="py-2 pr-3 text-[11px]">{pwr !== undefined ? `${pwr.toFixed(1)} kW` : '—'}</td>
+                    <td className="py-2 pr-3">
+                      <StatusBadge status={st} label={(rm.alert_count ?? 0) > 0 ? `${rm.alert_count} 告警` : undefined} />
+                    </td>
+                    <td className="py-2 pr-2 text-right">
+                      <ChevronRight size={13} className="inline" style={{ color: 'var(--text-3)' }} />
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
         </div>
 
         <div className="xl:col-span-4 dcim-card p-5 flex flex-col justify-between gap-3">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold">实时告警与链路波动流</h2>
             <button onClick={onOpenAlarms} className="text-xs cursor-pointer hover:underline text-sky-400">
-              全部 ({data.active_alerts}) →
+              全部告警 →
             </button>
           </div>
           <div className="space-y-2 overflow-y-auto max-h-[290px] text-xs">
             {ispAnomalies.slice(0, 3).map((isp) => (
               <button
                 key={`isp-${isp.id}`}
-                onClick={() => onSelectRoom(isp.location_id)}
+                onClick={() => {
+                  const hit = sortedRooms.find((r) => r.id === isp.location_id)
+                  if (hit) setRoomSnapshot(hit)
+                }}
                 className="w-full dcim-subcard p-2.5 text-left cursor-pointer hover:border-sky-500/40 transition space-y-1"
               >
                 <div className="flex items-center justify-between gap-2">
@@ -309,7 +359,7 @@ export function DashboardPage({
             {data.recent_events.slice(0, 6).map((ev) => (
               <button
                 key={ev.id}
-                onClick={() => (ev.device_id ? onOpenDevice(ev.device_id) : onOpenAlarms())}
+                onClick={() => setEventModal(ev)}
                 className="w-full dcim-subcard p-2.5 text-left cursor-pointer hover:border-sky-500/40 transition space-y-1"
               >
                 <div className="flex items-center justify-between gap-2">
@@ -357,7 +407,7 @@ export function DashboardPage({
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold">UPS 主机与电池健康矩阵</h2>
             <span className="text-[11px] font-mono" style={{ color: 'var(--text-3)' }}>
-              点击任意主机直达参数编辑
+              点击主机弹出设备编辑卡片
             </span>
           </div>
           <table className="w-full text-xs text-left border-collapse">
@@ -399,17 +449,128 @@ export function DashboardPage({
                   </tr>
                 )
               })}
-              {upsHosts.length === 0 && (
-                <tr>
-                  <td colSpan={4} className="py-6 text-center" style={{ color: 'var(--text-3)' }}>
-                    暂无已登记 UPS 设备
-                  </td>
-                </tr>
-              )}
             </tbody>
           </table>
         </div>
       </div>
+
+      {/* Modal 1: Room Runtime Snapshot (Pop-up card instead of jumping away) */}
+      {roomSnapshot && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={() => setRoomSnapshot(null)}>
+          <div className="dcim-card p-5 w-full max-w-md space-y-4 text-xs" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-sm font-semibold">{roomSnapshot.name}</div>
+                <div className="font-mono text-[11px]" style={{ color: 'var(--text-3)' }}>
+                  {roomSnapshot.code}
+                </div>
+              </div>
+              <button onClick={() => setRoomSnapshot(null)} className="sw-btn-ghost p-1"><X size={14} /></button>
+            </div>
+            <div className="grid grid-cols-3 gap-2 font-mono">
+              <div className="dcim-subcard p-2.5">
+                <div style={{ color: 'var(--text-3)' }}>机柜/设备</div>
+                <div className="mt-1 font-semibold">{roomSnapshot.rack_count}柜 · {roomSnapshot.device_count}台</div>
+              </div>
+              <div className="dcim-subcard p-2.5">
+                <div style={{ color: 'var(--text-3)' }}>功耗</div>
+                <div className="mt-1 font-semibold">{roomSnapshot.total_power_kw?.toFixed(1) ?? '—'} kW</div>
+              </div>
+              <div className="dcim-subcard p-2.5">
+                <div style={{ color: 'var(--text-3)' }}>未闭环告警</div>
+                <div className={`mt-1 font-semibold ${(roomSnapshot.alert_count ?? 0) > 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                  {roomSnapshot.alert_count ?? 0} 起
+                </div>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button onClick={() => setRoomSnapshot(null)} className="sw-btn-ghost">关闭</button>
+              <button
+                onClick={() => {
+                  const id = roomSnapshot.id
+                  setRoomSnapshot(null)
+                  onSelectRoom(id)
+                }}
+                className="sw-btn"
+              >
+                进入机房平面图 →
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal 2: Event Snapshot Popover */}
+      {eventModal && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={() => setEventModal(null)}>
+          <div className="dcim-card p-5 w-full max-w-md space-y-3 text-xs" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <StatusBadge status={eventModal.severity === 'critical' ? 'critical' : 'warning'} label={eventModal.event_type} />
+              <button onClick={() => setEventModal(null)} className="sw-btn-ghost p-1"><X size={14} /></button>
+            </div>
+            <div className="text-sm font-semibold">{eventModal.summary}</div>
+            <div className="font-mono text-[11px]" style={{ color: 'var(--text-3)' }}>
+              设备: {eventModal.device_name || '系统级'} · 发生时间: {new Date(eventModal.occurred_at).toLocaleString()}
+            </div>
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              {!eventModal.acked_at && (
+                <button disabled={ackMut.isPending} onClick={() => ackMut.mutate(eventModal.id)} className="sw-btn-ghost">
+                  确认知悉
+                </button>
+              )}
+              {!eventModal.resolved_at && (
+                <button disabled={resolveMut.isPending} onClick={() => resolveMut.mutate(eventModal.id)} className="sw-btn border-emerald-500/45 text-emerald-400">
+                  标记恢复
+                </button>
+              )}
+              {eventModal.device_id && (
+                <button
+                  onClick={() => {
+                    const did = eventModal.device_id!
+                    setEventModal(null)
+                    onOpenDevice(did)
+                  }}
+                  className="sw-btn"
+                >
+                  打开设备卡片 →
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal 3: Cluster & Collector Snapshot Popover */}
+      {clusterModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={() => setClusterModalOpen(false)}>
+          <div className="dcim-card p-5 w-full max-w-lg space-y-3 text-xs" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <div className="text-sm font-semibold">集群节点与采集器状态卡片</div>
+              <button onClick={() => setClusterModalOpen(false)} className="sw-btn-ghost p-1"><X size={14} /></button>
+            </div>
+            <div className="space-y-2 font-mono">
+              {(clusterData?.nodes ?? []).map((n) => (
+                <div key={n.node_id} className="dcim-subcard px-3 py-2 flex items-center justify-between">
+                  <span>{n.node_id} ({n.role})</span>
+                  <StatusBadge status={n.status === 'healthy' ? 'online' : 'critical'} label={n.status} />
+                </div>
+              ))}
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button onClick={() => setClusterModalOpen(false)} className="sw-btn-ghost">关闭</button>
+              <button
+                onClick={() => {
+                  setClusterModalOpen(false)
+                  onOpenClusterView()
+                }}
+                className="sw-btn"
+              >
+                前往节点与互检页 →
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

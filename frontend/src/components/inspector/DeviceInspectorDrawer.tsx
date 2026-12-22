@@ -660,6 +660,32 @@ export function DeviceInspectorDrawer({
                       <option value="room">机房独立安装 (room)</option>
                     </select>
                   </label>
+                  <label className="space-y-1">
+                    <span className="flex items-center justify-between gap-1" style={{ color: 'var(--text-3)' }}>
+                      <span>维保到期日</span>
+                      {typeof editAttrs.warranty_expire === 'string' && editAttrs.warranty_expire && (
+                        <span
+                          className={`font-mono text-[10px] ${
+                            new Date(editAttrs.warranty_expire).getTime() < Date.now()
+                              ? 'text-rose-400'
+                              : new Date(editAttrs.warranty_expire).getTime() - Date.now() < 60 * 86400 * 1000
+                                ? 'text-amber-400'
+                                : 'text-emerald-400'
+                          }`}
+                        >
+                          {new Date(editAttrs.warranty_expire).getTime() < Date.now() ? '已过保' : '在保'}
+                        </span>
+                      )}
+                    </span>
+                    <input
+                      type="date"
+                      disabled={!canEdit}
+                      value={typeof editAttrs.warranty_expire === 'string' ? editAttrs.warranty_expire : ''}
+                      onChange={(e) => setEditAttrs((prev) => ({ ...prev, warranty_expire: e.target.value }))}
+                      className="w-full dcim-subcard px-2.5 py-2 font-mono disabled:opacity-65"
+                      style={{ color: 'var(--text)' }}
+                    />
+                  </label>
                 </div>
               </div>
 
