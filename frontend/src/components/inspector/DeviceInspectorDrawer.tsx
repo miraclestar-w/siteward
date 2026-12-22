@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowRight, Check, ChevronLeft, ChevronRight, Copy, Layers, MapPin, Network, Plus, X } from 'lucide-react'
+import { ArrowRight, Check, ChevronLeft, ChevronRight, Copy, Layers, MapPin, Network, Pencil, Plus, X } from 'lucide-react'
 import { api, formatBps } from '../../api/client'
 import type { InterfaceItem, JSONMap } from '../../api/types'
 import { DeviceCategoryIcon, categoryMeta } from '../rack/DeviceCategoryIcon'
@@ -11,6 +11,7 @@ import { StatusBadge } from '../ui/StatusBadge'
 interface Props {
   deviceId: string
   selectedPortId: string
+  initialTab?: 'ports' | 'overview'
   isDark: boolean
   canEdit: boolean
   telemetryEnabled?: boolean
@@ -23,6 +24,7 @@ interface Props {
 export function DeviceInspectorDrawer({
   deviceId,
   selectedPortId,
+  initialTab,
   isDark,
   canEdit,
   telemetryEnabled = false,
@@ -142,13 +144,15 @@ export function DeviceInspectorDrawer({
       setEditAttrs({ ...(dev.attrs || {}) })
       setConfirmDelete(false)
       setSaveMsg('')
-      if ((dev.interfaces?.length ?? 0) > 0 && dev.category === 'switch') {
+      if (initialTab) {
+        setTab(initialTab)
+      } else if ((dev.interfaces?.length ?? 0) > 0 && dev.category === 'switch') {
         setTab('ports')
       } else {
         setTab('overview')
       }
     }
-  }, [dev])
+  }, [dev, initialTab])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -342,6 +346,17 @@ export function DeviceInspectorDrawer({
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
+              {dev && canEdit && tab !== 'overview' && (
+                <button
+                  type="button"
+                  onClick={() => setTab('overview')}
+                  className="sw-btn py-1 px-2.5 inline-flex items-center gap-1"
+                  title="切换到设备编辑表单"
+                >
+                  <Pencil size={12} />
+                  <span>编辑参数</span>
+                </button>
+              )}
               {dev && (
                 <button
                   onClick={() => {
@@ -517,11 +532,30 @@ export function DeviceInspectorDrawer({
               )}
 
               <div className="dcim-card p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold">核心台账与机柜槽位</span>
-                  <span className="text-[11px] font-mono" style={{ color: 'var(--text-3)' }}>
-                    v{dev.version}
-                  </span>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold">核心台账与机柜槽位</span>
+                    <span className="text-[11px] font-mono" style={{ color: 'var(--text-3)' }}>
+                      v{dev.version}
+                    </span>
+                  </div>
+                  {canEdit && (
+                    <div className="flex items-center gap-2">
+                      {saveMsg && (
+                        <span className="text-[11px]" style={{ color: saveMsg.includes('失败') ? '#f43f5e' : '#10b981' }}>
+                          {saveMsg}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        disabled={patchMut.isPending}
+                        onClick={() => patchMut.mutate()}
+                        className="sw-btn py-1 px-2.5"
+                      >
+                        {patchMut.isPending ? '保存中...' : '保存修改'}
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">

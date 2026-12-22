@@ -1,0 +1,24 @@
+slug: cisco-isr4431-router
+category: router
+vendor: Cisco
+model: ISR 4431 Enterprise Router
+u_size: 1
+is_full_depth: true
+rated_power_w: 250
+front_image_url: /catalog/assets/router-1u.svg
+specs:
+  throughput_gbps: 4
+  ports_summary: "4x GE RJ45/SFP + 3x NIM + 2x SM-X"
+  oxidized_model: iosxe
+  sys_object_id_prefix: ".1.3.6.1.4.1.9.1.2130"
+port_layout:
+  - { group: "GE WAN", prefix: "GigabitEthernet0/0/", start: 0, count: 4, rows: 1, port_category: ethernet, speed_mbps: 1000 }
+collect_template:
+  primary_protocol: snmp
+  fallback_profile: generic-rfc-switch
+  poll_interval_sec: 15
+custom_schema:
+  type: object
+  properties:
+    sdwan_role: { type: string, title: "SD-WAN 角色" }
+    wan_circuits: { type: string, title: "接入专线编码" }

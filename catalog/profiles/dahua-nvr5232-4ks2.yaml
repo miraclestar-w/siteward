@@ -1,0 +1,22 @@
+slug: dahua-nvr5232-4ks2
+category: nvr
+vendor: Dahua
+model: NVR5232-4KS2 (2U 32路录像机)
+u_size: 2
+is_full_depth: true
+rated_power_w: 75
+front_image_url: /catalog/assets/nvr-2u.svg
+specs:
+  channels: 32
+  bays: "2x SATA (RAID1 镜像/单盘 16TB)"
+  bandwidth_mbps: 320
+port_layout:
+  - { group: "Gigabit LAN", prefix: "eth", start: 1, count: 2, rows: 1, port_category: ethernet, speed_mbps: 1000 }
+collect_template:
+  primary_protocol: snmp
+  poll_interval_sec: 30
+custom_schema:
+  type: object
+  properties:
+    retention_days: { type: number, title: "录像合规天数" }
+    active_channels: { type: number, title: "在线通道数量" }

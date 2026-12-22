@@ -1,5 +1,6 @@
 import { useRef } from 'react'
 import type { Device, Rack, RoomPowerFeed } from '../../api/types'
+import { ZoomableCanvasFrame } from './ZoomableCanvasFrame'
 
 interface Props {
   roomName: string
@@ -88,25 +89,25 @@ export function PowerRoutingMap({
   }
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-center justify-between gap-2 text-xs">
-        <span className="font-mono" style={{ color: 'var(--text-3)' }}>
-          点击节点可定位对应 UPS / 电池柜 / 配电 / 负载详情
-        </span>
+    <ZoomableCanvasFrame
+      title={`供电路线图 · ${roomName}`}
+      subtitle="市电 A/B → ATS → UPS主机与电池 → 列头柜 → 机柜 PDU → IT负载"
+      actions={
         <button
           type="button"
           onClick={handleExportSVG}
-          className="dcim-btn-secondary px-2.5 py-1 text-xs cursor-pointer"
+          className="sw-btn-ghost py-1 px-2 text-xs"
         >
           导出路线 SVG
         </button>
-      </div>
+      }
+    >
       <svg
         ref={svgRef}
         xmlns="http://www.w3.org/2000/svg"
         viewBox="0 0 680 410"
-        className="w-full border select-none"
-        style={{ background: '#090b0f', borderColor: 'var(--border)' }}
+        className="w-full select-none block"
+        style={{ background: '#090b0f' }}
         role="img"
         aria-label={`${roomName} 机房供电路线图`}
       >
@@ -335,6 +336,6 @@ export function PowerRoutingMap({
           <text x="314" y="3">伪双路/同源风险 (点击任意节点查看详情)</text>
         </g>
       </svg>
-    </div>
+    </ZoomableCanvasFrame>
   )
 }

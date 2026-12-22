@@ -1,0 +1,24 @@
+slug: cisco-fpr2130-ngfw
+category: firewall
+vendor: Cisco
+model: Firepower 2130 NGFW
+u_size: 1
+is_full_depth: true
+rated_power_w: 220
+front_image_url: /catalog/assets/firewall-ngfw.svg
+specs:
+  throughput_gbps: 5
+  ports_summary: "12x GE + 4x 10GE SFP+"
+  oxidized_model: ftd
+  sys_object_id_prefix: ".1.3.6.1.4.1.9.1.2422"
+port_layout:
+  - { group: "GE Data", prefix: "Ethernet1/", start: 1, count: 12, rows: 1, port_category: ethernet, speed_mbps: 1000 }
+  - { group: "10GE SFP+", prefix: "Ethernet1/", start: 13, count: 4, rows: 1, port_category: sfp_plus, speed_mbps: 10000 }
+collect_template:
+  primary_protocol: snmp
+  fallback_profile: generic-rfc-switch
+  poll_interval_sec: 15
+custom_schema:
+  type: object
+  properties:
+    ha_pair: { type: string, title: "高可用对端" }

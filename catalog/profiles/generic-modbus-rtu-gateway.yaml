@@ -1,0 +1,22 @@
+slug: generic-modbus-rtu-gateway
+category: gateway
+vendor: Generic
+model: 边缘动环串口/Modbus 协议网关
+u_size: 1
+is_full_depth: false
+rated_power_w: 12
+front_image_url: /catalog/assets/access-controller.svg
+specs:
+  interfaces: "4x RS485 隔离串口 + 2x GE + MQTT/HTTP"
+  protocols: "Modbus RTU -> TCP / MQTT / SNMP"
+port_layout:
+  - { group: "RS485 Bus", prefix: "COM-", start: 1, count: 4, rows: 1, port_category: sensor_io, speed_mbps: 0 }
+  - { group: "Uplink GE", prefix: "ETH-", start: 1, count: 2, rows: 1, port_category: ethernet, speed_mbps: 1000 }
+collect_template:
+  primary_protocol: modbus_tcp
+  supported_protocols: ["modbus_tcp", "mqtt", "snmp"]
+  poll_interval_sec: 10
+custom_schema:
+  type: object
+  properties:
+    downstream_devices: { type: string, title: "挂载串口仪表数量" }

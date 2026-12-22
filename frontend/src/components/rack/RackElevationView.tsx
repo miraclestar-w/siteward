@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowDown, ArrowUp, GripVertical, PackageMinus, Plus, Redo2, SlidersHorizontal, Trash2, Undo2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, GripVertical, PackageMinus, Pencil, Plus, Redo2, SlidersHorizontal, Trash2, Undo2 } from 'lucide-react'
 import type { Device, Rack } from '../../api/types'
 import { DeviceCategoryIcon, categoryMeta } from './DeviceCategoryIcon'
 import { StatusBadge } from '../ui/StatusBadge'
@@ -40,7 +40,7 @@ interface Props {
   onUnrackDevice: (dev: Device) => void
   onSaveRackMeta: (rackId: string, before: RackMetaSnapshot, after: RackMetaSnapshot) => void
   onDeleteRack: (rackId: string) => void
-  onOpenDevice: (deviceId: string) => void
+  onOpenDevice: (deviceId: string, initialTab?: 'ports' | 'overview') => void
   onQuickMountU?: (uPos: number) => void
 }
 
@@ -648,14 +648,30 @@ export function RackElevationView({
                       </button>
                       <button
                         type="button"
-                        onClick={() => onOpenDevice(dev.id)}
-                        className="sw-btn-ghost py-0.5 px-2 text-[11px]"
+                        onClick={() => onOpenDevice(dev.id, 'overview')}
+                        className="sw-btn-ghost py-0.5 px-2 text-[11px] inline-flex items-center gap-1"
+                        title="直接编辑此设备参数"
                       >
-                        详情
+                        <Pencil size={10} />
+                        <span>编辑</span>
                       </button>
                     </div>
                   ) : (
-                    <div className="shrink-0">
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {canEdit && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            onOpenDevice(dev.id, 'overview')
+                          }}
+                          title="编辑此设备"
+                          className="sw-btn-ghost py-0.5 px-1.5 text-[11px] inline-flex items-center gap-1 opacity-75 hover:opacity-100"
+                        >
+                          <Pencil size={10} />
+                          <span>编辑</span>
+                        </button>
+                      )}
                       <StatusBadge status={dev.status} pulse={dev.status === 'critical'} />
                     </div>
                   )}

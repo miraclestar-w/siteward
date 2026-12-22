@@ -1,0 +1,23 @@
+slug: hillstone-sg6000-e3960
+category: firewall
+vendor: Hillstone
+model: SG-6000-E3960 下一代防火墙
+u_size: 1
+is_full_depth: true
+rated_power_w: 160
+front_image_url: /catalog/assets/firewall-ngfw.svg
+specs:
+  throughput_gbps: 20
+  ports_summary: "8x GE + 4x 10GE SFP+"
+  oxidized_model: stoneos
+port_layout:
+  - { group: "GE Ports", prefix: "ethernet0/", start: 0, count: 8, rows: 1, port_category: ethernet, speed_mbps: 1000 }
+  - { group: "10GE WAN", prefix: "ethernet0/", start: 8, count: 4, rows: 1, port_category: sfp_plus, speed_mbps: 10000 }
+collect_template:
+  primary_protocol: snmp
+  fallback_profile: generic-rfc-switch
+  poll_interval_sec: 15
+custom_schema:
+  type: object
+  properties:
+    ha_group: { type: string, title: "HA 主备组" }

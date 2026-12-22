@@ -1,0 +1,24 @@
+slug: h3c-uniserver-r4900-g5
+category: server
+vendor: H3C
+model: UniServer R4900 G5 2U 机架服务器
+u_size: 2
+is_full_depth: true
+rated_power_w: 750
+front_image_url: /catalog/assets/server-2u.svg
+specs:
+  cpu: "2x Intel Xeon Scalable Gen3"
+  bmc_protocol: "HDM / Redfish + IPMI"
+  ports_summary: "2x 10GE SFP+ + 2x GE + HDM"
+port_layout:
+  - { group: "10GE NIC", prefix: "eth", start: 0, count: 2, rows: 1, port_category: sfp_plus, speed_mbps: 10000 }
+  - { group: "HDM OOB", prefix: "hdm", start: 0, count: 1, rows: 1, port_category: mgmt, speed_mbps: 1000 }
+collect_template:
+  primary_protocol: redfish
+  fallback_profile: generic-redfish-server
+  poll_interval_sec: 30
+custom_schema:
+  type: object
+  properties:
+    hdm_ip: { type: string, title: "HDM 带外地址" }
+    workload: { type: string, title: "承载业务" }

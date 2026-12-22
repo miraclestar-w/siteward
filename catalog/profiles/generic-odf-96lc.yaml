@@ -1,0 +1,22 @@
+slug: generic-odf-96lc
+category: odf
+vendor: Generic
+model: ODF-96LC 2U 高密度汇聚配线箱
+u_size: 2
+is_full_depth: false
+rated_power_w: 0
+front_image_url: /catalog/assets/odf-panel.svg
+specs:
+  capacity: "96芯 LC/APC-UPC 模块化配线架"
+  fiber_mode: "OS2 / OM4 混合高密度"
+port_layout:
+  - { group: "LC Core A", prefix: "LC-A-", start: 1, count: 16, rows: 2, port_category: sfp, speed_mbps: 10000 }
+  - { group: "LC Core B", prefix: "LC-B-", start: 1, count: 16, rows: 2, port_category: sfp, speed_mbps: 10000 }
+collect_template:
+  primary_protocol: manual
+  poll_interval_sec: 300
+custom_schema:
+  type: object
+  properties:
+    trunk_cable: { type: string, title: "主干多芯光缆号" }
+    used_cores: { type: number, title: "已用芯数" }

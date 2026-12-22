@@ -39,7 +39,7 @@ interface Props {
   onSelectRoom: (roomId: string) => void
   onSelectRack: (rackId: string) => void
   onSelectLayer: (layer: FloorLayer) => void
-  onOpenDevice: (deviceId: string) => void
+  onOpenDevice: (deviceId: string, initialTab?: 'ports' | 'overview') => void
 }
 
 function collectBuildings(nodes: Location[]): Location[] {
@@ -882,7 +882,7 @@ export function RacksPage({
               onUnrackDevice={(d) => void handleUnrackDevice(d)}
               onSaveRackMeta={(rId, bef, aft) => void handleSaveRackMeta(rId, bef, aft)}
               onDeleteRack={(rId) => deleteRackMut.mutate(rId)}
-              onOpenDevice={onOpenDevice}
+              onOpenDevice={(did, initTab) => onOpenDevice(did, initTab)}
               onQuickMountU={(uPos) => {
                 setDvRackId(activeRack.id)
                 setDvUPos(uPos)

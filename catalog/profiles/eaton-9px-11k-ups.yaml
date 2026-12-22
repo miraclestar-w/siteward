@@ -1,0 +1,23 @@
+slug: eaton-9px-11k-ups
+category: ups
+vendor: Eaton
+model: 9PX 11000i RT3U (11kVA)
+u_size: 3
+is_full_depth: true
+rated_power_w: 10000
+front_image_url: /catalog/assets/ups-rack.svg
+specs:
+  capacity_va: 11000
+  efficiency_pct: 95
+  protocols: "Network-M2 (SNMP/HTTP) + Modbus"
+port_layout:
+  - { group: "Network-M2", prefix: "Mgmt-", start: 1, count: 1, rows: 1, port_category: mgmt, speed_mbps: 1000 }
+collect_template:
+  primary_protocol: snmp
+  fallback_profile: generic-rfc1628-ups
+  poll_interval_sec: 10
+custom_schema:
+  type: object
+  properties:
+    paired_battery_name: { type: string, title: "配对 EBM 电池柜" }
+    bypass_mode: { type: string, title: "旁路工作模式" }

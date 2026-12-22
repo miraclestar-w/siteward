@@ -1,0 +1,24 @@
+slug: ruijie-rg-s2910-48gt4xs
+category: switch
+vendor: Ruijie
+model: RG-S2910-48GT4XS-E
+u_size: 1
+is_full_depth: false
+rated_power_w: 58
+front_image_url: /catalog/assets/huawei-switch-48t4x.svg
+specs:
+  switching_capacity_gbps: 336
+  ports_summary: "48x GE + 4x 10GE SFP+"
+  oxidized_model: rgos
+  sys_object_id_prefix: ".1.3.6.1.4.1.4881"
+port_layout:
+  - { group: "GE Access", prefix: "GigabitEthernet 0/", start: 1, count: 48, rows: 2, port_category: ethernet, speed_mbps: 1000 }
+  - { group: "10GE Uplinks", prefix: "TenGigabitEthernet 0/", start: 49, count: 4, rows: 1, port_category: sfp_plus, speed_mbps: 10000 }
+collect_template:
+  primary_protocol: snmp
+  fallback_profile: generic-rfc-switch
+  poll_interval_sec: 15
+custom_schema:
+  type: object
+  properties:
+    role: { type: string, title: "接入区域" }

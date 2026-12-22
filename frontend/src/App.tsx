@@ -173,7 +173,8 @@ export function App() {
     return Number.isFinite(raw) ? raw : 15
   })
   const [treeOpen, setTreeOpen] = useState(() => (typeof window === 'undefined' ? true : window.innerWidth >= 768))
-  const [roomsExpanded, setRoomsExpanded] = useState(true)
+  const [roomsExpanded, setRoomsExpanded] = useState(false)
+  const [inspectorInitialTab, setInspectorInitialTab] = useState<'ports' | 'overview' | undefined>(undefined)
   const [expandedLocIds, setExpandedLocIds] = useState<Set<string>>(() => new Set())
   const treeInitedRef = useRef(false)
   const [cmdOpen, setCmdOpen] = useState(false)
@@ -696,10 +697,15 @@ export function App() {
             {state.page === 'monitoring' && (
               <DashboardPage
                 isDark={isDark}
+                telemetryEnabled={telemetryEnabled}
                 onSelectRoom={(rid) => navigate({ page: 'room', roomId: rid, rackId: '' })}
-                onOpenDevice={(did) => navigate({ deviceId: did, portId: '' })}
+                onOpenDevice={(did, tab) => {
+                  setInspectorInitialTab(tab)
+                  navigate({ deviceId: did, portId: '' })
+                }}
                 onOpenClusterView={() => navigate({ page: 'system' })}
                 onOpenAlarms={() => navigate({ page: 'alarms' })}
+                onOpenGovernance={() => navigate({ page: 'governance' })}
               />
             )}
             {state.page === 'room' && (
@@ -711,7 +717,10 @@ export function App() {
                 onSelectRoom={(rid) => navigate({ page: 'room', roomId: rid, rackId: '' })}
                 onSelectRack={(rkId) => navigate({ rackId: rkId }, true)}
                 onSelectLayer={(layer) => navigate({ layer }, true)}
-                onOpenDevice={(did) => navigate({ deviceId: did, portId: '' })}
+                onOpenDevice={(did, tab) => {
+                  setInspectorInitialTab(tab)
+                  navigate({ deviceId: did, portId: '' })
+                }}
               />
             )}
             {state.page === 'alarms' && (
@@ -741,12 +750,19 @@ export function App() {
           <DeviceInspectorDrawer
             deviceId={state.deviceId}
             selectedPortId={state.portId}
+            initialTab={inspectorInitialTab}
             isDark={isDark}
             canEdit={canWrite}
             telemetryEnabled={telemetryEnabled}
-            onSelectDevice={(did, pid) => navigate({ deviceId: did, portId: pid || '' })}
+            onSelectDevice={(did, pid) => {
+              setInspectorInitialTab(undefined)
+              navigate({ deviceId: did, portId: pid || '' })
+            }}
             onSelectPort={(pid) => navigate({ portId: pid }, true)}
-            onClose={() => navigate({ deviceId: '', portId: '' })}
+            onClose={() => {
+              setInspectorInitialTab(undefined)
+              navigate({ deviceId: '', portId: '' })
+            }}
             onLocateRoom={(rid, rkId) => navigate({ page: 'room', roomId: rid, rackId: rkId || '' })}
           />
         </Suspense>

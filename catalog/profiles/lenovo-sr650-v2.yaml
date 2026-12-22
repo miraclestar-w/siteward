@@ -1,0 +1,24 @@
+slug: lenovo-sr650-v2
+category: server
+vendor: Lenovo
+model: ThinkSystem SR650 V2
+u_size: 2
+is_full_depth: true
+rated_power_w: 800
+front_image_url: /catalog/assets/server-2u.svg
+specs:
+  cpu: "2x Intel Xeon 3rd Gen"
+  bmc_protocol: "XClarity Controller (Redfish)"
+  ports_summary: "4x 10GE + XCC OOB"
+port_layout:
+  - { group: "10GE LOM", prefix: "nic", start: 1, count: 4, rows: 1, port_category: sfp_plus, speed_mbps: 10000 }
+  - { group: "XCC OOB", prefix: "xcc", start: 0, count: 1, rows: 1, port_category: mgmt, speed_mbps: 1000 }
+collect_template:
+  primary_protocol: redfish
+  fallback_profile: generic-redfish-server
+  poll_interval_sec: 30
+custom_schema:
+  type: object
+  properties:
+    xcc_ip: { type: string, title: "XCC 管理口 IP" }
+    rack_power_redundancy: { type: string, title: "电源冗余模式" }

@@ -1,0 +1,22 @@
+slug: zkteco-inbio460-access
+category: access_control
+vendor: ZKTeco
+model: inBio460 生物识别四门控制器
+u_size: 1
+is_full_depth: false
+rated_power_w: 18
+front_image_url: /catalog/assets/access-controller.svg
+specs:
+  doors_capacity: 4
+  verification: "IC卡 + 指纹 + 门磁反馈"
+port_layout:
+  - { group: "Door Relays", prefix: "Door-", start: 1, count: 4, rows: 1, port_category: sensor_io, speed_mbps: 0 }
+  - { group: "Ethernet", prefix: "ETH-", start: 1, count: 1, rows: 1, port_category: ethernet, speed_mbps: 100 }
+collect_template:
+  primary_protocol: http_api
+  poll_interval_sec: 15
+custom_schema:
+  type: object
+  properties:
+    door_zone: { type: string, title: "管控出入口" }
+    log_retention_days: { type: number, title: "刷卡审计留存(天)" }

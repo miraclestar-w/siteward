@@ -1,0 +1,22 @@
+slug: uniview-ipc2324-camera
+category: camera
+vendor: Uniview
+model: IPC2324SE-DF40KM 4MP 红外筒机
+u_size: 0
+is_full_depth: false
+rated_power_w: 9
+front_image_url: /catalog/assets/cctv-camera.svg
+specs:
+  resolution: "2560x1440 @30fps"
+  poe: "IEEE 802.3af"
+  protocols: "ONVIF / RTSP / GB28181"
+port_layout:
+  - { group: "PoE", prefix: "ETH-", start: 1, count: 1, rows: 1, port_category: ethernet, speed_mbps: 100 }
+collect_template:
+  primary_protocol: http_api
+  poll_interval_sec: 30
+custom_schema:
+  type: object
+  properties:
+    watch_zone: { type: string, title: "监控通道覆盖点位" }
+    record_status: { type: string, title: "录像状态" }

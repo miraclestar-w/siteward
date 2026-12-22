@@ -1,0 +1,23 @@
+slug: santak-c10ks-ups
+category: ups
+vendor: Santak
+model: Castle 城堡 C10KS (10kVA)
+u_size: 3
+is_full_depth: true
+rated_power_w: 9000
+front_image_url: /catalog/assets/ups-rack.svg
+specs:
+  capacity_va: 10000
+  topology: "双变换在线式"
+  protocols: "SNMP WebPower + Modbus"
+port_layout:
+  - { group: "SNMP/RS232", prefix: "Mgmt-", start: 1, count: 1, rows: 1, port_category: mgmt, speed_mbps: 100 }
+collect_template:
+  primary_protocol: snmp
+  fallback_profile: generic-rfc1628-ups
+  poll_interval_sec: 10
+custom_schema:
+  type: object
+  properties:
+    paired_battery_name: { type: string, title: "外接电池组名称" }
+    autonomy_min: { type: number, title: "满载后备时长(分钟)" }

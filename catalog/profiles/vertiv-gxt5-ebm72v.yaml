@@ -1,0 +1,23 @@
+slug: vertiv-gxt5-ebm72v
+category: ups_battery
+vendor: Vertiv
+model: Liebert GXT5-EBC72VRT2U 电池柜
+u_size: 2
+is_full_depth: true
+rated_power_w: 0
+front_image_url: /catalog/assets/ups-battery.svg
+specs:
+  dc_voltage_v: 72
+  cells: "12x 12V 9Ah VRLA"
+  hotswap: "支持带电热插拔替换"
+port_layout:
+  - { group: "DC Anderson", prefix: "DC-Link-", start: 1, count: 2, rows: 1, port_category: power_out, speed_mbps: 0 }
+collect_template:
+  primary_protocol: manual
+  poll_interval_sec: 60
+custom_schema:
+  type: object
+  properties:
+    paired_ups_name: { type: string, title: "归属 UPS 主机" }
+    battery_soh_pct: { type: number, title: "电池健康度 SOH(%)" }
+    install_date: { type: string, title: "投运安装日期" }

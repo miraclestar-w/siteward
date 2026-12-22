@@ -1,0 +1,21 @@
+slug: generic-odf-24lc
+category: odf
+vendor: Generic
+model: ODF-24LC 1U 24芯壁挂/机架配线架
+u_size: 1
+is_full_depth: false
+rated_power_w: 0
+front_image_url: /catalog/assets/odf-panel.svg
+specs:
+  capacity: "24芯 LC/UPC 双工光纤熔接单元"
+  fiber_mode: "OS2 单模"
+port_layout:
+  - { group: "LC Ports", prefix: "LC-", start: 1, count: 12, rows: 1, port_category: sfp, speed_mbps: 10000 }
+collect_template:
+  primary_protocol: manual
+  poll_interval_sec: 300
+custom_schema:
+  type: object
+  properties:
+    trunk_cable: { type: string, title: "光缆编号" }
+    destination: { type: string, title: "对端引接方向" }

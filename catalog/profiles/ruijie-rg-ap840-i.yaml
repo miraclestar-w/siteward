@@ -1,0 +1,22 @@
+slug: ruijie-rg-ap840-i
+category: ap
+vendor: Ruijie
+model: RG-AP840-I (Wi-Fi 6 双频高密 AP)
+u_size: 0
+is_full_depth: false
+rated_power_w: 25
+front_image_url: /catalog/assets/wifi-ap.svg
+specs:
+  wifi_standard: "802.11ax (Wi-Fi 6)"
+  max_rate_gbps: 5.37
+  uplink: "1x 5GE + 1x GE PoE++"
+port_layout:
+  - { group: "Uplink", prefix: "ETH-", start: 1, count: 1, rows: 1, port_category: ethernet, speed_mbps: 5000 }
+collect_template:
+  primary_protocol: snmp
+  poll_interval_sec: 30
+custom_schema:
+  type: object
+  properties:
+    ssid: { type: string, title: "广播 SSID" }
+    ac_controller: { type: string, title: "归属无线 AC" }

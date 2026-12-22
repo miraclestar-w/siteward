@@ -1,0 +1,24 @@
+slug: h3c-s6850-56hf
+category: switch
+vendor: H3C
+model: S6850-56HF 万兆汇聚核心交换机
+u_size: 1
+is_full_depth: true
+rated_power_w: 240
+front_image_url: /catalog/assets/huawei-switch-48x6c.svg
+specs:
+  switching_capacity_gbps: 2560
+  ports_summary: "48x 10GE SFP+ + 8x 40GE QSFP+"
+  oxidized_model: comware
+  sys_object_id_prefix: ".1.3.6.1.4.1.25506.11"
+port_layout:
+  - { group: "10GE Access", prefix: "Ten-GigabitEthernet1/0/", start: 1, count: 48, rows: 2, port_category: sfp_plus, speed_mbps: 10000 }
+  - { group: "40GE Uplinks", prefix: "FortyGigE1/0/", start: 49, count: 8, rows: 1, port_category: qsfp28, speed_mbps: 40000 }
+collect_template:
+  primary_protocol: snmp
+  fallback_profile: generic-rfc-switch
+  poll_interval_sec: 15
+custom_schema:
+  type: object
+  properties:
+    irf_domain: { type: string, title: "IRF 堆叠域" }

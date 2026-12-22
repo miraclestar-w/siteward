@@ -1,5 +1,6 @@
 import type { FloorLayer } from '../../app/router'
 import type { Device, Rack } from '../../api/types'
+import { ZoomableCanvasFrame } from './ZoomableCanvasFrame'
 
 interface Props {
   roomName: string
@@ -83,11 +84,14 @@ export function ArchitecturalFloorplan({
   const apSensors = sensors.filter((s) => s.category === 'ap')
 
   return (
-    <div className="space-y-3">
+    <ZoomableCanvasFrame
+      title={`建筑平面图 · ${roomName}`}
+      subtitle="防静电地板 600×600mm 模数 · 点击机柜/传感器/AP/门禁可查看详情"
+    >
       <svg
         viewBox="0 0 680 410"
-        className="w-full border select-none"
-        style={{ background: '#090b0f', borderColor: 'var(--border)' }}
+        className="w-full select-none block"
+        style={{ background: '#090b0f' }}
       >
         <defs>
           <pattern id="dcimTile600" width="24" height="24" patternUnits="userSpaceOnUse">
@@ -424,6 +428,6 @@ export function ArchitecturalFloorplan({
           <text x="341" y="7" fill="#94a3b8" fontSize="8.5" fontFamily="ui-monospace,monospace">选中机柜</text>
         </g>
       </svg>
-    </div>
+    </ZoomableCanvasFrame>
   )
 }

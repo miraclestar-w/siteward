@@ -1,0 +1,24 @@
+slug: h3c-wx3540h-ac
+category: ac
+vendor: H3C
+model: WX3540H 无线控制器 (AC)
+u_size: 1
+is_full_depth: true
+rated_power_w: 90
+front_image_url: /catalog/assets/wireless-ac.svg
+specs:
+  max_managed_aps: 512
+  ports_summary: "4x 10GE SFP+ + 12x GE"
+  oxidized_model: comware
+port_layout:
+  - { group: "GE Ports", prefix: "GigabitEthernet1/0/", start: 1, count: 8, rows: 1, port_category: ethernet, speed_mbps: 1000 }
+  - { group: "10GE Uplinks", prefix: "Ten-GigabitEthernet1/0/", start: 1, count: 4, rows: 1, port_category: sfp_plus, speed_mbps: 10000 }
+collect_template:
+  primary_protocol: snmp
+  fallback_profile: generic-rfc-switch
+  poll_interval_sec: 15
+custom_schema:
+  type: object
+  properties:
+    managed_aps: { type: number, title: "纳管 AP 总数" }
+    ha_mode: { type: string, title: "集群热备方式" }
