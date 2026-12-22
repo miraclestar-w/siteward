@@ -74,6 +74,7 @@ func (s *Server) handleUpdateLocation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.invalidateOverviewCache()
+	s.autoSyncWikiAsync(c, "location_updated")
 	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
 }
 
@@ -94,6 +95,7 @@ func (s *Server) handleCreateRack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.invalidateOverviewCache()
+	s.autoSyncWikiAsync(c, "rack_created")
 	writeJSON(w, http.StatusCreated, rk)
 }
 
@@ -141,6 +143,7 @@ func (s *Server) handleDeleteRack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.invalidateOverviewCache()
+	s.autoSyncWikiAsync(c, "rack_deleted")
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
@@ -161,6 +164,7 @@ func (s *Server) handleCreateDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.invalidateOverviewCache()
+	s.autoSyncWikiAsync(c, "device_created")
 	created, _ := s.enrichDeviceWithLiveVM(ctx, d.ID)
 	writeJSON(w, http.StatusCreated, created)
 }
@@ -183,6 +187,7 @@ func (s *Server) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.invalidateOverviewCache()
+	s.autoSyncWikiAsync(c, "device_deleted")
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 

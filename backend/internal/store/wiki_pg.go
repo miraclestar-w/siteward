@@ -313,8 +313,9 @@ func (s *PGStore) BuildWikiDocuments(ctx context.Context, role, scopeKey string,
 		}
 		appendPage("01-ledger/workplaces-overview", "01-活台账", "职场与供应商活台账总册", sbOverview.String())
 
-		// 01-ledger/<SITE> per workplace
+		// 01-ledger/<SITE> per workplace (match all descendant room/floor IDs accurately)
 		for _, w := range ov.Workplaces {
+			siteScopes, _ := s.ExpandLocationScopes(ctx, []string{w.LocationID})
 			var sb strings.Builder
 			sb.WriteString(fmt.Sprintf("# %s · %s（`%s`）职场台账\n\n", w.CityName, w.Name, w.Code))
 			sb.WriteString(fmt.Sprintf("- **综合风险分**：%d（%s）\n- **纳管规模**：%d 间机房 · %d 个机柜 · %d 台设备\n- **最近飞检日期**：%s\n- **排程建议**：%s\n\n",
@@ -329,7 +330,7 @@ func (s *PGStore) BuildWikiDocuments(ctx context.Context, role, scopeKey string,
 			sb.WriteString("## 专线台账\n\n| 专线号 | 运营商 | 角色 | 带宽 | 合同到期 | 状态 |\n| :--- | :--- | :--- | ---: | :--- | :--- |\n")
 			cirCnt := 0
 			for _, c := range circuits {
-				if c.LocationID == w.LocationID || strings.Contains(c.LocationName, w.Name) || (w.PrimaryRoomID != "" && c.LocationID == w.PrimaryRoomID) {
+				if c.LocationID == w.LocationID || siteScopes[c.LocationID] || (w.PrimaryRoomID != "" && c.LocationID == w.PrimaryRoomID) {
 					cirCnt++
 					exp := "-"
 					if c.ContractExpire != nil && *c.ContractExpire != "" {
@@ -455,6 +456,16 @@ func (s *PGStore) SyncWiki(ctx context.Context, role, scopeKey string, scope *do
 	if err != nil {
 		return nil, err
 	}
+
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(7042009)`); err != nil {
+		return nil, err
+	}
+
 	docs, err := s.BuildWikiDocuments(ctx, role, scopeKey, scope, telemetryEnabled)
 	if err != nil {
 		return nil, err
@@ -464,10 +475,10 @@ func (s *PGStore) SyncWiki(ctx context.Context, role, scopeKey string, scope *do
 	for _, doc := range docs {
 		var prevHash string
 		var prevVer int
-		_ = s.Pool.QueryRow(ctx, `SELECT content_hash, COALESCE(current_version, 1) FROM wiki_sync_pages WHERE doc_key = $1`, doc.DocKey).Scan(&prevHash, &prevVer)
+		_ = tx.QueryRow(ctx, `SELECT content_hash, COALESCE(current_version, 1) FROM wiki_sync_pages WHERE doc_key = $1`, doc.DocKey).Scan(&prevHash, &prevVer)
 
 		var verCount int
-		_ = s.Pool.QueryRow(ctx, `SELECT count(*) FROM wiki_page_versions WHERE doc_key = $1`, doc.DocKey).Scan(&verCount)
+		_ = tx.QueryRow(ctx, `SELECT count(*) FROM wiki_page_versions WHERE doc_key = $1`, doc.DocKey).Scan(&verCount)
 
 		if prevHash == doc.ContentHash && verCount > 0 {
 			skipped++
@@ -479,12 +490,12 @@ func (s *PGStore) SyncWiki(ctx context.Context, role, scopeKey string, scope *do
 			nextVer = 1
 		}
 		var maxVer int
-		_ = s.Pool.QueryRow(ctx, `SELECT COALESCE(MAX(version), 0) FROM wiki_page_versions WHERE doc_key = $1`, doc.DocKey).Scan(&maxVer)
+		_ = tx.QueryRow(ctx, `SELECT COALESCE(MAX(version), 0) FROM wiki_page_versions WHERE doc_key = $1`, doc.DocKey).Scan(&maxVer)
 		if maxVer+1 > nextVer {
 			nextVer = maxVer + 1
 		}
 
-		if _, err := s.Pool.Exec(ctx, `
+		if _, err := tx.Exec(ctx, `
 			INSERT INTO wiki_page_versions (doc_key, version, section, title, content_hash, markdown, synced_by, change_summary)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
 			doc.DocKey, nextVer, doc.Section, doc.Title, doc.ContentHash, doc.Markdown, actor, triggerMode); err != nil {
@@ -495,7 +506,7 @@ func (s *PGStore) SyncWiki(ctx context.Context, role, scopeKey string, scope *do
 		if extURL == "" && cfg.BaseURL != "" && cfg.SpaceKey != "" {
 			extURL = strings.TrimRight(cfg.BaseURL, "/") + "/" + cfg.SpaceKey + "/" + doc.DocKey
 		}
-		if _, err := s.Pool.Exec(ctx, `
+		if _, err := tx.Exec(ctx, `
 			INSERT INTO wiki_sync_pages (doc_key, section, title, content_hash, markdown, external_url, current_version, last_synced_at, synced_by)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,now(),$8)
 			ON CONFLICT (doc_key) DO UPDATE SET
@@ -511,6 +522,9 @@ func (s *PGStore) SyncWiki(ctx context.Context, role, scopeKey string, scope *do
 			return nil, err
 		}
 		updated++
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
 	}
 
 	status := "success"

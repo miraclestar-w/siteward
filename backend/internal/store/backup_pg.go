@@ -430,6 +430,22 @@ func (s *PGStore) RestoreBackupBundle(ctx context.Context, raw []byte, actor str
 			WHERE i.id = (r->>'id')::uuid AND NULLIF(r->>'peer_interface_id','') IS NOT NULL`, string(rawIfs))
 	}
 
+	// Advance business code sequences past restored counts to prevent same-day code collisions on fresh DBs
+	for _, seq := range []struct {
+		seqName string
+		tbl     string
+	}{
+		{"seq_inspection_code", "inspections"},
+		{"seq_rectification_code", "rectifications"},
+		{"seq_incident_code", "incidents"},
+		{"seq_qa_code", "knowledge_qa"},
+		{"seq_plan_code", "inspection_plans"},
+	} {
+		_, _ = tx.Exec(ctx, fmt.Sprintf(
+			`SELECT setval('%s', GREATEST((SELECT last_value FROM %s), 1001 + (SELECT count(*) FROM %s)::bigint))`,
+			seq.seqName, seq.seqName, seq.tbl))
+	}
+
 	diffBytes, _ := json.Marshal(map[string]any{"total_applied": res.TotalApplied, "tables": len(res.ImportedRows)})
 	_, _ = tx.Exec(ctx, `INSERT INTO audit_logs (actor, action, entity_type, entity_id, diff) VALUES ($1, 'backup_restored', 'system', 'backup_manifest', $2)`, actor, diffBytes)
 

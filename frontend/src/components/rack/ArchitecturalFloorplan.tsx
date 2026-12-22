@@ -221,18 +221,20 @@ export function ArchitecturalFloorplan({
           )
         })}
 
-        {/* Water Leak Detection Perimeter Rope */}
-        <rect
-          x={geom.x + 8}
-          y={geom.y + 26}
-          width={Math.max(40, geom.w - 16)}
-          height={Math.max(40, geom.h - 36)}
-          fill="none"
-          stroke={hasLeak ? '#f43f5e' : '#0ea5e9'}
-          strokeOpacity={hasLeak ? 0.9 : 0.4}
-          strokeWidth={hasLeak ? 2.5 : 1.2}
-          strokeDasharray={hasLeak ? '0' : '6 4'}
-        />
+        {/* Water Leak Detection Perimeter Rope (clipped to room perimeter polygon for L-shapes) */}
+        <g clipPath="url(#dcimRoomClip)">
+          <rect
+            x={geom.x + 8}
+            y={geom.y + 26}
+            width={Math.max(40, geom.w - 16)}
+            height={Math.max(40, geom.h - 36)}
+            fill="none"
+            stroke={hasLeak ? '#f43f5e' : '#0ea5e9'}
+            strokeOpacity={hasLeak ? 0.9 : 0.4}
+            strokeWidth={hasLeak ? 2.5 : 1.2}
+            strokeDasharray={hasLeak ? '0' : '6 4'}
+          />
+        </g>
 
         {/* Racks */}
         {racks.map((rk) => {
