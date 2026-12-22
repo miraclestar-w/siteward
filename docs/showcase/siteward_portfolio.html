@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SiteWard — 多城市职场基础设施治理平台（作品集一页概览）</title>
+  <style>
+    :root {
+      --bg: #f4f5f7;
+      --paper: #ffffff;
+      --ink: #111318;
+      --muted: #525866;
+      --border: #e2e5ea;
+      --dark: #0a0a0c;
+      --accent: #c8303a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    .toolbar {
+      max-width: 980px;
+      margin: 18px auto 0;
+      padding: 0 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .print-btn {
+      background: var(--dark);
+      color: #fff;
+      border: 1px solid #2a2d36;
+      padding: 8px 16px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .print-btn:hover { background: #1c1e24; }
+    .page {
+      max-width: 980px;
+      margin: 14px auto 28px;
+      background: var(--paper);
+      border: 1px solid var(--border);
+      padding: 34px 38px;
+      box-shadow: 0 8px 28px rgba(10, 12, 18, 0.06);
+    }
+    .header {
+      background: var(--dark);
+      color: #faf8f9;
+      padding: 22px 26px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 20px;
+      border-bottom: 3px solid var(--accent);
+    }
+    .brand-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand-row h1 {
+      margin: 0;
+      font-size: 21px;
+      letter-spacing: -0.02em;
+    }
+    .subtitle {
+      margin: 6px 0 0;
+      font-size: 13px;
+      color: #cbd5e1;
+    }
+    .meta-tags {
+      text-align: right;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      color: #94a3b8;
+      flex-shrink: 0;
+    }
+    .section { margin-top: 22px; }
+    .section-title {
+      font-size: 14px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      border-left: 3px solid var(--accent);
+      padding-left: 10px;
+      margin: 0 0 12px;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    .card {
+      border: 1px solid var(--border);
+      padding: 13px 15px;
+      background: #fafbfc;
+    }
+    .card h3 {
+      margin: 0 0 6px;
+      font-size: 13.5px;
+      color: var(--ink);
+    }
+    .card p {
+      margin: 0;
+      font-size: 12.2px;
+      color: var(--muted);
+    }
+    .shot-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+    .shot-box {
+      border: 1px solid var(--border);
+      background: #fff;
+      overflow: hidden;
+      break-inside: avoid;
+    }
+    .shot-box img {
+      display: block;
+      width: 100%;
+      height: auto;
+      border-bottom: 1px solid var(--border);
+    }
+    .shot-cap {
+      padding: 9px 12px;
+      font-size: 11.8px;
+      color: var(--muted);
+    }
+    .shot-cap strong {
+      color: var(--ink);
+      display: block;
+      margin-bottom: 2px;
+      font-size: 12.5px;
+    }
+    .specs-bar {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      margin-top: 14px;
+    }
+    .spec-item {
+      border: 1px solid var(--border);
+      padding: 10px 12px;
+      background: #fff;
+    }
+    .spec-item .lbl {
+      font-size: 11px;
+      color: var(--muted);
+      font-family: ui-monospace, monospace;
+    }
+    .spec-item .val {
+      font-size: 13px;
+      font-weight: 700;
+      margin-top: 2px;
+    }
+    .footer-note {
+      margin-top: 18px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--muted);
+      font-family: ui-monospace, monospace;
+    }
+    @media print {
+      body { background: #fff; }
+      .toolbar { display: none; }
+      .page {
+        margin: 0;
+        padding: 14mm 14mm;
+        border: none;
+        box-shadow: none;
+        max-width: none;
+      }
+      .page-break { page-break-before: always; }
+    }
+    @media (max-width: 720px) {
+      .grid-2, .shot-grid, .specs-bar { grid-template-columns: 1fr; }
+      .header { flex-direction: column; }
+      .meta-tags { text-align: left; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <span>SiteWard 面试展示一页览（支持浏览器按 Ctrl+P / Cmd+P 另存为 PDF）</span>
+    <button class="print-btn" onclick="window.print()">导出 / 打印 PDF</button>
+  </div>
+
+  <main class="page">
+    <header class="header">
+      <div>
+        <div class="brand-row">
+          <svg width="30" height="30" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect width="36" height="36" fill="#faf8f9" />
+            <rect x="6" y="7" width="14" height="5" fill="#0a0a0c" />
+            <rect x="22" y="7" width="8" height="5" fill="#c8303a" />
+            <rect x="6" y="15" width="24" height="5" fill="#0a0a0c" />
+            <rect x="6" y="23" width="10" height="6" fill="#0a0a0c" />
+            <rect x="19" y="23" width="11" height="6" fill="#0a0a0c" />
+          </svg>
+          <h1>SiteWard — 多城市职场基础设施治理闭环原型</h1>
+        </div>
+        <p class="subtitle">
+          验收细则 → 活台账 → 风险驱动随机飞检 → 手机取证整改 → 故障复盘 QA → 不可变月报与 Wiki 同步
+        </p>
+      </div>
+      <div class="meta-tags">
+        <div>Go 1.24 · PostgreSQL 16</div>
+        <div>React 19 · TypeScript · ECharts</div>
+        <div>可插拔单库极简部署</div>
+      </div>
+    </header>
+
+    <section class="section">
+      <h2 class="section-title">为什么做这个原型？（岗位痛点 → 工程防线）</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>1. 职场（Site）风险聚合 + 可审计随机飞检</h3>
+          <p>按职场节点聚合名下多楼层弱电间。月度计划强制纳入“整改逾期 / 近期装修改造 / 高危故障 / 单线风险”站点，并用持久化的确定性随机种子补抽覆盖率，消除挑查争议。</p>
+        </div>
+        <div class="card">
+          <h3>2. 防走过场与防篡改治理闭环</h3>
+          <p>整改单强制流转状态机，系统级拦截提交人与复验人同账号“自提自验”；已完结飞检锁定防改、必拍项缺失阻断完成、手机照片自动叠加职场与时间戳水印；月报支持版本固化存档。</p>
+        </div>
+        <div class="card">
+          <h3>3. 严格范围隔离 + 零重依赖可运行</h3>
+          <p>五类角色（管理员 / 本部评审 / 属地负责人 / 供应商 / 访客）全接口双向隔离，跨职场与跨供应商返回 403；治理主航道仅强依赖 PostgreSQL 16，不绑重型实时监控。</p>
+        </div>
+        <div class="card">
+          <h3>4. 活台账直连 Wiki（自动同步 + 历史版本）& 全库灾备</h3>
+          <p>系统作为唯一事实源，台账/飞检/QA 变更后后台自动触发 Hash 幂等更新并留存 v1/v2 历史版本；管理员支持一键导出全库 20 表（含 Excel CSV 分表）`.zip` 灾备包及事务级安全还原。</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2 class="section-title">核心工程量化与架构指标</h2>
+      <div class="specs-bar">
+        <div class="spec-item">
+          <div class="lbl">多城市站点架构</div>
+          <div class="val">6 职场 / 16 机房 / 92 柜</div>
+        </div>
+        <div class="spec-item">
+          <div class="lbl">声明式设备库</div>
+          <div class="val">51 款型号 / 支持 NetBox</div>
+        </div>
+        <div class="spec-item">
+          <div class="lbl">机房空间与供电</div>
+          <div class="val">L 型布局编辑 + 伪双电检测</div>
+        </div>
+        <div class="spec-item">
+          <div class="lbl">全库灾备还原</div>
+          <div class="val">20 表 SHA-256 + Excel CSV</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section page-break">
+      <h2 class="section-title">核心工作流实景界面截图（本地实库联调实拍）</h2>
+      <div class="shot-grid">
+        <div class="shot-box">
+          <img src="./01_governance_overview.png" alt="治理总览与职场风险排序" />
+          <div class="shot-cap">
+            <strong>1. 治理总览与职场级风险排程（/）</strong>
+            顶部动态脉搏卡（页内弹窗不中断操作）、6 职场多弱电间聚合风险分与可审计月度随机抽检计划。
+          </div>
+        </div>
+
+        <div class="shot-box">
+          <img src="./02_room_spatial_editor.png" alt="机房空间平面编辑器" />
+          <div class="shot-cap">
+            <strong>2. 独立机房空间编辑器（/rooms）</strong>
+            支持矩形与 4 类 L 型轮廓、长宽净面积（㎡）换算、空调/柱子/安全门放置与机柜传感器鼠标拖放旋转。
+          </div>
+        </div>
+
+        <div class="shot-box">
+          <img src="./03_rectification_audit.png" alt="整改单与流转审计时间线" />
+          <div class="shot-cap">
+            <strong>3. 供应商隔离整改与流转流水（/rectifications）</strong>
+            独立状态流转（接单 → 提交 → 复验）、禁止自提自验、每一步操作永久沉淀状态审计时间线。
+          </div>
+        </div>
+
+        <div class="shot-box">
+          <img src="./04_wiki_versioned_ledger.png" alt="Wiki 知识库活台账与版本回溯" />
+          <div class="shot-cap">
+            <strong>4. Wiki 活台账与历史版本追溯（/wiki）</strong>
+            业务改动自动异步同步 5 大知识目录、保留 v1/v2 不可变快照对比，并支持故障复盘一键沉淀为标准 QA。
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="footer-note">
+      <span>定位说明：结合过往治理痛点、使用 AI 辅助工程化落地的原型系统（SiteWard）</span>
+      <span>源码与完整文档见：PORTFOLIO_PITCH.md / GOVERNANCE.md / README.md</span>
+    </div>
+  </main>
+</body>
+</html>

@@ -23,6 +23,7 @@
 | :--- | :--- |
 | [GOVERNANCE.md](./GOVERNANCE.md) | **主航道手册**：职场级风险聚合、可审计月度飞检计划、整改状态机、Wiki 知识库同步与不可变月报 |
 | [PORTFOLIO_PITCH.md](./PORTFOLIO_PITCH.md) | **面试展示套件**：面向招聘方的一页核心说明、4 条防走过场设计亮点与 3 分钟演示路线 |
+| [docs/showcase/siteward_portfolio.html](./docs/showcase/siteward_portfolio.html) | **可打印 PDF 展示页**：包含 4 张实拍系统截图的单页作品集概览（浏览器 `Cmd+P` 存 PDF） |
 | [MONITORING.md](./MONITORING.md) | **可选监控手册**：`ENABLE_TELEMETRY=false` 降级模式、64 位 SNMP 采集、边缘认证与多节点 HA |
 | [ARCHITECTURE.md](./ARCHITECTURE.md) | 总体架构、数据表模型、三层物模型回退、HA 容灾与指标规范 |
 | [BRAND_KIT.md](./BRAND_KIT.md) | SiteWard 品牌 Logo、颜色体系、字体与几何规范 |
