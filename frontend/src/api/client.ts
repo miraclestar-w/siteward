@@ -30,6 +30,7 @@ import type {
   MonthlyDurationStat,
   MonthlyReport,
   MonthlyReportSnapshot,
+  NotificationDispatchReport,
   PatchPort,
   PeripheralPrinter,
   PowerRedundancyFinding,
@@ -351,7 +352,11 @@ export const api = {
   alertConfig: () => request<AlertRulesConfig>('/api/v1/system/alert-config'),
   saveAlertConfig: (body: Partial<AlertRulesConfig>) =>
     request<{ status: string }>('/api/v1/system/alert-config', { method: 'PUT', body: JSON.stringify(body) }),
-  testDingTalk: () => request<{ status: string }>('/api/v1/system/alert-config/test', { method: 'POST' }),
+  testDingTalk: (channel: 'all' | 'dingtalk' | 'wecom' | 'feishu' = 'all') =>
+    request<{ status: string; report?: NotificationDispatchReport }>('/api/v1/system/alert-config/test', {
+      method: 'POST',
+      body: JSON.stringify({ channel }),
+    }),
 
   maintenanceWindows: () => request<{ items: MaintenanceWindow[] }>('/api/v1/maintenance-windows'),
   createMaintenanceWindow: (body: { title: string; location_id?: string; device_id?: string; hours: number }) =>

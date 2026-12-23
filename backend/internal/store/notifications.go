@@ -1,0 +1,241 @@
+package store
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"dcim/internal/domain"
+)
+
+// ErrNoNotificationChannelEnabled is returned when no webhook channel (DingTalk/WeCom/Feishu) is enabled.
+var ErrNoNotificationChannelEnabled = errors.New("未启用任何通知通道（钉钉/企业微信/飞书）或 Webhook 地址为空")
+
+// NotificationChannelResult describes delivery status for one webhook channel.
+type NotificationChannelResult struct {
+	Channel string `json:"channel"`
+	Sent    bool   `json:"sent"`
+	Error   string `json:"error,omitempty"`
+}
+
+// NotificationDispatchReport summarizes a multi-channel notification dispatch attempt.
+type NotificationDispatchReport struct {
+	TotalSent int                         `json:"total_sent"`
+	Results   []NotificationChannelResult `json:"results"`
+}
+
+func cleanAtPhones(atPhones []string) []string {
+	var clean []string
+	for _, p := range atPhones {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			clean = append(clean, p)
+		}
+	}
+	return clean
+}
+
+// BuildDingTalkMarkdownPayload builds a DingTalk custom robot Markdown payload with optional @mobiles.
+func BuildDingTalkMarkdownPayload(title, body string, atPhones []string) []byte {
+	clean := cleanAtPhones(atPhones)
+	atLine := ""
+	if len(clean) > 0 {
+		atLine = "\n\n@" + strings.Join(clean, " @")
+	}
+	b, _ := json.Marshal(map[string]any{
+		"msgtype": "markdown",
+		"markdown": map[string]string{
+			"title": title,
+			"text":  "### " + title + "\n\n" + body + atLine,
+		},
+		"at": map[string]any{
+			"atMobiles": clean,
+			"isAtAll":   false,
+		},
+	})
+	return b
+}
+
+// BuildWeComMarkdownPayload builds an Enterprise WeChat (WeCom / 企业微信) group robot Markdown payload.
+func BuildWeComMarkdownPayload(title, body string, atPhones []string) []byte {
+	clean := cleanAtPhones(atPhones)
+	footer := ""
+	if len(clean) > 0 {
+		footer = "\n\n> 通知责任手机号：" + strings.Join(clean, "、")
+	}
+	content := "### " + title + "\n" + body + footer
+	b, _ := json.Marshal(map[string]any{
+		"msgtype": "markdown",
+		"markdown": map[string]string{
+			"content": content,
+		},
+	})
+	return b
+}
+
+// BuildFeishuInteractivePayload builds a Feishu (飞书) custom robot interactive card payload with severity header color.
+func BuildFeishuInteractivePayload(title, body, severity string) []byte {
+	template := "blue"
+	switch strings.ToLower(strings.TrimSpace(severity)) {
+	case "critical", "l2", "high":
+		template = "red"
+	case "warning", "l1", "medium":
+		template = "orange"
+	case "ok", "resolved":
+		template = "green"
+	}
+	b, _ := json.Marshal(map[string]any{
+		"msg_type": "interactive",
+		"card": map[string]any{
+			"config": map[string]any{
+				"wide_screen_mode": true,
+			},
+			"header": map[string]any{
+				"template": template,
+				"title": map[string]string{
+					"tag":     "plain_text",
+					"content": title,
+				},
+			},
+			"elements": []map[string]any{
+				{
+					"tag":     "markdown",
+					"content": body,
+				},
+			},
+		},
+	})
+	return b
+}
+
+func postJSONWebhook(ctx context.Context, webhookURL string, payload []byte) error {
+	if err := ValidateOutboundURL(webhookURL); err != nil {
+		return fmt.Errorf("Webhook 地址不合法或被安全策略拦截: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, webhookURL, bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := OutboundHTTPClient().Do(req)
+	if err != nil {
+		return err
+	}
+	defer DrainAndClose(resp)
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("webhook HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// DispatchAlertNotificationWithConfig sends a Markdown alert/escalation message across enabled
+// DingTalk, WeCom, and Feishu channels (or a single named channel when filterChannel != "" / "all").
+func DispatchAlertNotificationWithConfig(
+	ctx context.Context,
+	cfg *domain.AlertRulesConfig,
+	phones []string,
+	title, body, severity, filterChannel string,
+) (*NotificationDispatchReport, error) {
+	if cfg == nil {
+		return nil, ErrNoNotificationChannelEnabled
+	}
+	target := strings.ToLower(strings.TrimSpace(filterChannel))
+	if target == "all" {
+		target = ""
+	}
+
+	type chanTask struct {
+		name    string
+		enabled bool
+		url     string
+		payload []byte
+	}
+	tasks := []chanTask{
+		{
+			name:    "dingtalk",
+			enabled: cfg.DingTalkEnabled && strings.TrimSpace(cfg.DingTalkWebhook) != "",
+			url:     strings.TrimSpace(cfg.DingTalkWebhook),
+			payload: BuildDingTalkMarkdownPayload(title, body, phones),
+		},
+		{
+			name:    "wecom",
+			enabled: cfg.WeComEnabled && strings.TrimSpace(cfg.WeComWebhook) != "",
+			url:     strings.TrimSpace(cfg.WeComWebhook),
+			payload: BuildWeComMarkdownPayload(title, body, phones),
+		},
+		{
+			name:    "feishu",
+			enabled: cfg.FeishuEnabled && strings.TrimSpace(cfg.FeishuWebhook) != "",
+			url:     strings.TrimSpace(cfg.FeishuWebhook),
+			payload: BuildFeishuInteractivePayload(title, body, severity),
+		},
+	}
+
+	rep := &NotificationDispatchReport{}
+	var errs []string
+	attempted := 0
+	for _, t := range tasks {
+		if target != "" && t.name != target {
+			continue
+		}
+		if !t.enabled {
+			if target == t.name {
+				return rep, fmt.Errorf("通道 %s 未启用或 Webhook 为空", t.name)
+			}
+			continue
+		}
+		attempted++
+		if err := postJSONWebhook(ctx, t.url, t.payload); err != nil {
+			rep.Results = append(rep.Results, NotificationChannelResult{
+				Channel: t.name,
+				Sent:    false,
+				Error:   err.Error(),
+			})
+			errs = append(errs, fmt.Sprintf("%s: %v", t.name, err))
+		} else {
+			rep.TotalSent++
+			rep.Results = append(rep.Results, NotificationChannelResult{
+				Channel: t.name,
+				Sent:    true,
+			})
+		}
+	}
+
+	if attempted == 0 {
+		return rep, ErrNoNotificationChannelEnabled
+	}
+	if len(errs) > 0 {
+		return rep, errors.New(strings.Join(errs, "; "))
+	}
+	return rep, nil
+}
+
+// DispatchAlertNotification loads global AlertRulesConfig and active user phones from PG and dispatches across enabled channels.
+func (s *PGStore) DispatchAlertNotification(ctx context.Context, title, body, severity, filterChannel string) (*NotificationDispatchReport, error) {
+	cfg, err := s.GetAlertRulesConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, _ := s.Pool.Query(ctx, `SELECT notify_phone FROM users WHERE is_active = true AND notify_phone <> ''`)
+	var phones []string
+	if rows != nil {
+		for rows.Next() {
+			var p string
+			if rows.Scan(&p) == nil {
+				phones = append(phones, p)
+			}
+		}
+		rows.Close()
+	}
+	return DispatchAlertNotificationWithConfig(ctx, cfg, phones, title, body, severity, filterChannel)
+}
+
+// SendDingTalkTest preserves backward compatibility while dispatching across enabled channels.
+func (s *PGStore) SendDingTalkTest(ctx context.Context, title, body string) error {
+	_, err := s.DispatchAlertNotification(ctx, title, body, "warning", "")
+	return err
+}

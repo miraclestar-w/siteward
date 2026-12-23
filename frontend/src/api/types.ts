@@ -565,10 +565,25 @@ export interface AlertRulesConfig {
   id: string
   dingtalk_webhook: string
   dingtalk_enabled: boolean
+  wecom_webhook: string
+  wecom_enabled: boolean
+  feishu_webhook: string
+  feishu_enabled: boolean
   throttle_minutes: number
   notify_on_recover: boolean
   updated_by: string
   updated_at: string
+}
+
+export interface NotificationChannelResult {
+  channel: 'dingtalk' | 'wecom' | 'feishu' | string
+  sent: boolean
+  error?: string
+}
+
+export interface NotificationDispatchReport {
+  total_sent: number
+  results: NotificationChannelResult[]
 }
 
 export interface ISPMinuteSummary {

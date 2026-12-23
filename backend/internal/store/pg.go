@@ -92,6 +92,7 @@ var DefaultMigrationFiles = []string{
 	"009_partition_and_scale.sql",
 	"010_wiki_manual_edit.sql",
 	"011_grafana_governance_features.sql",
+	"012_multi_channel_webhooks.sql",
 }
 
 // RunMigrations acquires a dedicated single connection for pg_advisory_lock so session locks

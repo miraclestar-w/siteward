@@ -100,11 +100,22 @@ func (s *Server) handleSaveAlertConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleTestDingTalk(w http.ResponseWriter, r *http.Request) {
-	if err := s.pg.SendDingTalkTest(r.Context(), "SiteWard 测试通知", "这是一条来自 SiteWard 设施治理平台的钉钉连通性测试消息。"); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+	var body struct {
+		Channel string `json:"channel"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	rep, err := s.pg.DispatchAlertNotification(
+		r.Context(),
+		"SiteWard 通道连通性测试",
+		"这是一条来自 **SiteWard 设施治理平台** 的多通道连通性测试消息（支持钉钉 / 企业微信 / 飞书分级督办）。",
+		"warning",
+		body.Channel,
+	)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "report": rep})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "sent"})
+	writeJSON(w, http.StatusOK, map[string]any{"status": "sent", "report": rep})
 }
 
 func (s *Server) handleListMaintenance(w http.ResponseWriter, r *http.Request) {

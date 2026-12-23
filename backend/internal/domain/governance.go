@@ -332,6 +332,10 @@ type AlertRulesConfig struct {
 	ID              string    `json:"id"`
 	DingTalkWebhook string    `json:"dingtalk_webhook"`
 	DingTalkEnabled bool      `json:"dingtalk_enabled"`
+	WeComWebhook    string    `json:"wecom_webhook"`
+	WeComEnabled    bool      `json:"wecom_enabled"`
+	FeishuWebhook   string    `json:"feishu_webhook"`
+	FeishuEnabled   bool      `json:"feishu_enabled"`
 	ThrottleMinutes int       `json:"throttle_minutes"`
 	NotifyOnRecover bool      `json:"notify_on_recover"`
 	UpdatedBy       string    `json:"updated_by"`

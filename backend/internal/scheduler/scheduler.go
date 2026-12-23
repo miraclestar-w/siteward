@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -207,11 +208,18 @@ func (e *Engine) RunOverdueRectificationScan(ctx context.Context) (int, int) {
 	if !shouldNotify {
 		return dispatched, len(dueSoon)
 	}
-	if err := e.pg.SendDingTalkTest(runCtx, title, body); err != nil {
-		// Silently skip when DingTalk is disabled; log real dispatch failures
-		if !strings.Contains(err.Error(), "未启用") {
-			slog.Warn("dingtalk escalation notification failed", "component", "scheduler", "error", err)
+	severity := "warning"
+	if tierSummary.L2EscalateCount > 0 || strings.Contains(body, "[L2 抄送本部]") {
+		severity = "critical"
+	}
+	if rep, err := e.pg.DispatchAlertNotification(runCtx, title, body, severity, ""); err != nil {
+		// Silently skip when no notification channel is enabled; log real dispatch failures
+		if !errors.Is(err, store.ErrNoNotificationChannelEnabled) && !strings.Contains(err.Error(), "未启用") {
+			slog.Warn("escalation webhook notification failed", "component", "scheduler", "error", err)
 		}
+	} else if rep != nil && rep.TotalSent > 0 {
+		slog.Info("escalation webhook notification dispatched",
+			"component", "scheduler", "channels_sent", rep.TotalSent, "severity", severity)
 	}
 	return dispatched, len(dueSoon)
 }

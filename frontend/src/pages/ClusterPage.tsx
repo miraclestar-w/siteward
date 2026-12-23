@@ -44,6 +44,10 @@ export function ClusterPage({ isAdmin, simulatorEnabled }: Props) {
       api.saveAlertConfig({
         dingtalk_webhook: webhook,
         dingtalk_enabled: dtEnabled,
+        wecom_webhook: alertCfg?.wecom_webhook ?? '',
+        wecom_enabled: alertCfg?.wecom_enabled ?? false,
+        feishu_webhook: alertCfg?.feishu_webhook ?? '',
+        feishu_enabled: alertCfg?.feishu_enabled ?? false,
         throttle_minutes: throttleMin,
         notify_on_recover: notifyRecover,
       }),

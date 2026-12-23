@@ -1,12 +1,10 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"math"
-	"net/http"
 	"regexp"
 	"sort"
 	"strings"
@@ -80,9 +78,15 @@ func (s *PGStore) UpdateUserProfile(ctx context.Context, userID, displayName, no
 func (s *PGStore) GetAlertRulesConfig(ctx context.Context) (*domain.AlertRulesConfig, error) {
 	var cfg domain.AlertRulesConfig
 	err := s.Pool.QueryRow(ctx, `
-		SELECT id, dingtalk_webhook, dingtalk_enabled, throttle_minutes, notify_on_recover, updated_by, updated_at
+		SELECT id, dingtalk_webhook, dingtalk_enabled,
+		       COALESCE(wecom_webhook, ''), COALESCE(wecom_enabled, false),
+		       COALESCE(feishu_webhook, ''), COALESCE(feishu_enabled, false),
+		       throttle_minutes, notify_on_recover, updated_by, updated_at
 		FROM alert_rules_config WHERE id = 'default'`).Scan(
-		&cfg.ID, &cfg.DingTalkWebhook, &cfg.DingTalkEnabled, &cfg.ThrottleMinutes, &cfg.NotifyOnRecover, &cfg.UpdatedBy, &cfg.UpdatedAt)
+		&cfg.ID, &cfg.DingTalkWebhook, &cfg.DingTalkEnabled,
+		&cfg.WeComWebhook, &cfg.WeComEnabled,
+		&cfg.FeishuWebhook, &cfg.FeishuEnabled,
+		&cfg.ThrottleMinutes, &cfg.NotifyOnRecover, &cfg.UpdatedBy, &cfg.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -94,82 +98,28 @@ func (s *PGStore) SaveAlertRulesConfig(ctx context.Context, cfg *domain.AlertRul
 		cfg.ThrottleMinutes = 15
 	}
 	_, err := s.Pool.Exec(ctx, `
-		INSERT INTO alert_rules_config (id, dingtalk_webhook, dingtalk_enabled, throttle_minutes, notify_on_recover, updated_by, updated_at)
-		VALUES ('default', $1, $2, $3, $4, $5, now())
+		INSERT INTO alert_rules_config (
+			id, dingtalk_webhook, dingtalk_enabled,
+			wecom_webhook, wecom_enabled, feishu_webhook, feishu_enabled,
+			throttle_minutes, notify_on_recover, updated_by, updated_at
+		)
+		VALUES ('default', $1, $2, $3, $4, $5, $6, $7, $8, $9, now())
 		ON CONFLICT (id) DO UPDATE SET
 			dingtalk_webhook = EXCLUDED.dingtalk_webhook,
 			dingtalk_enabled = EXCLUDED.dingtalk_enabled,
+			wecom_webhook = EXCLUDED.wecom_webhook,
+			wecom_enabled = EXCLUDED.wecom_enabled,
+			feishu_webhook = EXCLUDED.feishu_webhook,
+			feishu_enabled = EXCLUDED.feishu_enabled,
 			throttle_minutes = EXCLUDED.throttle_minutes,
 			notify_on_recover = EXCLUDED.notify_on_recover,
 			updated_by = EXCLUDED.updated_by,
 			updated_at = now()`,
-		strings.TrimSpace(cfg.DingTalkWebhook), cfg.DingTalkEnabled, cfg.ThrottleMinutes, cfg.NotifyOnRecover, cfg.UpdatedBy)
+		strings.TrimSpace(cfg.DingTalkWebhook), cfg.DingTalkEnabled,
+		strings.TrimSpace(cfg.WeComWebhook), cfg.WeComEnabled,
+		strings.TrimSpace(cfg.FeishuWebhook), cfg.FeishuEnabled,
+		cfg.ThrottleMinutes, cfg.NotifyOnRecover, cfg.UpdatedBy)
 	return err
-}
-
-func BuildDingTalkMarkdownPayload(title, body string, atPhones []string) []byte {
-	var clean []string
-	for _, p := range atPhones {
-		p = strings.TrimSpace(p)
-		if p != "" {
-			clean = append(clean, p)
-		}
-	}
-	atLine := ""
-	if len(clean) > 0 {
-		atLine = "\n\n@" + strings.Join(clean, " @")
-	}
-	b, _ := json.Marshal(map[string]any{
-		"msgtype": "markdown",
-		"markdown": map[string]string{
-			"title": title,
-			"text":  "### " + title + "\n\n" + body + atLine,
-		},
-		"at": map[string]any{
-			"atMobiles": clean,
-			"isAtAll":   false,
-		},
-	})
-	return b
-}
-
-func (s *PGStore) SendDingTalkTest(ctx context.Context, title, body string) error {
-	cfg, err := s.GetAlertRulesConfig(ctx)
-	if err != nil {
-		return err
-	}
-	if !cfg.DingTalkEnabled || cfg.DingTalkWebhook == "" {
-		return fmt.Errorf("钉钉通知未启用或 Webhook 为空")
-	}
-	if err := ValidateOutboundURL(cfg.DingTalkWebhook); err != nil {
-		return fmt.Errorf("钉钉 Webhook 地址不合法或被安全策略拦截: %w", err)
-	}
-	rows, _ := s.Pool.Query(ctx, `SELECT notify_phone FROM users WHERE is_active = true AND notify_phone <> ''`)
-	var phones []string
-	if rows != nil {
-		for rows.Next() {
-			var p string
-			if rows.Scan(&p) == nil {
-				phones = append(phones, p)
-			}
-		}
-		rows.Close()
-	}
-	payload := BuildDingTalkMarkdownPayload(title, body, phones)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.DingTalkWebhook, bytes.NewReader(payload))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := OutboundHTTPClient().Do(req)
-	if err != nil {
-		return err
-	}
-	defer DrainAndClose(resp)
-	if resp.StatusCode >= 300 {
-		return fmt.Errorf("dingtalk webhook HTTP %d", resp.StatusCode)
-	}
-	return nil
 }
 
 // --- ISP on_anomaly Ingestion & Query ---
