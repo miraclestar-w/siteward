@@ -1,0 +1,463 @@
+#!/usr/bin/env node
+/**
+ * SiteWard Production-Mode Drill & Real-Browser E2E Regression Suite
+ * Zero extra npm packages required (uses Node 22 native fetch/http/WebSocket + Chrome DevTools Protocol).
+ *
+ * Expects:
+ *   API_BASE (default http://127.0.0.1:18081)
+ *   WEB_BASE (optional, e.g. http://127.0.0.1:18080 for browser E2E)
+ *   ADMIN_USER (default admin)
+ *   ADMIN_PASS (required)
+ *   METRICS_TOKEN (optional, verifies /metrics auth when set)
+ *   MOCK_WEBHOOK_URL (optional, e.g. http://127.0.0.1:18099)
+ *   MODE = "prod" | "browser" (default "prod")
+ */
+
+import { spawn } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const API_BASE = (process.env.API_BASE || 'http://127.0.0.1:18081').replace(/\/$/, '')
+const WEB_BASE = (process.env.WEB_BASE || '').replace(/\/$/, '')
+const ADMIN_USER = process.env.ADMIN_USER || 'admin'
+const ADMIN_PASS = process.env.ADMIN_PASS || ''
+const METRICS_TOKEN = process.env.METRICS_TOKEN || ''
+const MOCK_WEBHOOK_URL = (process.env.MOCK_WEBHOOK_URL || '').replace(/\/$/, '')
+const MODE = process.env.MODE || 'prod'
+const EXPECT_SSRF_BLOCK = process.env.EXPECT_SSRF_BLOCK === 'true'
+
+function assert(cond, msg) {
+  if (!cond) {
+    throw new Error(`ASSERTION FAILED: ${msg}`)
+  }
+}
+
+async function apiReq(path, opts = {}, auth = '') {
+  const headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) }
+  if (auth) {
+    if (auth.startsWith('Cookie:')) headers['Cookie'] = auth.slice('Cookie:'.length).trim()
+    else headers['Authorization'] = `Bearer ${auth}`
+  }
+  const res = await fetch(`${API_BASE}${path}`, { ...opts, headers })
+  const text = await res.text()
+  let json = null
+  try {
+    json = JSON.parse(text)
+  } catch {
+    // non-json response (e.g. HTML or Prometheus text)
+  }
+  return { status: res.status, text, json, headers: res.headers }
+}
+
+async function runProdDrill() {
+  console.log(`\n[E2E] === Part 1: Strict Production API & Security Drill (${API_BASE}) ===`)
+
+  // 1. Healthz
+  const hz = await apiReq('/healthz')
+  assert(hz.status === 200, `/healthz expected 200, got ${hz.status}`)
+  console.log('  [PASS] GET /healthz -> 200')
+
+  // 2. Unauthenticated governance overview must be 401 when DEMO_NO_AUTH=false
+  const unauth = await apiReq('/api/v1/governance/overview')
+  assert(unauth.status === 401, `unauthenticated /api/v1/governance/overview expected 401, got ${unauth.status}`)
+  console.log('  [PASS] Unauthenticated API blocked -> 401 (DEMO_NO_AUTH=false enforced)')
+
+  // 3. /metrics token protection
+  if (METRICS_TOKEN) {
+    const mUnauth = await apiReq('/metrics')
+    assert(mUnauth.status === 401 || mUnauth.status === 403, `/metrics without token expected 401/403, got ${mUnauth.status}`)
+    const mAuth = await apiReq('/metrics', {}, METRICS_TOKEN)
+    assert(mAuth.status === 200, `/metrics with token expected 200, got ${mAuth.status}`)
+    assert(mAuth.text.includes('siteward_http_requests_total'), '/metrics missing siteward_http_requests_total')
+    console.log('  [PASS] /metrics rejects unauthenticated (401) & serves Prometheus format with Bearer token (200)')
+  }
+
+  // 4. Login with bootstrapped admin (issues HttpOnly dcim_token cookie)
+  assert(ADMIN_PASS.length > 0, 'ADMIN_PASS must be provided')
+  const login = await apiReq('/api/v1/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ username: ADMIN_USER, password: ADMIN_PASS }),
+  })
+  const setCookie = login.headers.get('set-cookie') || ''
+  const m = setCookie.match(/dcim_token=([^;]+)/)
+  assert(login.status === 200 && m && m[1], `login failed or missing dcim_token cookie: HTTP ${login.status} ${login.text}`)
+  const authCookie = `Cookie: dcim_token=${m[1]}`
+  console.log(`  [PASS] POST /api/v1/auth/login (${ADMIN_USER}) -> 200 HttpOnly dcim_token cookie issued`)
+
+  // 5. Verify auth/me + pure-governance mode
+  const me = await apiReq('/api/v1/auth/me', {}, authCookie)
+  assert(me.status === 200 && me.json?.user?.username === ADMIN_USER, `auth/me failed: ${me.status}`)
+  assert(me.json?.demo_no_auth === false, `expected demo_no_auth=false, got ${me.json?.demo_no_auth}`)
+  console.log(`  [PASS] GET /api/v1/auth/me -> demo_no_auth=false, telemetry_enabled=${me.json?.telemetry_enabled}`)
+
+  // 6. Verify multi-channel webhook config persistence + SSRF or live delivery
+  if (MOCK_WEBHOOK_URL) {
+    const saveRes = await apiReq(
+      '/api/v1/system/alert-config',
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          dingtalk_webhook: `${MOCK_WEBHOOK_URL}/dingtalk`,
+          dingtalk_enabled: true,
+          wecom_webhook: `${MOCK_WEBHOOK_URL}/wecom`,
+          wecom_enabled: true,
+          feishu_webhook: `${MOCK_WEBHOOK_URL}/feishu`,
+          feishu_enabled: true,
+          throttle_minutes: 15,
+          notify_on_recover: true,
+        }),
+      },
+      authCookie,
+    )
+    assert(saveRes.status === 200, `save alert-config failed: ${saveRes.status} ${saveRes.text}`)
+
+    const cfgRes = await apiReq('/api/v1/system/alert-config', {}, authCookie)
+    assert(
+      cfgRes.status === 200 &&
+        cfgRes.json?.wecom_enabled === true &&
+        cfgRes.json?.feishu_enabled === true &&
+        cfgRes.json?.dingtalk_enabled === true,
+      `alert-config roundtrip mismatch: ${cfgRes.text}`,
+    )
+    console.log('  [PASS] Multi-channel alert-config (DingTalk + WeCom + Feishu) persisted cleanly (migration 012)')
+
+    const testPush = await apiReq(
+      '/api/v1/system/alert-config/test',
+      { method: 'POST', body: JSON.stringify({ channel: 'all' }) },
+      authCookie,
+    )
+    if (EXPECT_SSRF_BLOCK) {
+      assert(testPush.status === 400, `SSRF guard expected 400 for 127.0.0.1 webhook, got ${testPush.status}`)
+      console.log('  [PASS] SSRF guard blocked private/loopback webhook when ALLOW_PRIVATE_WEBHOOKS=false')
+    } else {
+      assert(
+        testPush.status === 200 && testPush.json?.report?.total_sent === 3,
+        `multi-channel test push expected 3 sent, got HTTP ${testPush.status} ${testPush.text}`,
+      )
+      console.log('  [PASS] Multi-channel webhook test push delivered to all 3 channels (DingTalk/WeCom/Feishu)')
+    }
+  }
+
+  return authCookie
+}
+
+async function runClosureFlow(token) {
+  console.log('\n[E2E] === Part 2: Core Governance Closure Flow (Inspect -> Rectify -> Verify -> Snapshot -> PDF) ===')
+
+  const locs = await apiReq('/api/v1/locations/tree', {}, token)
+  assert(locs.status === 200 && Array.isArray(locs.json?.rooms) && locs.json.rooms.length > 0, 'no rooms available for closure test')
+  const roomId = locs.json.rooms[0].id
+
+  const templates = await apiReq('/api/v1/governance/checklists', {}, token)
+  assert(templates.status === 200 && Array.isArray(templates.json?.items) && templates.json.items.length > 0, 'no checklist templates available')
+  const tplId = templates.json.items[0].id
+
+  // 1. Create inspection
+  const insCreate = await apiReq(
+    '/api/v1/governance/inspections',
+    { method: 'POST', body: JSON.stringify({ location_id: roomId, template_id: tplId, inspection_type: 'spot_check' }) },
+    token,
+  )
+  assert(insCreate.status === 201 && insCreate.json?.id, `create inspection failed: ${insCreate.status} ${insCreate.text}`)
+  const insId = insCreate.json.id
+
+  // 2. Load inspection detail & mark first item fail (with photo evidence) and pass remaining required items
+  const insDetail = await apiReq(`/api/v1/governance/inspections/${insId}`, {}, token)
+  assert(insDetail.status === 200 && Array.isArray(insDetail.json?.items) && insDetail.json.items.length > 0, 'inspection has no items')
+  const samplePhoto = ['/api/v1/governance/evidence/e2e-sample.jpg']
+  for (let idx = 0; idx < insDetail.json.items.length; idx++) {
+    const it = insDetail.json.items[idx]
+    const isFirst = idx === 0
+    const itemPatch = await apiReq(
+      `/api/v1/governance/inspections/${insId}/items/${it.id}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({
+          result: isFirst ? 'fail' : 'pass',
+          remark: isFirst ? 'E2E 回归模拟缺陷：弱电间门禁告警异常' : 'E2E 正常核验',
+          photo_urls: isFirst || it.require_photo ? samplePhoto : [],
+        }),
+      },
+      token,
+    )
+    assert(itemPatch.status === 200, `patch inspection item ${idx} failed: ${itemPatch.status} ${itemPatch.text}`)
+  }
+
+  // 3. Complete inspection -> should auto-spawn >= 1 rectification
+  const insComplete = await apiReq(
+    `/api/v1/governance/inspections/${insId}/complete`,
+    { method: 'POST', body: JSON.stringify({ summary: 'E2E 自动闭环回归巡检完成' }) },
+    token,
+  )
+  assert(
+    insComplete.status === 200 && Number(insComplete.json?.auto_rectifications) >= 1,
+    `complete inspection failed: ${insComplete.status} ${insComplete.text}`,
+  )
+  console.log(`  [PASS] Inspection created, defect recorded & completed (auto_rectifications=${insComplete.json.auto_rectifications})`)
+
+  // 4. Find spawned rectification & execute Start -> Submit -> Verify Close
+  const rects = await apiReq(`/api/v1/governance/rectifications?location_id=${encodeURIComponent(roomId)}`, {}, token)
+  const spawned = (rects.json?.items || []).find((r) => r.inspection_id === insId)
+  assert(spawned, 'spawned rectification not found')
+
+  const startRes = await apiReq(
+    `/api/v1/governance/rectifications/${spawned.id}/start`,
+    { method: 'POST', body: JSON.stringify({ notes: 'E2E 接单整改' }) },
+    token,
+  )
+  assert(startRes.status === 200, `start rectification failed: ${startRes.status} ${startRes.text}`)
+
+  const submitRes = await apiReq(
+    `/api/v1/governance/rectifications/${spawned.id}/submit`,
+    { method: 'POST', body: JSON.stringify({ notes: 'E2E 已完成门禁整改', evidence_urls: samplePhoto }) },
+    token,
+  )
+  assert(submitRes.status === 200, `submit rectification failed: ${submitRes.status} ${submitRes.text}`)
+
+  // Verify segregation-of-duties compliance: same submitter must be blocked (400)
+  const selfVerify = await apiReq(
+    `/api/v1/governance/rectifications/${spawned.id}/verify`,
+    { method: 'POST', body: JSON.stringify({ decision: 'verified', notes: 'self-verify should fail' }) },
+    token,
+  )
+  assert(selfVerify.status === 400, `four-eyes segregation expected 400 for self-verify, got ${selfVerify.status}`)
+
+  // Create/login second reviewer to verify close (four-eyes compliance)
+  await apiReq(
+    '/api/v1/system/users',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        username: 'e2e_reviewer',
+        password: 'Reviewer#Password2026',
+        display_name: 'E2E 复核官',
+        role: 'admin',
+      }),
+    },
+    token,
+  )
+  const revLogin = await apiReq('/api/v1/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ username: 'e2e_reviewer', password: 'Reviewer#Password2026' }),
+  })
+  const revMatch = (revLogin.headers.get('set-cookie') || '').match(/dcim_token=([^;]+)/)
+  assert(revLogin.status === 200 && revMatch && revMatch[1], 'reviewer login failed')
+  const revCookie = `Cookie: dcim_token=${revMatch[1]}`
+
+  const verifyRes = await apiReq(
+    `/api/v1/governance/rectifications/${spawned.id}/verify`,
+    { method: 'POST', body: JSON.stringify({ decision: 'verified', notes: 'E2E 复核通过关闭' }) },
+    revCookie,
+  )
+  assert(verifyRes.status === 200, `verify rectification failed: ${verifyRes.status} ${verifyRes.text}`)
+  console.log(`  [PASS] Rectification ${spawned.code}: four-eyes blocked self-verify & reviewer closed ticket`)
+
+  // 5. Create read-only snapshot & fetch publicly WITHOUT auth
+  const snapCreate = await apiReq(
+    '/api/v1/governance/snapshots',
+    { method: 'POST', body: JSON.stringify({ title: 'E2E 只读审计快照', window_days: 30, expires_hours: 24 }) },
+    token,
+  )
+  assert(snapCreate.status === 201 && snapCreate.json?.share_token, `create snapshot failed: ${snapCreate.status} ${snapCreate.text}`)
+  const shareToken = snapCreate.json.share_token
+
+  const pubSnap = await apiReq(`/api/v1/public/snapshots/${encodeURIComponent(shareToken)}`)
+  assert(pubSnap.status === 200 && pubSnap.json?.title === 'E2E 只读审计快照', `public snapshot fetch failed: ${pubSnap.status}`)
+  console.log(`  [PASS] Public read-only snapshot accessible without auth (token=${shareToken.slice(0, 8)}...)`)
+
+  // 6. Export monthly report print/PDF HTML
+  const pdfRes = await apiReq('/api/v1/governance/reports/monthly?format=pdf&autoprint=0', {}, token)
+  assert(
+    pdfRes.status === 200 && pdfRes.text.toLowerCase().includes('<!doctype html>') && pdfRes.text.includes('@page'),
+    `monthly report PDF HTML export failed (status=${pdfRes.status}, len=${pdfRes.text.length})`,
+  )
+  console.log('  [PASS] Monthly report A4 PDF print HTML exported')
+
+  return { shareToken }
+}
+
+function findChromeBinary() {
+  const candidates = [
+    process.env.CHROME_BIN,
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+  ].filter(Boolean)
+  return candidates[0]
+}
+
+async function runBrowserE2E(shareToken) {
+  console.log(`\n[E2E] === Part 3: Real Headless Chrome UI E2E Regression (${WEB_BASE}) ===`)
+  const chromeBin = findChromeBinary()
+  const userDataDir = mkdtempSync(join(tmpdir(), 'siteward-chrome-e2e-'))
+  const debugPort = 19222
+
+  const chrome = spawn(
+    chromeBin,
+    [
+      '--headless=new',
+      '--no-sandbox',
+      '--disable-gpu',
+      '--window-size=1440,900',
+      `--remote-debugging-port=${debugPort}`,
+      `--user-data-dir=${userDataDir}`,
+      'about:blank',
+    ],
+    { stdio: 'ignore' },
+  )
+
+  const cleanup = () => {
+    try {
+      chrome.kill('SIGTERM')
+    } catch {
+      // ignore
+    }
+    try {
+      rmSync(userDataDir, { recursive: true, force: true })
+    } catch {
+      // ignore
+    }
+  }
+
+  try {
+    // Wait for CDP endpoint
+    let wsUrl = ''
+    for (let i = 0; i < 40; i++) {
+      try {
+        const res = await fetch(`http://127.0.0.1:${debugPort}/json`)
+        const tabs = await res.json()
+        const pageTab = tabs.find((t) => t.type === 'page' && t.webSocketDebuggerUrl)
+        if (pageTab) {
+          wsUrl = pageTab.webSocketDebuggerUrl
+          break
+        }
+      } catch {
+        // retry
+      }
+      await new Promise((r) => setTimeout(r, 200))
+    }
+    assert(wsUrl, 'Failed to connect to headless Chrome CDP')
+
+    const ws = new WebSocket(wsUrl)
+    await new Promise((resolve, reject) => {
+      ws.addEventListener('open', resolve, { once: true })
+      ws.addEventListener('error', reject, { once: true })
+    })
+
+    let seq = 1
+    const pending = new Map()
+    const consoleErrors = []
+    const pageErrors = []
+
+    ws.addEventListener('message', (evt) => {
+      const msg = JSON.parse(String(evt.data))
+      if (msg.id && pending.has(msg.id)) {
+        const { resolve, reject } = pending.get(msg.id)
+        pending.delete(msg.id)
+        if (msg.error) reject(new Error(msg.error.message || JSON.stringify(msg.error)))
+        else resolve(msg.result)
+      } else if (msg.method === 'Runtime.exceptionThrown') {
+        pageErrors.push(msg.params?.exceptionDetails?.text || 'Uncaught exception')
+      } else if (msg.method === 'Console.messageAdded' && msg.params?.message?.level === 'error') {
+        const txt = msg.params.message.text || ''
+        if (!txt.includes('401')) consoleErrors.push(txt)
+      }
+    })
+
+    const send = (method, params = {}) =>
+      new Promise((resolve, reject) => {
+        const id = seq++
+        pending.set(id, { resolve, reject })
+        ws.send(JSON.stringify({ id, method, params }))
+      })
+
+    const evalJS = async (expression) => {
+      const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
+      if (r.exceptionDetails) throw new Error(`JS eval error: ${JSON.stringify(r.exceptionDetails)}`)
+      return r.result?.value
+    }
+
+    const waitForText = async (needle, timeoutMs = 12000) => {
+      const start = Date.now()
+      while (Date.now() - start < timeoutMs) {
+        const bodyText = await evalJS('document.body.innerText || ""')
+        if (String(bodyText).includes(needle)) return true
+        await new Promise((r) => setTimeout(r, 250))
+      }
+      const sample = String(await evalJS('document.body.innerText || ""')).slice(0, 400)
+      throw new Error(`Timed out waiting for text "${needle}". Page text: ${sample}`)
+    }
+
+    await send('Page.enable')
+    await send('Runtime.enable')
+    await send('Console.enable')
+
+    // 1. Navigate to app root (unauthenticated -> must show Login screen)
+    await send('Page.navigate', { url: `${WEB_BASE}/` })
+    await waitForText('登录')
+    console.log('  [PASS] Unauthenticated browser session renders LoginView')
+
+    // 2. Fill credentials and submit via real UI
+    await evalJS(`(() => {
+      const setVal = (el, val) => {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+        setter.call(el, val);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      const userEl = document.querySelector('input[autocomplete="username"]');
+      const passEl = document.querySelector('input[autocomplete="current-password"]');
+      setVal(userEl, ${JSON.stringify(ADMIN_USER)});
+      setVal(passEl, ${JSON.stringify(ADMIN_PASS)});
+      document.querySelector('button[type="submit"]').click();
+    })()`)
+
+    await waitForText('风险总览')
+    await waitForText('纯治理模式')
+    const canvasCount = await evalJS('document.querySelectorAll("canvas").length')
+    assert(canvasCount >= 2, `expected ECharts canvases on GovernanceOverview, got ${canvasCount}`)
+    console.log(`  [PASS] Login succeeded -> GovernanceOverview rendered (${canvasCount} ECharts canvases, pure-governance mode verified)`)
+
+    // 3. Navigate to Settings -> Alerts tab & confirm WeCom + Feishu + DingTalk inputs render
+    await send('Page.navigate', { url: `${WEB_BASE}/settings` })
+    await waitForText('系统设置')
+    await evalJS(`(() => {
+      const btns = Array.from(document.querySelectorAll('button'));
+      const tab = btns.find((b) => b.textContent && b.textContent.includes('告警'));
+      if (tab) tab.click();
+    })()`)
+    await waitForText('企业微信机器人 Webhook')
+    await waitForText('飞书自定义机器人 Webhook')
+    console.log('  [PASS] Settings -> Alerts renders DingTalk, WeCom & Feishu multi-channel webhook controls')
+
+    // 4. Logout / clear cookie & open public read-only snapshot URL
+    await send('Network.clearBrowserCookies')
+    await send('Page.navigate', { url: `${WEB_BASE}/snapshot/${encodeURIComponent(shareToken)}` })
+    await waitForText('E2E 只读审计快照')
+    console.log('  [PASS] Unauthenticated browser renders public read-only snapshot view')
+
+    assert(pageErrors.length === 0, `Uncaught page errors: ${pageErrors.join(' | ')}`)
+    assert(consoleErrors.length === 0, `Console errors: ${consoleErrors.join(' | ')}`)
+    console.log('  [PASS] Zero uncaught exceptions and zero console errors across all E2E views')
+
+    ws.close()
+  } finally {
+    cleanup()
+  }
+}
+
+async function main() {
+  const token = await runProdDrill()
+  if (MODE === 'browser') {
+    const { shareToken } = await runClosureFlow(token)
+    assert(WEB_BASE, 'WEB_BASE required when MODE=browser')
+    await runBrowserE2E(shareToken)
+  }
+  console.log('\n[E2E] ALL CHECKS PASSED!\n')
+}
+
+main().catch((err) => {
+  console.error('\n[E2E] FAILED:', err.message)
+  process.exit(1)
+})

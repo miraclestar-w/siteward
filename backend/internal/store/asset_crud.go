@@ -314,6 +314,33 @@ func (s *PGStore) ListUsers(ctx context.Context) ([]domain.User, error) {
 	return out, rows.Err()
 }
 
+// EnsureBootstrapAdmin creates an initial admin user ONLY when the users table is completely empty.
+// Safe for production nodemo deployments: never overwrites or resets existing accounts.
+func (s *PGStore) EnsureBootstrapAdmin(ctx context.Context, username, password string) (bool, error) {
+	username = strings.TrimSpace(username)
+	if username == "" {
+		username = "admin"
+	}
+	if strings.TrimSpace(password) == "" {
+		return false, nil
+	}
+	var cnt int
+	if err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM users`).Scan(&cnt); err != nil {
+		return false, err
+	}
+	if cnt > 0 {
+		return false, nil
+	}
+	if len(password) < 10 {
+		return false, fmt.Errorf("BOOTSTRAP_ADMIN_PASSWORD 长度不能少于 10 位")
+	}
+	_, err := s.CreateUser(ctx, "bootstrap", username, password, "系统管理员", "admin", nil, nil, "")
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func (s *PGStore) CreateUser(ctx context.Context, actor, username, password, displayName, role string, vendorID *string, siteScopes []string, notifyPhone string) (*domain.User, error) {
 	username = strings.TrimSpace(username)
 	if username == "" || len(password) < 8 {

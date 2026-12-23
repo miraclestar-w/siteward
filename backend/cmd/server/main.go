@@ -128,6 +128,16 @@ func main() {
 	if seedDemo {
 		runDemoSeeds(ctx, pg, nodeID)
 	}
+	if bootPass := os.Getenv("BOOTSTRAP_ADMIN_PASSWORD"); strings.TrimSpace(bootPass) != "" {
+		bootUser := envOr("BOOTSTRAP_ADMIN_USER", "admin")
+		created, bootErr := pg.EnsureBootstrapAdmin(ctx, bootUser, bootPass)
+		if bootErr != nil {
+			fatalLog("bootstrap admin failed", "component", "bootstrap", "error", bootErr)
+		}
+		if created {
+			slog.Info("bootstrapped initial production admin account", "component", "bootstrap", "username", bootUser)
+		}
+	}
 	enableMockTargets := envMode != "production" && enableTelemetry && seedDemo && envOr("ENABLE_MOCK_TARGETS", "true") == "true"
 	startMockTargetsIfEnabled(ctx, pg, nodeID, enableMockTargets)
 
