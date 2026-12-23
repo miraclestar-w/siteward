@@ -79,6 +79,21 @@ func (s *PGStore) ApplyMigrationFile(ctx context.Context, path string) error {
 	return nil
 }
 
+// DefaultMigrationFiles defines the canonical ordered SQL migration sequence shared by server startup and live tests.
+var DefaultMigrationFiles = []string{
+	"001_init.sql",
+	"002_governance.sql",
+	"003_enhancements.sql",
+	"004_security_devices.sql",
+	"005_infra_ap_ac_odf_ups_bat.sql",
+	"006_governance_v2.sql",
+	"007_wiki_knowledge.sql",
+	"008_wiki_page_versions.sql",
+	"009_partition_and_scale.sql",
+	"010_wiki_manual_edit.sql",
+	"011_grafana_governance_features.sql",
+}
+
 // RunMigrations acquires a dedicated single connection for pg_advisory_lock so session locks
 // always unlock on the exact same connection, and records applied versions in schema_migrations.
 func (s *PGStore) RunMigrations(ctx context.Context, migrationsDir string, files []string) error {
@@ -280,6 +295,16 @@ func (s *PGStore) ListRacks(ctx context.Context, roomID string) ([]domain.Rack, 
 }
 
 func (s *PGStore) ListDevices(ctx context.Context, roomID, rackID string) ([]domain.Device, error) {
+	return s.listDevices(ctx, roomID, rackID, true)
+}
+
+// ListDevicesRawForPoller returns devices with unmasked ProtocolCfg strictly for internal SNMP/SSH pollers.
+// Never pass the returned slice directly to external API responses.
+func (s *PGStore) ListDevicesRawForPoller(ctx context.Context) ([]domain.Device, error) {
+	return s.listDevices(ctx, "", "", false)
+}
+
+func (s *PGStore) listDevices(ctx context.Context, roomID, rackID string, maskSecrets bool) ([]domain.Device, error) {
 	query := `
 		SELECT d.id, d.room_id, d.rack_id, d.u_position, d.mount_face, d.room_pos_x, d.room_pos_y,
 		       d.profile_id, p.slug, p.category, p.vendor, p.model, p.u_size, p.rated_power_w, p.front_image_url,
@@ -305,7 +330,9 @@ func (s *PGStore) ListDevices(ctx context.Context, roomID, rackID string) ([]dom
 		}
 		_ = json.Unmarshal(protoRaw, &d.ProtocolCfg)
 		_ = json.Unmarshal(attrsRaw, &d.Attrs)
-		MaskSecrets(d.ProtocolCfg)
+		if maskSecrets {
+			MaskSecrets(d.ProtocolCfg)
+		}
 		out = append(out, d)
 	}
 	return out, rows.Err()
@@ -550,6 +577,28 @@ func (s *PGStore) InsertEvent(ctx context.Context, ev *domain.Event) error {
 }
 
 // AckEvent records acknowledgement WITHOUT resolving an ongoing fault!
+// GetInterfaceRoomID returns the owning room_id for a given interface.
+func (s *PGStore) GetInterfaceRoomID(ctx context.Context, ifID string) (string, error) {
+	var roomID string
+	err := s.Pool.QueryRow(ctx, `
+		SELECT d.room_id::text
+		FROM interfaces i
+		JOIN devices d ON d.id = i.device_id
+		WHERE i.id = $1`, ifID).Scan(&roomID)
+	return roomID, err
+}
+
+// GetEventLocationID returns the room/location ID associated with an event (either direct location_id or via device_id).
+func (s *PGStore) GetEventLocationID(ctx context.Context, eventID int64) (string, error) {
+	var locID string
+	err := s.Pool.QueryRow(ctx, `
+		SELECT COALESCE(e.location_id::text, d.room_id::text, '')
+		FROM events e
+		LEFT JOIN devices d ON d.id = e.device_id
+		WHERE e.id = $1`, eventID).Scan(&locID)
+	return locID, err
+}
+
 func (s *PGStore) AckEvent(ctx context.Context, eventID int64, user string) error {
 	_, err := s.Pool.Exec(ctx, `UPDATE events SET acked_by = $2, acked_at = now() WHERE id = $1`, eventID, user)
 	return err

@@ -110,6 +110,8 @@ func (s *Server) registerGovernanceRoutes() {
 
 	s.mux.HandleFunc("POST /api/v1/governance/attachments", rectSubmitAuth(s.handleUploadAttachment))
 	s.mux.HandleFunc("GET /api/v1/governance/attachments/{id}", anyAuth(s.handleGetAttachment))
+
+	s.registerGrafanaGovernanceRoutes(anyAuth, govWrite, reviewAuth, adminAuth)
 }
 
 func (s *Server) reportScopeKey(c *Claims) string {
@@ -669,10 +671,17 @@ func (s *Server) handleMonthlyReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rep.ScopeKey = s.reportScopeKey(c)
-	if r.URL.Query().Get("format") == "markdown" {
+	switch strings.ToLower(r.URL.Query().Get("format")) {
+	case "markdown":
 		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 		w.Header().Set("Content-Disposition", `attachment; filename="workplace-governance-report-`+rep.Month+`.md"`)
 		_, _ = w.Write([]byte(rep.Markdown))
+		return
+	case "pdf", "print":
+		autoPrint := r.URL.Query().Get("autoprint") != "0"
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Disposition", `inline; filename="workplace-governance-report-`+rep.Month+`.html"`)
+		_, _ = w.Write([]byte(store.RenderMonthlyReportPrintHTML(rep, autoPrint)))
 		return
 	}
 	writeJSON(w, http.StatusOK, rep)
@@ -785,6 +794,8 @@ func (s *Server) handleImportNetBoxProfile(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) {
+	const maxUploadBytes = 12 << 20 // 10 MiB file + multipart overhead
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
 	ctx := r.Context()
 	c := ClaimsFromContext(ctx)
 	if err := r.ParseMultipartForm(10 << 20); err != nil {

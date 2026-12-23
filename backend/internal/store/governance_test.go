@@ -53,6 +53,25 @@ func TestRenderMonthlyReportMarkdown(t *testing.T) {
 			t.Fatalf("report markdown missing %q:\n%s", want, md)
 		}
 	}
+
+	htmlDoc := RenderMonthlyReportPrintHTML(&domain.MonthlyReport{
+		Month:              "2026-12",
+		ScopeKey:           "global",
+		GeneratedAt:        time.Now(),
+		RollingCoveragePct: 88.5,
+		OverdueRectifications: []domain.Rectification{
+			{Code: "REC-001", LocationName: "上海2F", RiskLevel: "critical", Title: "<script>UPS</script>", OwnerName: "王工", DueDate: "2026-12-18"},
+		},
+		HQEscalations: []string{"[REC-001] 需本部审批电池预算"},
+	}, true)
+	for _, want := range []string{"@page", "2026-12", "88.5%", "&lt;script&gt;UPS&lt;/script&gt;", "window.print()"} {
+		if !strings.Contains(htmlDoc, want) {
+			t.Fatalf("print HTML missing %q", want)
+		}
+	}
+	if strings.Contains(htmlDoc, "<script>UPS</script>") {
+		t.Fatalf("print HTML failed to escape untrusted text")
+	}
 }
 
 func TestParseCircuitsCSV(t *testing.T) {
