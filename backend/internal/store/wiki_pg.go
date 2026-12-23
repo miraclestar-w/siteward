@@ -45,7 +45,6 @@ func (s *PGStore) ListQAs(ctx context.Context, category, keyword, deviceModel, c
 	if keyword != "" {
 		q += fmt.Sprintf(" AND (question ILIKE $%d OR answer_md ILIKE $%d OR device_model ILIKE $%d OR carrier ILIKE $%d OR array_to_string(tags, ' ') ILIKE $%d)", argN, argN, argN, argN, argN)
 		args = append(args, "%"+keyword+"%")
-		argN++
 	}
 	q += " ORDER BY updated_at DESC, code DESC"
 
@@ -304,7 +303,7 @@ func (s *PGStore) BuildWikiDocuments(ctx context.Context, role, scopeKey string,
 
 		// 01-ledger/workplaces-overview
 		var sbOverview strings.Builder
-		sbOverview.WriteString(fmt.Sprintf("# 01. 职场基础设施活台账总册（更新于 %s）\n\n", nowStr))
+		fmt.Fprintf(&sbOverview, "# 01. 职场基础设施活台账总册（更新于 %s）\n\n", nowStr)
 		sbOverview.WriteString("> 本文档由 SiteWard 台账数据库实时生成，作为可读台账镜像同步至 Wiki。\n\n")
 		sbOverview.WriteString("| 职场 | 编码 | 机房数 | 机柜/设备 | 双专线 | 未闭环整改 | 风险分 |\n| :--- | :--- | ---: | :--- | :---: | ---: | ---: |\n")
 		for _, w := range ov.Workplaces {
@@ -316,13 +315,13 @@ func (s *PGStore) BuildWikiDocuments(ctx context.Context, role, scopeKey string,
 			if rc == 0 {
 				rc = 1
 			}
-			sbOverview.WriteString(fmt.Sprintf("| %s · %s | `%s` | %d | %d柜 / %d台 | %s | %d（逾期 %d） | **%d** |\n",
-				w.CityName, w.Name, w.Code, rc, w.RackCount, w.DeviceCount, dual, w.OpenRectifications, w.OverdueCount, w.RiskScore))
+			fmt.Fprintf(&sbOverview, "| %s · %s | `%s` | %d | %d柜 / %d台 | %s | %d（逾期 %d） | **%d** |\n",
+				w.CityName, w.Name, w.Code, rc, w.RackCount, w.DeviceCount, dual, w.OpenRectifications, w.OverdueCount, w.RiskScore)
 		}
 		if len(vendors) > 0 {
 			sbOverview.WriteString("\n## 维保与专线供应商名录\n\n| 编码 | 名称 | 服务类型 | 联系人 | 电话 | SLA |\n| :--- | :--- | :--- | :--- | :--- | ---: |\n")
 			for _, v := range vendors {
-				sbOverview.WriteString(fmt.Sprintf("| `%s` | %s | %s | %s | %s | %dh |\n", v.Code, v.Name, v.ServiceType, v.ContactName, v.ContactPhone, v.SLAHours))
+				fmt.Fprintf(&sbOverview, "| `%s` | %s | %s | %s | %s | %dh |\n", v.Code, v.Name, v.ServiceType, v.ContactName, v.ContactPhone, v.SLAHours)
 			}
 		}
 		appendPage("01-ledger/workplaces-overview", "01-活台账", "职场与供应商活台账总册", sbOverview.String())

@@ -131,7 +131,7 @@ func EvaluateISPAnomaly(avgLatencyMs, jitterStdMs, lossPct float64) bool {
 
 func (s *PGStore) IngestISPMinute(ctx context.Context, locationID string, circuitID *string, target string, bucket time.Time, avgMs, maxMs, jitterMs, lossPct float64, rawSamples []any) (*domain.ISPMinuteSummary, error) {
 	isAnomaly := EvaluateISPAnomaly(avgMs, jitterMs, lossPct)
-	var rawJSON []byte = []byte("[]")
+	rawJSON := []byte("[]")
 	if isAnomaly && len(rawSamples) > 0 {
 		rawJSON, _ = json.Marshal(rawSamples)
 	}

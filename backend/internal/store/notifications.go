@@ -114,7 +114,7 @@ func BuildFeishuInteractivePayload(title, body, severity string) []byte {
 
 func postJSONWebhook(ctx context.Context, webhookURL string, payload []byte) error {
 	if err := ValidateOutboundURL(webhookURL); err != nil {
-		return fmt.Errorf("Webhook 地址不合法或被安全策略拦截: %w", err)
+		return fmt.Errorf("webhook 地址不合法或被安全策略拦截: %w", err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, webhookURL, bytes.NewReader(payload))
 	if err != nil {

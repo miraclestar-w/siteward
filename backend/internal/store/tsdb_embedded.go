@@ -19,8 +19,8 @@ import (
 
 const (
 	hotWindowSec      int64 = 3600 // Retain 60m hot samples in flat value slices (zero pointer GC)
-	hotMaxSmallSeries       = 1024
-	hotMaxLargeSeries       = 96
+	hotMaxSmallSeries int   = 1024
+	hotMaxLargeSeries int   = 96
 )
 
 type hotPoint struct {
@@ -437,19 +437,6 @@ func labelValue(labels []tstorage.Label, name string) string {
 		}
 	}
 	return ""
-}
-
-func (e *EmbeddedTSDB) matchingSeries(metric string, filter map[string]string) [][]tstorage.Label {
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-	m := e.series[metric]
-	var out [][]tstorage.Label
-	for _, hs := range m {
-		if matchFilterLabels(hs.labels, filter) {
-			out = append(out, hs.labels)
-		}
-	}
-	return out
 }
 
 type parsedPromExpr struct {

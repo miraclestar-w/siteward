@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -577,7 +578,6 @@ func (s *PGStore) InsertEvent(ctx context.Context, ev *domain.Event) error {
 	return s.IngestEventWithEngine(ctx, ev)
 }
 
-// AckEvent records acknowledgement WITHOUT resolving an ongoing fault!
 // GetInterfaceRoomID returns the owning room_id for a given interface.
 func (s *PGStore) GetInterfaceRoomID(ctx context.Context, ifID string) (string, error) {
 	var roomID string
@@ -882,7 +882,7 @@ func (s *PGStore) GetClusterStatus(ctx context.Context, selfNodeID string) (*dom
 	pRows, err := s.Pool.Query(ctx, `
 		SELECT from_node, to_node, status, rtt_ms, clock_skew_ms, fail_streak, error_message, checked_at
 		FROM cluster_peer_checks ORDER BY from_node, to_node`)
-	if err != nil && err != pgx.ErrNoRows {
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
 	}
 	if pRows != nil {

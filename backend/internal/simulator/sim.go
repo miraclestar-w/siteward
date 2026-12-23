@@ -481,6 +481,7 @@ func (e *Engine) dispatchWebhook(ev *domain.Event) {
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := store.OutboundHTTPClient().Do(req)
 	if err == nil {
+		defer func() { _ = resp.Body.Close() }()
 		store.DrainAndClose(resp)
 	}
 }
