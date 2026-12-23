@@ -10,7 +10,7 @@
   <a href="https://siteward.miracle.us.ci">在线演示</a> ·
   <a href="#部署与体验">快速上手</a> ·
   <a href="#ghcr-容器快速启动">Docker 部署</a> ·
-  <a href="FLY_INSPECTION_GUIDE.md">飞检手册</a> ·
+  <a href="docs/guides/FLY_INSPECTION_GUIDE.md">飞检手册</a> ·
   <a href="https://github.com/miraclestar-w/siteward/issues">反馈问题</a>
 </p>
 
@@ -52,6 +52,10 @@ SiteWard（Workplace Infrastructure Guard）面向 **企业多城市办公职场
 
 ![Wiki 知识库活台账与修订记录](docs/showcase/04_wiki_versioned_ledger.png)
 
+**固化只读汇报快照（免登录审计视图 & A4 打印/PDF）**
+
+![治理大屏只读固化快照](docs/showcase/07_readonly_snapshot.png)
+
 **全库备份恢复与桌面/移动端现场核验**
 
 ![数据备份恢复与跨端视图](docs/showcase/05_backup_restore.png)
@@ -81,7 +85,7 @@ docker compose -f docker-compose.demo.yml pull siteward-api siteward-web
 docker compose -f docker-compose.demo.yml up -d
 ```
 
-服务将自动拉取 GitHub Actions 构建好的多架构镜像并拉起 PostgreSQL 16、Go 后端与 Nginx 前端；更多环境变量与 NAT 后边缘采集模板见 [运维部署指南](ADMIN_GUIDE.md)。
+服务将自动拉取 GitHub Actions 构建好的多架构镜像并拉起 PostgreSQL 16、Go 后端与 Nginx 前端；更多环境变量与 NAT 后边缘采集模板见 [运维部署指南](docs/guides/ADMIN_GUIDE.md)。
 
 ### 源码本地开发
 
@@ -117,22 +121,20 @@ make dev-frontend
 3. **现场核验与整改复验**：通过桌面端或手机端逐项录入实测值与现场水印照片；对不合格项生成整改单派给对应供应商，由评审人员独立复验后方可关闭。
 4. **复盘沉淀与月报导出**：发生故障时结合时间线定位同类设备或同运营商职场隐患；整改与检查结果自动同步至「Wiki 活台账」，月底导出不可变月度报告。
 
-现场检查 SOP 与 Windows / macOS 网络实测脚本见 [飞检操作与测试指南](FLY_INSPECTION_GUIDE.md)。
+现场检查 SOP 与 Windows / macOS 网络实测脚本见 [飞检操作与测试指南](docs/guides/FLY_INSPECTION_GUIDE.md)。
 
 ## 文档与工程说明
 
 | 想了解什么 | 文档 |
 | --- | --- |
-| 主航道治理设计、风险算法与整改状态机 | [治理设计说明](GOVERNANCE.md) |
-| 现场飞检 6 步 SOP 与跨端测速脚本 | [飞检操作与测试指南](FLY_INSPECTION_GUIDE.md) |
-| 五类角色日常操作指引 | [用户使用手册](USER_GUIDE.md) |
-| 生产部署、镜像拉取、迁移、告警与 HA 验证 | [运维部署指南](ADMIN_GUIDE.md) |
+| 主航道治理设计、风险算法与整改状态机 | [治理设计说明](docs/guides/GOVERNANCE.md) |
+| 现场飞检 6 步 SOP 与跨端测速脚本 | [飞检操作与测试指南](docs/guides/FLY_INSPECTION_GUIDE.md) |
+| 五类角色日常操作指引 | [用户使用手册](docs/guides/USER_GUIDE.md) |
+| 生产部署、镜像拉取、迁移、告警与 HA 验证 | [运维部署指南](docs/guides/ADMIN_GUIDE.md) |
 | 总体架构、表结构与三层物模型回退 | [系统架构文档](ARCHITECTURE.md) |
 | 51 款标准硬件 YAML 物模型与资产库 | [设备物模型清单](DEVICE_CATALOG.md) |
-| 性能审计、基于属性的测试（PBT）与不变量证明 | [审计与正确性证明](AUDIT_AND_PROOFS.md) |
-| 可选时序遥测、降级模式与 64 位采集 | [可观测说明](MONITORING.md) |
-| 视觉规范与 Brand Kit | [品牌设计规范](BRAND_KIT.md) |
-| 产品化提案与 3 分钟演示路线 | [项目说明（Pitch）](PORTFOLIO_PITCH.md) |
+| 可选时序遥测、降级模式与 64 位采集 | [可观测说明](docs/guides/MONITORING.md) |
+| 历史审计、PBT 证明、Brand Kit 与 Pitch 归档 | [`docs/archive/`](docs/archive/) |
 | 开发协作规范与架构红线 | [开发者指南](AGENTS.md) |
 
 **项目定位说明：** SiteWard 为面向企业职场基础设施治理的完整功能原型，演示环境中的职场、设备与故障数据均为模拟数据。
