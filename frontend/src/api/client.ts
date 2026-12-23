@@ -2,6 +2,8 @@ import type {
   AccessAuditResult,
   AlertRulesConfig,
   AuditLogItem,
+  APIToken,
+  APITokenCreateResult,
   AuthUser,
   BackupHealthSummary,
   BackupRestoreResult,
@@ -559,6 +561,16 @@ export const api = {
     }
     return request<BackupVerifyResult>('/api/v1/system/backup/verify', { method: 'POST' })
   },
+  apiTokens: () => request<{ items: APIToken[] }>('/api/v1/system/api-tokens'),
+  createApiToken: (body: { name: string; role: string; site_scopes?: string[]; expires_in_days?: number }) =>
+    request<APITokenCreateResult>('/api/v1/system/api-tokens', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  revokeApiToken: (id: string) =>
+    request<{ status: string; id: string }>(`/api/v1/system/api-tokens/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
 }
 
 export function formatBps(bps?: number): string {

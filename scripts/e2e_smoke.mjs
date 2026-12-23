@@ -410,6 +410,46 @@ async function runClosureFlow(token) {
   assert(got429, 'expected login brute-force probe to hit HTTP 429 rate limit')
   console.log('  [PASS] Auth login rate limiter enforced HTTP 429 + Retry-After: 60')
 
+  // 9. Scoped API Token (sw_pat_) lifecycle, X-Request-ID echo & 413 body limit protection
+  const reqIdProbe = await apiReq('/api/v1/profiles', { headers: { 'X-Request-ID': 'e2e-trace-001' } }, token)
+  assert(
+    reqIdProbe.status === 200 && reqIdProbe.headers.get('x-request-id') === 'e2e-trace-001',
+    `expected X-Request-ID echo, got ${reqIdProbe.headers.get('x-request-id')}`,
+  )
+
+  const tokCreate = await apiReq(
+    '/api/v1/system/api-tokens',
+    { method: 'POST', body: JSON.stringify({ name: 'E2E Viewer Token', role: 'viewer', expires_in_days: 7 }) },
+    token,
+  )
+  assert(
+    tokCreate.status === 201 && tokCreate.json?.plain_token?.startsWith('sw_pat_') && tokCreate.json?.token?.id,
+    `create API token failed: ${tokCreate.status} ${tokCreate.text}`,
+  )
+  const pat = tokCreate.json.plain_token
+  const tokId = tokCreate.json.token.id
+
+  const patRead = await apiReq('/api/v1/profiles', { headers: { 'X-API-Key': pat } })
+  assert(patRead.status === 200, `X-API-Key viewer read failed: ${patRead.status}`)
+
+  const patForbidden = await apiReq('/api/v1/system/api-tokens', { headers: { 'X-API-Key': pat } })
+  assert(patForbidden.status === 403, `viewer X-API-Key should get 403 on admin endpoint, got ${patForbidden.status}`)
+
+  const tokRevoke = await apiReq(`/api/v1/system/api-tokens/${encodeURIComponent(tokId)}`, { method: 'DELETE' }, token)
+  assert(tokRevoke.status === 200, `revoke API token failed: ${tokRevoke.status}`)
+
+  const patAfterRevoke = await apiReq('/api/v1/profiles', { headers: { 'X-API-Key': pat } })
+  assert(patAfterRevoke.status === 401, `revoked X-API-Key should get 401, got ${patAfterRevoke.status}`)
+  console.log('  [PASS] Scoped API Token (sw_pat_) lifecycle: create -> X-API-Key auth -> RBAC 403 -> revoke -> 401')
+
+  const oversized = JSON.stringify({ name: 'x'.repeat(4 * 1024 * 1024 + 4096) })
+  const bodyLimitRes = await apiReq('/api/v1/system/api-tokens', { method: 'POST', body: oversized }, token)
+  assert(
+    bodyLimitRes.status === 413 || bodyLimitRes.status === 400,
+    `oversized >4MB JSON should be rejected (413/400), got ${bodyLimitRes.status}`,
+  )
+  console.log(`  [PASS] Oversized JSON body limit enforced (HTTP ${bodyLimitRes.status}) & X-Request-ID echo verified`)
+
   return { shareToken }
 }
 
@@ -551,13 +591,49 @@ async function runBrowserE2E(shareToken) {
 
     await waitForText('风险总览')
     await waitForText('纯治理模式')
-    const canvasCount = await evalJS('document.querySelectorAll("canvas").length')
+    const waitForCanvases = async (minCount = 2, timeoutMs = 8000) => {
+      const start = Date.now()
+      while (Date.now() - start < timeoutMs) {
+        const cnt = await evalJS('document.querySelectorAll("canvas").length')
+        if (cnt >= minCount) return cnt
+        await new Promise((r) => setTimeout(r, 200))
+      }
+      return await evalJS('document.querySelectorAll("canvas").length')
+    }
+    const canvasCount = await waitForCanvases(2)
     assert(canvasCount >= 2, `expected ECharts canvases on GovernanceOverview, got ${canvasCount}`)
     console.log(`  [PASS] Login succeeded -> GovernanceOverview rendered (${canvasCount} ECharts canvases, pure-governance mode verified)`)
 
-    // 3. Navigate to Settings -> Alerts tab & confirm WeCom + Feishu + DingTalk inputs render
-    await send('Page.navigate', { url: `${WEB_BASE}/settings` })
-    await waitForText('系统设置')
+    // 3. Open Cmd+K Command Palette & jump to Settings via keyboard
+    await evalJS(`(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true }));
+    })()`)
+    await waitForText('快速跳转')
+    await evalJS(`(() => {
+      const input = document.querySelector('input[placeholder*="搜索功能模块"]');
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+      setter.call(input, 'openapi');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`)
+    await new Promise((r) => setTimeout(r, 150))
+    await evalJS(`(() => {
+      const input = document.querySelector('input[placeholder*="搜索功能模块"]');
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    })()`)
+    await waitForText('系统状态与审计')
+    console.log('  [PASS] Cmd+K Command Palette fuzzy jump -> SettingsPage via keyboard Enter')
+
+    // 3b. Switch to Audit & Backup tab -> verify OpenAPI 3.1 & Scoped API Token panel
+    await evalJS(`(() => {
+      const btns = Array.from(document.querySelectorAll('button'));
+      const tab = btns.find((b) => b.textContent && b.textContent.includes('系统状态与审计'));
+      if (tab) tab.click();
+    })()`)
+    await waitForText('API 访问令牌（Scoped PAT）')
+    await waitForText('查看 OpenAPI 3.1 JSON')
+    console.log('  [PASS] Settings -> Audit renders Scoped API Token (PAT) manager & OpenAPI 3.1 links')
+
+    // 3c. Switch to Alerts tab & confirm WeCom + Feishu + DingTalk inputs render
     await evalJS(`(() => {
       const btns = Array.from(document.querySelectorAll('button'));
       const tab = btns.find((b) => b.textContent && b.textContent.includes('告警'));

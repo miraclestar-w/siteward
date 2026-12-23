@@ -39,6 +39,41 @@ func applySecurityHeaders(w http.ResponseWriter) {
 	}
 }
 
+const defaultMaxJSONBodyBytes int64 = 4 << 20 // 4 MiB cap for standard JSON/API payloads
+
+func isLargeUploadRequest(r *http.Request) bool {
+	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+	if strings.HasPrefix(ct, "multipart/form-data") {
+		return true
+	}
+	p := r.URL.Path
+	return strings.HasPrefix(p, "/api/v1/system/backup/restore") ||
+		strings.HasPrefix(p, "/api/v1/system/backup/verify") ||
+		strings.HasPrefix(p, "/api/v1/import/excel") ||
+		strings.HasPrefix(p, "/api/v1/attachments") ||
+		strings.HasPrefix(p, "/api/v1/governance/circuits/import-csv")
+}
+
+// limitRequestBody bounds standard JSON/API request payloads to prevent memory exhaustion DoS.
+// Multipart and backup/import endpoints enforce their own dedicated larger limits.
+func limitRequestBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+			if !isLargeUploadRequest(r) {
+				if r.ContentLength > defaultMaxJSONBodyBytes {
+					writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body too large"})
+					return
+				}
+				if r.Body != nil {
+					r.Body = http.MaxBytesReader(w, r.Body, defaultMaxJSONBodyBytes)
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // recoverPanic wraps an http.Handler so handler panics are logged cleanly and never drop connections abruptly.
 func recoverPanic(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -46,6 +81,7 @@ func recoverPanic(next http.Handler) http.Handler {
 			if rec := recover(); rec != nil {
 				slog.Error("http handler panic recovered",
 					"component", "http",
+					"request_id", w.Header().Get("X-Request-ID"),
 					"method", r.Method,
 					"path", r.URL.Path,
 					"panic", rec,

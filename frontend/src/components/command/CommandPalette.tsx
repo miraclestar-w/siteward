@@ -1,30 +1,91 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Search } from 'lucide-react'
+import { CornerDownLeft, Search } from 'lucide-react'
 import { api } from '../../api/client'
+import type { RoutePage } from '../../app/router'
 
 interface Props {
   open: boolean
   onClose: () => void
   onPickRoom: (roomId: string) => void
   onPickDevice: (deviceId: string) => void
+  onPickPage?: (page: RoutePage) => void
 }
 
-export function CommandPalette({ open, onClose, onPickRoom, onPickDevice }: Props) {
+interface QuickAction {
+  id: string
+  kind: 'page' | 'room' | 'device'
+  title: string
+  subtitle: string
+  badge: string
+  run: () => void
+}
+
+const NAV_SHORTCUTS: { page: RoutePage; title: string; subtitle: string; keywords: string }[] = [
+  { page: 'governance', title: '风险总览', subtitle: '月度治理看板、必检任务与合规趋势', keywords: 'overview home dashboard 风险 总览 首页 看板' },
+  { page: 'inspections', title: '飞检与现场验收', subtitle: '现场打卡、离线暂存与逐项验收', keywords: 'inspection check 飞检 巡检 验收 打卡' },
+  { page: 'rectifications', title: '整改工单闭环', subtitle: '四眼复核、SLA 升级与外包整改', keywords: 'rectification ticket sla 整改 工单 复核' },
+  { page: 'incidents', title: '故障复盘台账', subtitle: '故障时间线、根因归档与 MTTR 统计', keywords: 'incident outage postmortem 故障 复盘 事故' },
+  { page: 'room', title: '机房与机柜视图', subtitle: '42U 机柜立面、供电路线图与二维码标签', keywords: 'room rack floorplan power qr 机房 机柜 供电 标签' },
+  { page: 'ledger', title: '专线与责任台账', subtitle: '运营商专线、机房责任人与服务商通讯录', keywords: 'ledger circuit isp vendor 专线 台账 运营商 联系人' },
+  { page: 'wiki', title: '运维知识库 Wiki', subtitle: '标准作业手册、应急预案与版本历史', keywords: 'wiki sop doc 知识库 手册 预案 文档' },
+  { page: 'catalog', title: '设备型号与面板库', subtitle: 'YAML 设备画像、端口定义与立面图标', keywords: 'catalog profile yaml 型号 面板 设备库' },
+  { page: 'settings', title: '系统设置与审计', subtitle: '账号权限、SSO、Webhook、API 令牌、备份与审计 CSV', keywords: 'settings audit backup sso token openapi 设置 权限 审计 备份 令牌' },
+]
+
+export function CommandPalette({ open, onClose, onPickRoom, onPickDevice, onPickPage }: Props) {
   const [query, setQuery] = useState('')
+  const [activeIdx, setActiveIdx] = useState(0)
   const { data: locData } = useQuery({ queryKey: ['locations'], queryFn: api.locationsTree, enabled: open })
   const { data: devData } = useQuery({ queryKey: ['devices-all'], queryFn: () => api.devices(), enabled: open })
 
   useEffect(() => {
-    if (!open) setQuery('')
+    if (!open) {
+      setQuery('')
+      setActiveIdx(0)
+    }
   }, [open])
 
-  const results = useMemo(() => {
+  const sections = useMemo(() => {
     const q = query.trim().toLowerCase()
-    const rooms = (locData?.rooms ?? [])
+    const pages: QuickAction[] = onPickPage
+      ? NAV_SHORTCUTS.filter(
+          (n) =>
+            !q ||
+            n.title.toLowerCase().includes(q) ||
+            n.subtitle.toLowerCase().includes(q) ||
+            n.keywords.toLowerCase().includes(q),
+        )
+          .slice(0, q ? 5 : 4)
+          .map((n) => ({
+            id: `page:${n.page}`,
+            kind: 'page',
+            title: n.title,
+            subtitle: n.subtitle,
+            badge: '模块',
+            run: () => {
+              onPickPage(n.page)
+              onClose()
+            },
+          }))
+      : []
+
+    const rooms: QuickAction[] = (locData?.rooms ?? [])
       .filter((r) => !q || r.name.toLowerCase().includes(q) || r.code.toLowerCase().includes(q))
       .slice(0, 4)
-    const devs = (devData?.items ?? [])
+      .map((rm) => ({
+        id: `room:${rm.id}`,
+        kind: 'room',
+        title: rm.name,
+        subtitle: rm.code,
+        badge: `${rm.rack_count} 柜`,
+        run: () => {
+          onPickRoom(rm.id)
+          onClose()
+        },
+      }))
+
+    const devs: QuickAction[] = (devData?.items ?? [])
       .filter(
         (d) =>
           !q ||
@@ -34,10 +95,68 @@ export function CommandPalette({ open, onClose, onPickRoom, onPickDevice }: Prop
           (d.model ?? '').toLowerCase().includes(q),
       )
       .slice(0, 8)
-    return { rooms, devs }
-  }, [query, locData, devData])
+      .map((d) => ({
+        id: `dev:${d.id}`,
+        kind: 'device',
+        title: d.name,
+        subtitle: `${d.vendor} ${d.model}`.trim(),
+        badge: d.mgmt_ip || d.asset_tag,
+        run: () => {
+          onPickDevice(d.id)
+          onClose()
+        },
+      }))
+
+    const flat = [...pages, ...rooms, ...devs]
+    return { pages, rooms, devs, flat }
+  }, [query, locData, devData, onPickPage, onPickRoom, onPickDevice, onClose])
+
+  useEffect(() => {
+    setActiveIdx(0)
+  }, [query])
 
   if (!open) return null
+
+  const boundedIdx = sections.flat.length > 0 ? Math.min(activeIdx, sections.flat.length - 1) : -1
+
+  const renderGroup = (label: string, items: QuickAction[], startOffset: number) => {
+    if (items.length === 0) return null
+    return (
+      <div>
+        <div className="px-2.5 py-1 text-[11px] font-medium" style={{ color: 'var(--text-3)' }}>
+          {label}
+        </div>
+        {items.map((item, localIdx) => {
+          const globalIdx = startOffset + localIdx
+          const isActive = globalIdx === boundedIdx
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onMouseEnter={() => setActiveIdx(globalIdx)}
+              onClick={item.run}
+              className="w-full px-2.5 py-2 flex items-center justify-between gap-2 cursor-pointer transition text-left"
+              style={{
+                background: isActive ? 'var(--surface-2)' : 'transparent',
+              }}
+            >
+              <div className="min-w-0">
+                <div className="font-medium truncate">{item.title}</div>
+                {item.subtitle && (
+                  <div className="text-[11px] font-mono truncate" style={{ color: 'var(--text-3)' }}>
+                    {item.subtitle}
+                  </div>
+                )}
+              </div>
+              <span className="font-mono text-[11px] shrink-0" style={{ color: 'var(--text-2)' }}>
+                {item.badge}
+              </span>
+            </button>
+          )
+        })}
+      </div>
+    )
+  }
 
   return (
     <div
@@ -55,9 +174,24 @@ export function CommandPalette({ open, onClose, onPickRoom, onPickDevice }: Prop
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Escape') onClose()
+              if (e.key === 'Escape') {
+                onClose()
+              } else if (e.key === 'ArrowDown') {
+                e.preventDefault()
+                if (sections.flat.length > 0) {
+                  setActiveIdx((i) => (i + 1) % sections.flat.length)
+                }
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault()
+                if (sections.flat.length > 0) {
+                  setActiveIdx((i) => (i - 1 + sections.flat.length) % sections.flat.length)
+                }
+              } else if (e.key === 'Enter' && boundedIdx >= 0 && sections.flat[boundedIdx]) {
+                e.preventDefault()
+                sections.flat[boundedIdx].run()
+              }
             }}
-            placeholder="搜索机房、设备名、管理 IP 或型号..."
+            placeholder="搜索功能模块、机房、设备名、管理 IP 或型号..."
             className="flex-1 min-w-0 bg-transparent text-sm outline-none"
             style={{ color: 'var(--text)' }}
           />
@@ -67,67 +201,30 @@ export function CommandPalette({ open, onClose, onPickRoom, onPickDevice }: Prop
             className="text-[11px] font-mono px-2 py-1 dcim-subcard shrink-0 cursor-pointer"
             style={{ color: 'var(--text-3)' }}
           >
-            关闭
+            Esc
           </button>
         </div>
 
         <div className="max-h-80 overflow-y-auto p-2 space-y-3 text-xs">
-          {results.rooms.length > 0 && (
-            <div>
-              <div className="px-2.5 py-1 text-[11px] font-medium" style={{ color: 'var(--text-3)' }}>
-                机房
-              </div>
-              {results.rooms.map((rm) => (
-                <button
-                  key={rm.id}
-                  onClick={() => {
-                    onPickRoom(rm.id)
-                    onClose()
-                  }}
-                  className="w-full px-2.5 py-2 flex items-center justify-between cursor-pointer hover:bg-[var(--surface-2)] transition text-left"
-                >
-                  <span className="font-medium">{rm.name}</span>
-                  <span className="font-mono text-[11px]" style={{ color: 'var(--text-3)' }}>
-                    {rm.code} · {rm.rack_count} 柜
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
+          {renderGroup('快速跳转', sections.pages, 0)}
+          {renderGroup('机房', sections.rooms, sections.pages.length)}
+          {renderGroup('设备与传感器', sections.devs, sections.pages.length + sections.rooms.length)}
 
-          {results.devs.length > 0 && (
-            <div>
-              <div className="px-2.5 py-1 text-[11px] font-medium" style={{ color: 'var(--text-3)' }}>
-                设备与传感器
-              </div>
-              {results.devs.map((d) => (
-                <button
-                  key={d.id}
-                  onClick={() => {
-                    onPickDevice(d.id)
-                    onClose()
-                  }}
-                  className="w-full px-2.5 py-2 flex items-center justify-between cursor-pointer hover:bg-[var(--surface-2)] transition text-left"
-                >
-                  <div>
-                    <div className="font-medium">{d.name}</div>
-                    <div className="text-[11px] font-mono" style={{ color: 'var(--text-3)' }}>
-                      {d.vendor} {d.model}
-                    </div>
-                  </div>
-                  <span className="font-mono text-[11px]" style={{ color: 'var(--text-2)' }}>
-                    {d.mgmt_ip || d.asset_tag}
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-
-          {results.rooms.length === 0 && results.devs.length === 0 && (
+          {sections.flat.length === 0 && (
             <div className="py-8 text-center" style={{ color: 'var(--text-3)' }}>
-              没有匹配的机房或设备
+              没有匹配的模块、机房或设备
             </div>
           )}
+        </div>
+
+        <div
+          className="px-3.5 py-2 border-t flex items-center justify-between text-[10px] font-mono"
+          style={{ borderColor: 'var(--border)', color: 'var(--text-3)' }}
+        >
+          <span>↑↓ 切换选中项</span>
+          <span className="inline-flex items-center gap-1">
+            <CornerDownLeft size={10} /> Enter 直达
+          </span>
         </div>
       </div>
     </div>

@@ -43,10 +43,40 @@ type AuthManager struct {
 	secret     []byte
 	peerSecret []byte
 
-	mu         sync.Mutex
-	demoClaims *Claims
-	wsTickets  map[string]wsTicketEntry
-	loginRate  map[string]rateWindow
+	mu               sync.Mutex
+	demoClaims       *Claims
+	wsTickets        map[string]wsTicketEntry
+	loginRate        map[string]rateWindow
+	apiTokenResolver func(ctx context.Context, rawToken string) (*Claims, error)
+}
+
+// SetAPITokenResolver registers a callback that resolves sw_pat_ API keys into RBAC Claims.
+func (a *AuthManager) SetAPITokenResolver(fn func(ctx context.Context, rawToken string) (*Claims, error)) {
+	a.mu.Lock()
+	a.apiTokenResolver = fn
+	a.mu.Unlock()
+}
+
+// AuthenticateToken validates either a signed JWT session token or a scoped sw_pat_ API key.
+func (a *AuthManager) AuthenticateToken(ctx context.Context, tokenStr string) (*Claims, error) {
+	tokenStr = strings.TrimSpace(tokenStr)
+	if tokenStr == "" {
+		return nil, jwt.ErrTokenMalformed
+	}
+	if strings.HasPrefix(tokenStr, "sw_pat_") {
+		a.mu.Lock()
+		resolver := a.apiTokenResolver
+		a.mu.Unlock()
+		if resolver == nil {
+			return nil, jwt.ErrTokenInvalidClaims
+		}
+		claims, err := resolver(ctx, tokenStr)
+		if err != nil || claims == nil {
+			return nil, jwt.ErrTokenInvalidClaims
+		}
+		return claims, nil
+	}
+	return a.ParseToken(tokenStr)
 }
 
 // SetDemoNoAuth enables or disables passwordless demo session fallback.
@@ -219,16 +249,17 @@ func (a *AuthManager) RequireRole(allowed []string, next http.HandlerFunc) http.
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		var claims *Claims
-		if tokenStr := extractBearerOrCookie(r); tokenStr != "" {
-			if parsed, err := a.ParseToken(tokenStr); err == nil {
+		tokenStr := extractBearerOrCookie(r)
+		if tokenStr != "" {
+			if parsed, err := a.AuthenticateToken(r.Context(), tokenStr); err == nil {
 				claims = parsed
 			}
 		}
-		if claims == nil {
+		if claims == nil && tokenStr == "" {
 			claims = a.DemoClaims()
 		}
 		if claims == nil {
-			if extractBearerOrCookie(r) == "" {
+			if tokenStr == "" {
 				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
 			} else {
 				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or expired token"})
@@ -260,8 +291,11 @@ func (a *AuthManager) RequirePeerSecret(next http.HandlerFunc) http.HandlerFunc 
 }
 
 func extractBearerOrCookie(r *http.Request) string {
-	if hdr := r.Header.Get("Authorization"); strings.HasPrefix(hdr, "Bearer ") {
-		return strings.TrimPrefix(hdr, "Bearer ")
+	if hdr := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(hdr, "Bearer ") {
+		return strings.TrimSpace(strings.TrimPrefix(hdr, "Bearer "))
+	}
+	if apiKey := strings.TrimSpace(r.Header.Get("X-API-Key")); apiKey != "" {
+		return apiKey
 	}
 	if ck, err := r.Cookie("dcim_token"); err == nil && ck.Value != "" {
 		return ck.Value

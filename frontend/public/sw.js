@@ -1,7 +1,7 @@
 // SiteWard Offline App Shell Service Worker
 // Enables field inspectors in offline weak-current rooms to reload or reopen the PWA
 // and continue saving inspection drafts/photos into IndexedDB until connectivity returns.
-const CACHE_NAME = 'siteward-shell-v1';
+const CACHE_NAME = 'siteward-shell-v2';
 const APP_SHELL_URLS = ['/', '/index.html', '/manifest.webmanifest', '/siteward-icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -31,6 +31,25 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+
+  // Stale-while-revalidate for /catalog/assets/ device faceplates & icons
+  if (url.pathname.startsWith('/catalog/assets/')) {
+    event.respondWith(
+      caches.match(req).then((cached) => {
+        const net = fetch(req)
+          .then((res) => {
+            if (res.ok) {
+              const copy = res.clone();
+              caches.open(CACHE_NAME).then((c) => c.put(req, copy));
+            }
+            return res;
+          })
+          .catch(() => cached);
+        return cached || net;
+      }),
+    );
+    return;
+  }
 
   // Never cache dynamic API, metrics, health, or WebSocket endpoints.
   if (

@@ -44,6 +44,9 @@ type Server struct {
 	overviewBuildMu sync.Mutex
 	overviewCache   *domain.DashboardSummary
 	overviewExp     time.Time
+
+	apiTokenTouchMu sync.Mutex
+	apiTokenTouched map[string]time.Time
 }
 
 func NewServer(pg *store.PGStore, vm *store.VMClient, bus *store.Bus, cm *cluster.Manager, sim *simulator.Engine, auth *AuthManager, catalogDir, uploadDir string, enableSim, telemetryEnabled bool, allowedOrigins []string) *Server {
@@ -69,6 +72,10 @@ func NewServer(pg *store.PGStore, vm *store.VMClient, bus *store.Bus, cm *cluste
 		telemetryEnabled: telemetryEnabled,
 		allowedOrigins:   origSet,
 		mux:              http.NewServeMux(),
+		apiTokenTouched:  make(map[string]time.Time),
+	}
+	if auth != nil && pg != nil {
+		auth.SetAPITokenResolver(s.resolveAPITokenClaims)
 	}
 	s.wsHub.SetRoomAuthorizer(s.canAccessRoom)
 	if bus != nil {
@@ -133,9 +140,9 @@ func resolveCORSOrigin(origin, reqHost string, allowedOrigins map[string]bool) (
 }
 
 func (s *Server) Handler() http.Handler {
-	inner := recoverPanic(gzipMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	inner := recoverPanic(limitRequestBody(gzipMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.observeAndServe(w, r, s.mux)
-	})))
+	}))))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		applySecurityHeaders(w)
 		if s.cluster != nil {
@@ -148,7 +155,8 @@ func (s *Server) Handler() http.Handler {
 				w.Header().Add("Vary", "Origin")
 			}
 		}
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Cluster-Secret, X-Request-ID")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-API-Key, X-Cluster-Secret, X-Request-ID")
+		w.Header().Set("Access-Control-Expose-Headers", "X-Request-ID, X-DCIM-Node, Content-Disposition")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
@@ -170,6 +178,7 @@ func (s *Server) routes() {
 	s.registerBackupRoutes()
 	s.registerEnhancementRoutes()
 	s.registerSSORoutes()
+	s.registerAPITokenRoutes()
 	s.registerAssetAndSettingsRoutes()
 	s.registerIngestAndScaleRoutes()
 

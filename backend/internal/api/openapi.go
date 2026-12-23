@@ -20,17 +20,23 @@ func (s *Server) buildOpenAPISpec() map[string]any {
 				"bearerAuth": map[string]any{
 					"type":         "http",
 					"scheme":       "bearer",
-					"bearerFormat": "JWT",
+					"bearerFormat": "JWT or sw_pat_ API Token",
+				},
+				"apiKeyAuth": map[string]any{
+					"type": "apiKey",
+					"in":   "header",
+					"name": "X-API-Key",
 				},
 				"cookieAuth": map[string]any{
 					"type": "apiKey",
 					"in":   "cookie",
-					"name": "siteward_token",
+					"name": "dcim_token",
 				},
 			},
 		},
 		"security": []map[string]any{
 			{"bearerAuth": []string{}},
+			{"apiKeyAuth": []string{}},
 			{"cookieAuth": []string{}},
 		},
 		"paths": map[string]any{
@@ -123,6 +129,13 @@ func (s *Server) buildOpenAPISpec() map[string]any {
 			},
 			"/api/v1/system/backup/verify": map[string]any{
 				"post": map[string]any{"tags": []string{"Backup"}, "summary": "Non-destructive restore drill: verifies decryption, SHA-256 integrity, schema version, and table counts", "responses": map[string]any{"200": map[string]any{"description": "Verification result"}}},
+			},
+			"/api/v1/system/api-tokens": map[string]any{
+				"get":  map[string]any{"tags": []string{"Integrations"}, "summary": "List scoped machine/integration API tokens (admin only)", "responses": map[string]any{"200": map[string]any{"description": "Token list"}}},
+				"post": map[string]any{"tags": []string{"Integrations"}, "summary": "Create a new role/site-scoped sw_pat_ API token (secret returned once)", "responses": map[string]any{"201": map[string]any{"description": "Created token + plain secret"}}},
+			},
+			"/api/v1/system/api-tokens/{id}": map[string]any{
+				"delete": map[string]any{"tags": []string{"Integrations"}, "summary": "Revoke an active API token immediately (admin only)", "responses": map[string]any{"200": map[string]any{"description": "Revoked"}}},
 			},
 			"/api/v1/system/audit-logs": map[string]any{
 				"get": map[string]any{"tags": []string{"Audit"}, "summary": "Query audit trail with optional actor, action, q, and limit filters", "responses": map[string]any{"200": map[string]any{"description": "Audit log entries"}}},

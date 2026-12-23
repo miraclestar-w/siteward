@@ -231,3 +231,21 @@ export interface SSOProviderConfig {
   updated_by?: string
   updated_at?: string
 }
+
+export interface APIToken {
+  id: string
+  name: string
+  token_prefix: string
+  role: 'admin' | 'reviewer' | 'site_owner' | 'viewer' | string
+  site_scopes: string[]
+  expires_at?: string | null
+  last_used_at?: string | null
+  revoked_at?: string | null
+  created_by: string
+  created_at: string
+}
+
+export interface APITokenCreateResult {
+  token: APIToken
+  plain_token: string
+}

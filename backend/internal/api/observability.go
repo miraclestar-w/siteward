@@ -121,10 +121,10 @@ func (s *Server) authorizeMetricsRequest(r *http.Request) bool {
 			return true
 		}
 	}
-	// 3. Authenticated admin user session / JWT
+	// 3. Authenticated admin user session / JWT / admin API token
 	if s.auth != nil {
 		if tokenStr := extractBearerOrCookie(r); tokenStr != "" {
-			if claims, err := s.auth.ParseToken(tokenStr); err == nil && claims != nil && claims.Role == "admin" {
+			if claims, err := s.auth.AuthenticateToken(r.Context(), tokenStr); err == nil && claims != nil && claims.Role == "admin" {
 				return true
 			}
 		}

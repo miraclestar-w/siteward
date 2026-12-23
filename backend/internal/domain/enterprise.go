@@ -91,3 +91,24 @@ type SSOProviderPublic struct {
 	Label    string `json:"label"`
 	Enabled  bool   `json:"enabled"`
 }
+
+// APIToken represents a revocable, role- and site-scoped machine/integration API key.
+// The raw secret is never stored; only token_hash (SHA-256) is persisted in PostgreSQL.
+type APIToken struct {
+	ID          string     `json:"id"`
+	Name        string     `json:"name"`
+	TokenPrefix string     `json:"token_prefix"`
+	Role        string     `json:"role"`
+	SiteScopes  []string   `json:"site_scopes"`
+	ExpiresAt   *time.Time `json:"expires_at,omitempty"`
+	LastUsedAt  *time.Time `json:"last_used_at,omitempty"`
+	RevokedAt   *time.Time `json:"revoked_at,omitempty"`
+	CreatedBy   string     `json:"created_by"`
+	CreatedAt   time.Time  `json:"created_at"`
+}
+
+// APITokenCreateResult returns the newly minted token metadata alongside the one-time plain secret.
+type APITokenCreateResult struct {
+	Token      APIToken `json:"token"`
+	PlainToken string   `json:"plain_token"`
+}

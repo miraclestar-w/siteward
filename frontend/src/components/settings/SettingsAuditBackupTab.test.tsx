@@ -4,9 +4,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SettingsAuditBackupTab } from './SettingsAuditBackupTab'
 
-const { mockAuditLogs, mockTelemetryRuntime } = vi.hoisted(() => ({
+const { mockAuditLogs, mockTelemetryRuntime, mockApiTokens } = vi.hoisted(() => ({
   mockAuditLogs: vi.fn(),
   mockTelemetryRuntime: vi.fn(),
+  mockApiTokens: vi.fn(),
 }))
 
 vi.mock('../../api/client', () => ({
@@ -14,6 +15,9 @@ vi.mock('../../api/client', () => ({
     auditLogs: mockAuditLogs,
     telemetryRuntime: mockTelemetryRuntime,
     importBackupFile: vi.fn(),
+    apiTokens: mockApiTokens,
+    createApiToken: vi.fn(),
+    revokeApiToken: vi.fn(),
   },
 }))
 
@@ -40,6 +44,19 @@ describe('SettingsAuditBackupTab', () => {
       ],
     })
     mockTelemetryRuntime.mockResolvedValue({})
+    mockApiTokens.mockResolvedValue({
+      items: [
+        {
+          id: 'tok-1',
+          name: 'CMDB Sync Bot',
+          token_prefix: 'sw_pat_a1b2c3d4',
+          role: 'viewer',
+          site_scopes: [],
+          created_by: 'admin',
+          created_at: '2026-12-23T10:00:00Z',
+        },
+      ],
+    })
   })
 
   afterEach(async () => {
@@ -67,9 +84,11 @@ describe('SettingsAuditBackupTab', () => {
     expect(mockTelemetryRuntime).not.toHaveBeenCalled()
     expect(mockAuditLogs).toHaveBeenCalledWith({ q: undefined, action: undefined, limit: 120 })
 
-    // OpenAPI 3.1 link & CSV export link exist
+    // OpenAPI 3.1 link, Scoped API Token panel & CSV export link exist
     const openapiLink = container.querySelector('a[href="/api/v1/openapi.json"]')
     expect(openapiLink).not.toBeNull()
+    expect(container.textContent).toContain('CMDB Sync Bot')
+    expect(container.textContent).toContain('sw_pat_a1b2c3d4')
     const csvLink = container.querySelector('a[href*="/api/v1/system/audit-logs/export.csv"]')
     expect(csvLink).not.toBeNull()
     expect(container.textContent).toContain('R-A01')

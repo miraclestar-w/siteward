@@ -96,3 +96,42 @@ func TestWriteETagJSONConditional304(t *testing.T) {
 		t.Fatalf("expected empty body on 304, got %d bytes", rec2.Body.Len())
 	}
 }
+
+func TestLimitRequestBodyRejectsOversizedJSONAndAllowsUploads(t *testing.T) {
+	h := limitRequestBody(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, err := io.ReadAll(r.Body)
+		if err != nil {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"ok": "true"})
+	}))
+
+	// 1. Oversized standard JSON POST (> 4 MiB) rejected immediately with 413
+	bigPayload := strings.Repeat("a", int(defaultMaxJSONBodyBytes)+128)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/incidents", strings.NewReader(bigPayload))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413 for oversized JSON payload, got %d", rec.Code)
+	}
+
+	// 2. Normal JSON POST passes
+	reqOK := httptest.NewRequest(http.MethodPost, "/api/v1/incidents", strings.NewReader(`{"title":"ok"}`))
+	reqOK.Header.Set("Content-Type", "application/json")
+	recOK := httptest.NewRecorder()
+	h.ServeHTTP(recOK, reqOK)
+	if recOK.Code != http.StatusOK {
+		t.Fatalf("expected 200 for normal JSON payload, got %d", recOK.Code)
+	}
+
+	// 3. Large upload route bypasses the 4 MiB JSON limit (handlers enforce their own dedicated cap)
+	reqUp := httptest.NewRequest(http.MethodPost, "/api/v1/system/backup/verify", strings.NewReader(bigPayload))
+	reqUp.Header.Set("Content-Type", "application/octet-stream")
+	recUp := httptest.NewRecorder()
+	h.ServeHTTP(recUp, reqUp)
+	if recUp.Code != http.StatusOK {
+		t.Fatalf("expected 200 bypass on backup verify route, got %d", recUp.Code)
+	}
+}

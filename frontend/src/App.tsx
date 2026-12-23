@@ -644,6 +644,7 @@ export function App() {
           <CommandPalette
             open={cmdOpen}
             onClose={() => setCmdOpen(false)}
+            onPickPage={(page) => navigate({ page, rackId: '' })}
             onPickRoom={(rid) => navigate({ page: 'room', roomId: rid, rackId: '' })}
             onPickDevice={(did) => navigate({ deviceId: did, portId: '' })}
           />

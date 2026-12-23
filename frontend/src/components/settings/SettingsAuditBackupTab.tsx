@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../api/client'
 import type { BackupRestoreResult } from '../../api/types'
+import { ApiTokensPanel } from './ApiTokensPanel'
 import { StatusBadge } from '../ui/StatusBadge'
 
 interface Props {
@@ -202,6 +203,8 @@ export function SettingsAuditBackupTab({ isAdmin, telemetryEnabled, simulatorEna
           </a>
         </div>
       </div>
+
+      <ApiTokensPanel isAdmin={isAdmin} />
 
       <div className="dcim-card p-4 sm:p-6 space-y-3 min-w-0">
         <div className="flex flex-wrap items-center justify-between gap-2">
