@@ -165,6 +165,7 @@ func (s *Server) routes() {
 	s.registerWikiRoutes()
 	s.registerBackupRoutes()
 	s.registerEnhancementRoutes()
+	s.registerSSORoutes()
 	s.registerAssetAndSettingsRoutes()
 	s.registerIngestAndScaleRoutes()
 
@@ -251,9 +252,12 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	clientIP := ClientIPForRequest(r)
 	// Broad per-IP cap (60/min) prevents credential stuffing while tolerating shared office NAT
 	if !s.auth.AllowLoginWithLimit("ip:"+clientIP, 60) {
+		s.metrics.RecordAuthAttempt("rate_limited")
+		w.Header().Set("Retry-After", "60")
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many login attempts, please retry later"})
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	var body struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
@@ -264,18 +268,23 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	userKey := "acct:" + clientIP + ":" + strings.ToLower(strings.TrimSpace(body.Username))
 	if !s.auth.AllowLoginWithLimit(userKey, 15) {
+		s.metrics.RecordAuthAttempt("rate_limited")
+		w.Header().Set("Retry-After", "60")
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many login attempts for this account, please retry later"})
 		return
 	}
 	u, err := s.pg.GetUserByUsername(r.Context(), body.Username)
 	if err != nil || !u.IsActive {
+		s.metrics.RecordAuthAttempt("invalid_credentials")
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
 		return
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(body.Password)); err != nil {
+		s.metrics.RecordAuthAttempt("invalid_credentials")
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
 		return
 	}
+	s.metrics.RecordAuthAttempt("success")
 	vendorID := ""
 	if u.VendorID != nil {
 		vendorID = *u.VendorID

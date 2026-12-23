@@ -68,17 +68,36 @@ type Metrics struct {
 	startedAt time.Time
 	inFlight  atomic.Int64
 
-	mu       sync.RWMutex
-	reqCount map[httpReqKey]uint64
-	reqHist  map[string]*histData // keyed by normalized route
+	mu              sync.RWMutex
+	reqCount        map[httpReqKey]uint64
+	reqHist         map[string]*histData // keyed by normalized route
+	authOutcome     map[string]uint64    // success, invalid_credentials, rate_limited, sso_success, sso_error
+	authRateLimited uint64
 }
 
 func NewMetrics() *Metrics {
 	return &Metrics{
-		startedAt: time.Now(),
-		reqCount:  make(map[httpReqKey]uint64),
-		reqHist:   make(map[string]*histData),
+		startedAt:   time.Now(),
+		reqCount:    make(map[httpReqKey]uint64),
+		reqHist:     make(map[string]*histData),
+		authOutcome: make(map[string]uint64),
 	}
+}
+
+// RecordAuthAttempt records a login or SSO authentication attempt outcome.
+func (m *Metrics) RecordAuthAttempt(outcome string) {
+	if m == nil {
+		return
+	}
+	if outcome == "" {
+		outcome = "other"
+	}
+	m.mu.Lock()
+	m.authOutcome[outcome]++
+	if outcome == "rate_limited" {
+		m.authRateLimited++
+	}
+	m.mu.Unlock()
 }
 
 func (m *Metrics) IncInFlight() { m.inFlight.Add(1) }
@@ -405,6 +424,30 @@ func (m *Metrics) WritePrometheus(w io.Writer, snap RuntimeSnapshot) {
 		b.WriteString("# HELP siteward_scheduler_maintenance_runs_total Total periodic PostgreSQL maintenance runs.\n")
 		b.WriteString("# TYPE siteward_scheduler_maintenance_runs_total counter\n")
 		fmt.Fprintf(&b, "siteward_scheduler_maintenance_runs_total %d\n", snap.SchedMaintenanceRuns)
+	}
+
+	// Auth security metrics
+	m.mu.RLock()
+	authRateLimited := m.authRateLimited
+	authOutcomes := make([]string, 0, len(m.authOutcome))
+	authCounts := make(map[string]uint64, len(m.authOutcome))
+	for k, v := range m.authOutcome {
+		authOutcomes = append(authOutcomes, k)
+		authCounts[k] = v
+	}
+	m.mu.RUnlock()
+	sort.Strings(authOutcomes)
+
+	b.WriteString("# HELP siteward_auth_rate_limited_total Total login attempts rejected by brute-force rate limiting.\n")
+	b.WriteString("# TYPE siteward_auth_rate_limited_total counter\n")
+	fmt.Fprintf(&b, "siteward_auth_rate_limited_total %d\n", authRateLimited)
+
+	if len(authOutcomes) > 0 {
+		b.WriteString("# HELP siteward_auth_login_total Total authentication attempts by outcome.\n")
+		b.WriteString("# TYPE siteward_auth_login_total counter\n")
+		for _, oc := range authOutcomes {
+			fmt.Fprintf(&b, "siteward_auth_login_total{outcome=%q} %d\n", oc, authCounts[oc])
+		}
 	}
 
 	_, _ = io.WriteString(w, b.String())
