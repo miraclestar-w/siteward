@@ -62,6 +62,17 @@ services:
         aliases:
           - siteward
 
+  siteward-tunnel:
+    image: cloudflare/cloudflared:latest
+    container_name: siteward-tunnel
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CF_TUNNEL_TOKEN:-}
+    depends_on:
+      - siteward-web
+
 volumes:
   siteward_pg_data:
   siteward_api_data:
