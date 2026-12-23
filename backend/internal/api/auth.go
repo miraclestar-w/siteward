@@ -42,9 +42,24 @@ type AuthManager struct {
 	secret     []byte
 	peerSecret []byte
 
-	mu        sync.Mutex
-	wsTickets map[string]wsTicketEntry
-	loginRate map[string]rateWindow
+	mu         sync.Mutex
+	demoClaims *Claims
+	wsTickets  map[string]wsTicketEntry
+	loginRate  map[string]rateWindow
+}
+
+// SetDemoNoAuth enables or disables passwordless demo session fallback.
+func (a *AuthManager) SetDemoNoAuth(c *Claims) {
+	a.mu.Lock()
+	a.demoClaims = c
+	a.mu.Unlock()
+}
+
+// DemoClaims returns the fallback claims when DEMO_NO_AUTH is active, or nil.
+func (a *AuthManager) DemoClaims() *Claims {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.demoClaims
 }
 
 func NewAuthManager(secret, peerSecret string) *AuthManager {
@@ -150,14 +165,21 @@ func (a *AuthManager) RequireRole(allowed []string, next http.HandlerFunc) http.
 		allowSet[r] = true
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
-		tokenStr := extractBearerOrCookie(r)
-		if tokenStr == "" {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
-			return
+		var claims *Claims
+		if tokenStr := extractBearerOrCookie(r); tokenStr != "" {
+			if parsed, err := a.ParseToken(tokenStr); err == nil {
+				claims = parsed
+			}
 		}
-		claims, err := a.ParseToken(tokenStr)
-		if err != nil {
-			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or expired token"})
+		if claims == nil {
+			claims = a.DemoClaims()
+		}
+		if claims == nil {
+			if extractBearerOrCookie(r) == "" {
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+			} else {
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid or expired token"})
+			}
 			return
 		}
 		if len(allowSet) > 0 && !allowSet[claims.Role] {

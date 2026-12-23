@@ -238,6 +238,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		"user":              u,
 		"simulator_enabled": s.enableSim,
 		"telemetry_enabled": s.telemetryEnabled,
+		"demo_no_auth":      s.auth.DemoClaims() != nil,
 	})
 }
 
@@ -271,6 +272,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		},
 		"simulator_enabled": s.enableSim,
 		"telemetry_enabled": s.telemetryEnabled,
+		"demo_no_auth":      s.auth.DemoClaims() != nil,
 	})
 }
 

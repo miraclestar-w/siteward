@@ -243,6 +243,7 @@ export function App() {
   const user: AuthUser | null = session?.user ?? null
   const simulatorEnabled = session?.simulator_enabled ?? false
   const telemetryEnabled = session?.telemetry_enabled ?? false
+  const demoNoAuth = session?.demo_no_auth ?? false
   const isAuthenticated = Boolean(user) && !(authError instanceof AuthError)
 
   // Only open live WS when authenticated & telemetry plugin is enabled
@@ -510,14 +511,20 @@ export function App() {
             >
               {user.display_name || user.username}
             </button>
-            <button
-              onClick={() => void handleLogout()}
-              className="p-1.5 cursor-pointer hover:text-rose-400 transition"
-              style={{ color: 'var(--text-3)' }}
-              aria-label="退出登录"
-            >
-              <LogOut size={14} />
-            </button>
+            {demoNoAuth ? (
+              <span className="px-1.5 py-0.5 text-[10px] font-mono border border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
+                免密演示
+              </span>
+            ) : (
+              <button
+                onClick={() => void handleLogout()}
+                className="p-1.5 cursor-pointer hover:text-rose-400 transition"
+                style={{ color: 'var(--text-3)' }}
+                aria-label="退出登录"
+              >
+                <LogOut size={14} />
+              </button>
+            )}
           </div>
         </div>
       </header>

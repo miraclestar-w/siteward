@@ -100,3 +100,37 @@ func TestFiveRoleRBACMatrixAndAttachmentSniffing(t *testing.T) {
 		t.Fatalf("expected valid PDF accepted, got ok=%v ext=%s mime=%s", ok, ext, mime)
 	}
 }
+
+func TestDemoNoAuthFallback(t *testing.T) {
+	auth := NewAuthManager("test-secret-0123456789abcdef", "peer-secret-012345")
+	protected := auth.RequireRole([]string{"admin"}, func(w http.ResponseWriter, r *http.Request) {
+		c := ClaimsFromContext(r.Context())
+		if c == nil || c.Username != "admin" {
+			t.Fatalf("expected fallback admin claims, got %+v", c)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	// Default mode: unauthenticated must return 401
+	rec := httptest.NewRecorder()
+	protected(rec, httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token when demo_no_auth=false, got %d", rec.Code)
+	}
+
+	// Enabled demo mode: allows unauthenticated and populates fallback claims
+	auth.SetDemoNoAuth(&Claims{UserID: "demo-admin", Username: "admin", DisplayName: "演示管理员", Role: "admin"})
+	rec = httptest.NewRecorder()
+	protected(rec, httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("expected 204 when demo_no_auth=true, got %d", rec.Code)
+	}
+
+	// Role enforcement still applies even with fallback claims
+	auth.SetDemoNoAuth(&Claims{UserID: "demo-viewer", Username: "viewer", Role: "viewer"})
+	rec = httptest.NewRecorder()
+	protected(rec, httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for viewer on admin route, got %d", rec.Code)
+	}
+}

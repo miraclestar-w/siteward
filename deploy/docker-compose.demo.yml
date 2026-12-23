@@ -37,6 +37,7 @@ services:
       ENABLE_POLLER: "false"
       ENABLE_SIMULATOR: "false"
       SEED_DEMO: "true"
+      DEMO_NO_AUTH: ${DEMO_NO_AUTH:-false}
       JWT_SECRET: ${JWT_SECRET}
       CLUSTER_PEER_SECRET: ${CLUSTER_PEER_SECRET}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS}

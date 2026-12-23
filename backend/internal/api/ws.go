@@ -70,6 +70,9 @@ func (h *WSHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, err := h.auth.ParseToken(tok)
 		ok = err == nil
 	}
+	if !ok && h.auth.DemoClaims() != nil {
+		ok = true
+	}
 	if !ok {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "valid ws ticket required"})
 		return

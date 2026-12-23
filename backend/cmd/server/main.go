@@ -175,6 +175,26 @@ func main() {
 	}
 
 	auth := api.NewAuthManager(jwtSecret, peerSecret)
+	if envOr("DEMO_NO_AUTH", "false") == "true" {
+		demoClaims := &api.Claims{
+			UserID:      "demo-admin",
+			Username:    "admin",
+			DisplayName: "演示管理员",
+			Role:        "admin",
+		}
+		if u, uErr := pg.GetUserByUsername(ctx, "admin"); uErr == nil && u.IsActive {
+			demoClaims.UserID = u.ID
+			demoClaims.Username = u.Username
+			demoClaims.DisplayName = u.DisplayName
+			demoClaims.Role = u.Role
+			if u.VendorID != nil {
+				demoClaims.VendorID = *u.VendorID
+			}
+			demoClaims.SiteScopes = u.SiteScopes
+		}
+		auth.SetDemoNoAuth(demoClaims)
+		log.Printf("[%s] DEMO_NO_AUTH=true: passwordless demo access enabled (user=%s role=%s)", nodeID, demoClaims.Username, demoClaims.Role)
+	}
 	srv := api.NewServer(pg, vm, bus, cm, sim, auth, catalogDir, uploadDir, enableSim, enableTelemetry, allowedOrigins)
 	srv.SetRuntimeEngines(batch, collector)
 

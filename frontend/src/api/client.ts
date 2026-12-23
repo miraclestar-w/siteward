@@ -75,14 +75,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   login: (username: string, password: string) =>
-    request<{ user: AuthUser; simulator_enabled: boolean; telemetry_enabled: boolean }>('/api/v1/auth/login', {
+    request<{ user: AuthUser; simulator_enabled: boolean; telemetry_enabled: boolean; demo_no_auth?: boolean }>('/api/v1/auth/login', {
       method: 'POST',
       body: JSON.stringify({ username, password }),
     }),
 
   logout: () => request<{ status: string }>('/api/v1/auth/logout', { method: 'POST' }),
 
-  me: () => request<{ user: AuthUser; simulator_enabled: boolean; telemetry_enabled: boolean }>('/api/v1/auth/me'),
+  me: () => request<{ user: AuthUser; simulator_enabled: boolean; telemetry_enabled: boolean; demo_no_auth?: boolean }>('/api/v1/auth/me'),
 
   wsTicket: () => request<{ ticket: string }>('/api/v1/auth/ws-ticket', { method: 'POST' }),
 
