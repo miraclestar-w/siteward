@@ -23,12 +23,12 @@ services:
       args:
         GO_BUILD_TAGS: ""
     container_name: siteward-api
-    mem_limit: 1024m
+    mem_limit: 512m
     restart: unless-stopped
     environment:
       ENV: production
-      GOMEMLIMIT: "768MiB"
-      GOGC: "60"
+      GOMEMLIMIT: "320MiB"
+      GOGC: "35"
       NODE_ID: siteward-oci-1
       LISTEN_ADDR: ":8081"
       DATABASE_URL: postgres://dcim:${PG_PASSWORD}@siteward-pg:5432/dcim?sslmode=disable

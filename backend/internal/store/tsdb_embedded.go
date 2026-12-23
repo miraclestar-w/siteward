@@ -18,9 +18,9 @@ import (
 )
 
 const (
-	hotWindowSec     int64 = 5400 // Retain 90m hot samples in flat value slices (zero pointer GC)
+	hotWindowSec     int64 = 3600 // Retain 60m hot samples in flat value slices (zero pointer GC)
 	hotMaxSmallSeries      = 1024
-	hotMaxLargeSeries      = 256
+	hotMaxLargeSeries      = 96
 )
 
 type hotPoint struct {
@@ -77,7 +77,7 @@ func NewEmbeddedTSDBWithRetention(dataPath string, retentionDays int) (*Embedded
 	st, err := tstorage.NewStorage(
 		tstorage.WithDataPath(dataPath),
 		tstorage.WithTimestampPrecision(tstorage.Seconds),
-		tstorage.WithPartitionDuration(2*time.Hour),
+		tstorage.WithPartitionDuration(15*time.Minute),
 		tstorage.WithRetention(time.Duration(retentionDays)*24*time.Hour),
 		tstorage.WithWALBufferedSize(4096),
 	)
