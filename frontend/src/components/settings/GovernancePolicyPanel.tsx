@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Download, PackageCheck, ShieldAlert, Upload } from 'lucide-react'
 import { api } from '../../api/client'
+import { downloadJSON } from '../../lib/download'
 import type { ProvisioningBundle } from '../../api/types'
 
 export function GovernancePolicyPanel({ isAdmin }: { isAdmin: boolean }) {
@@ -77,13 +78,7 @@ export function GovernancePolicyPanel({ isAdmin }: { isAdmin: boolean }) {
   const handleExportJSON = async () => {
     try {
       const bundle = await api.exportProvisioning()
-      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `siteward-provisioning-${new Date().toISOString().slice(0, 10)}.json`
-      a.click()
-      URL.revokeObjectURL(url)
+      downloadJSON(bundle, `siteward-provisioning-${new Date().toISOString().slice(0, 10)}.json`)
       setMsg('已导出声明式治理规则包 JSON（可用于 GitOps / 新分公司一键初始化）')
     } catch (e) {
       setErr(e instanceof Error ? e.message : '导出失败')

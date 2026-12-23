@@ -1,5 +1,6 @@
-import { Check, Copy, Trash2, X } from 'lucide-react'
+import { Check, Copy, Trash2 } from 'lucide-react'
 import type { GovernanceSnapshot, InspectionPlan } from '../../api/types'
+import { ModalShell } from '../ui/ModalShell'
 
 export interface PulseModalPayload {
   title: string
@@ -21,28 +22,30 @@ export function GovernancePulseModal({
   onOpenRoom: (roomId: string) => void
 }) {
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={onClose}>
-      <div className="dcim-card p-5 w-full max-w-md space-y-3 text-xs" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between">
-          <span className="px-2 py-0.5 border border-sky-500/40 bg-sky-500/12 text-sky-400 font-mono">{pulse.badge}</span>
-          <button onClick={onClose} className="sw-btn-ghost p-1"><X size={14} /></button>
-        </div>
-        <div className="text-sm font-semibold">{pulse.title}</div>
-        <div className="font-mono" style={{ color: 'var(--text-3)' }}>{pulse.detail}</div>
-        <div className="flex justify-end gap-2 pt-2">
-          {pulse.deviceId && (
-            <button onClick={() => { onClose(); onOpenDevice(pulse.deviceId!) }} className="sw-btn">
-              查看关联设备
-            </button>
-          )}
-          {pulse.locationId && (
-            <button onClick={() => { onClose(); onOpenRoom(pulse.locationId!) }} className="sw-btn-ghost">
-              进入机房平面图 →
-            </button>
-          )}
-        </div>
+    <ModalShell
+      title={
+        <span className="px-2 py-0.5 border border-sky-500/40 bg-sky-500/12 text-sky-400 font-mono text-xs">
+          {pulse.badge}
+        </span>
+      }
+      maxWidthClass="max-w-md"
+      onClose={onClose}
+    >
+      <div className="text-sm font-semibold">{pulse.title}</div>
+      <div className="font-mono" style={{ color: 'var(--text-3)' }}>{pulse.detail}</div>
+      <div className="flex justify-end gap-2 pt-2">
+        {pulse.deviceId && (
+          <button onClick={() => { onClose(); onOpenDevice(pulse.deviceId!) }} className="sw-btn">
+            查看关联设备
+          </button>
+        )}
+        {pulse.locationId && (
+          <button onClick={() => { onClose(); onOpenRoom(pulse.locationId!) }} className="sw-btn-ghost">
+            进入机房平面图 →
+          </button>
+        )}
       </div>
-    </div>
+    </ModalShell>
   )
 }
 
@@ -78,19 +81,12 @@ export function GovernanceSnapshotModal({
   onClose: () => void
 }) {
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={onClose}>
-      <div className="dcim-card p-5 w-full max-w-2xl space-y-4 text-xs max-h-[85vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <div className="text-sm font-semibold">治理视图只读快照（Grafana Snapshot）</div>
-            <div className="text-[11px] font-mono mt-0.5" style={{ color: 'var(--text-3)' }}>
-              将当前筛选条件（城市：{cityFilter === 'all' ? '全部' : cityFilter} / 窗口：{windowDays}天）固化为不可篡改的公开只读链接，便于汇报与审计
-            </div>
-          </div>
-          <button onClick={onClose} className="sw-btn-ghost p-1"><X size={14} /></button>
-        </div>
-
-        <div className="dcim-subcard p-3.5 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+    <ModalShell
+      title="治理视图只读快照（Grafana Snapshot）"
+      subtitle={`将当前筛选条件（城市：${cityFilter === 'all' ? '全部' : cityFilter} / 窗口：${windowDays}天）固化为不可篡改的公开只读链接，便于汇报与审计`}
+      onClose={onClose}
+    >
+      <div className="dcim-subcard p-3.5 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
           <div className="sm:col-span-6 space-y-1">
             <label className="text-[11px]" style={{ color: 'var(--text-3)' }}>快照标题</label>
             <input
@@ -160,8 +156,7 @@ export function GovernanceSnapshotModal({
             ))
           )}
         </div>
-      </div>
-    </div>
+    </ModalShell>
   )
 }
 
@@ -183,60 +178,53 @@ export function GovernancePlanModal({
   onClose: () => void
 }) {
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={onClose}>
-      <div className="dcim-card p-5 w-full max-w-2xl space-y-4 text-xs max-h-[85vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
-            <div className="text-sm font-semibold">月度飞检抽查计划（可审计随机种子）</div>
-            <div className="font-mono text-[11px]" style={{ color: 'var(--text-3)' }}>
-              先纳入必检（逾期/新改造/近期故障/单线），再从候选池按确定性随机种子抽样补足覆盖率
-            </div>
+    <ModalShell
+      title="月度飞检抽查计划（可审计随机种子）"
+      subtitle="先纳入必检（逾期/新改造/近期故障/单线），再从候选池按确定性随机种子抽样补足覆盖率"
+      onClose={onClose}
+    >
+      {canWrite && (
+        <div className="flex justify-end">
+          <button disabled={generating} onClick={onGenerate} className="sw-btn py-1 px-2.5">
+            {generating ? '生成中...' : '重新抽签生成'}
+          </button>
+        </div>
+      )}
+
+      {latestPlan ? (
+        <div className="space-y-3">
+          <div className="dcim-subcard p-3 font-mono flex flex-wrap gap-4 text-[11px]">
+            <span>计划单号: {latestPlan.code}</span>
+            <span>月份: {latestPlan.month}</span>
+            <span>目标覆盖: {latestPlan.target_coverage_pct}%</span>
+            <span className="text-sky-400">随机种子: #{latestPlan.random_seed}</span>
           </div>
-          <div className="flex items-center gap-2">
-            {canWrite && (
-              <button disabled={generating} onClick={onGenerate} className="sw-btn py-1 px-2.5">
-                {generating ? '生成中...' : '重新抽签生成'}
-              </button>
-            )}
-            <button onClick={onClose} className="sw-btn-ghost p-1"><X size={14} /></button>
+          <div className="space-y-1.5">
+            {(latestPlan.items ?? []).map((it) => (
+              <div key={it.id} className="dcim-subcard px-3 py-2 flex items-center justify-between gap-2">
+                <div>
+                  <span className="font-semibold">{it.site_name}</span>
+                  <span className="ml-2 font-mono text-[11px]" style={{ color: 'var(--text-3)' }}>
+                    风险 {it.risk_score} 分 · 原因: {it.selection_reason}
+                  </span>
+                </div>
+                {canWrite && defaultTemplateId && (
+                  <button
+                    onClick={() => { onClose(); onQuickInspect(it.location_id) }}
+                    className="sw-btn-ghost py-1 px-2"
+                  >
+                    执行飞检
+                  </button>
+                )}
+              </div>
+            ))}
           </div>
         </div>
-
-        {latestPlan ? (
-          <div className="space-y-3">
-            <div className="dcim-subcard p-3 font-mono flex flex-wrap gap-4 text-[11px]">
-              <span>计划单号: {latestPlan.code}</span>
-              <span>月份: {latestPlan.month}</span>
-              <span>目标覆盖: {latestPlan.target_coverage_pct}%</span>
-              <span className="text-sky-400">随机种子: #{latestPlan.random_seed}</span>
-            </div>
-            <div className="space-y-1.5">
-              {(latestPlan.items ?? []).map((it) => (
-                <div key={it.id} className="dcim-subcard px-3 py-2 flex items-center justify-between gap-2">
-                  <div>
-                    <span className="font-semibold">{it.site_name}</span>
-                    <span className="ml-2 font-mono text-[11px]" style={{ color: 'var(--text-3)' }}>
-                      风险 {it.risk_score} 分 · 原因: {it.selection_reason}
-                    </span>
-                  </div>
-                  {canWrite && defaultTemplateId && (
-                    <button
-                      onClick={() => { onClose(); onQuickInspect(it.location_id) }}
-                      className="sw-btn-ghost py-1 px-2"
-                    >
-                      执行飞检
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <div className="dcim-subcard p-6 text-center" style={{ color: 'var(--text-3)' }}>
-            暂未生成月度抽样计划
-          </div>
-        )}
-      </div>
-    </div>
+      ) : (
+        <div className="dcim-subcard p-6 text-center" style={{ color: 'var(--text-3)' }}>
+          暂未生成月度抽样计划
+        </div>
+      )}
+    </ModalShell>
   )
 }

@@ -1,9 +1,9 @@
-import { useEffect, useRef } from 'react'
 import * as echarts from 'echarts/core'
 import { LineChart } from 'echarts/charts'
 import { GridComponent, MarkLineComponent, MarkPointComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import type { EventItem, TelemetrySeries } from '../../api/types'
+import { useECharts } from '../../lib/useECharts'
 
 // Modular tree-shaken ECharts registration (~65% smaller bundle than full import)
 echarts.use([LineChart, GridComponent, TooltipComponent, MarkPointComponent, MarkLineComponent, CanvasRenderer])
@@ -30,16 +30,7 @@ interface Props {
 }
 
 export function EChartsAreaChart({ series, events = [], height = 220, isDark }: Props) {
-  const elRef = useRef<HTMLDivElement>(null)
-  const chartRef = useRef<echarts.ECharts | null>(null)
-
-  useEffect(() => {
-    if (!elRef.current) return
-    if (!chartRef.current) {
-      chartRef.current = echarts.init(elRef.current)
-    }
-    const chart = chartRef.current
-
+  const elRef = useECharts((chart) => {
     const primaryPts = series[0]?.points ?? []
     const labels = primaryPts.map((p) => {
       const d = new Date(p.ts * 1000)
@@ -146,18 +137,7 @@ export function EChartsAreaChart({ series, events = [], height = 220, isDark }: 
         markLine: i === 0 && markLines.length > 0 ? { silent: true, symbol: ['none', 'none'], data: markLines } : undefined,
       })),
     })
-
-    const ro = new ResizeObserver(() => chart.resize())
-    ro.observe(elRef.current)
-    return () => ro.disconnect()
   }, [series, events, isDark])
-
-  useEffect(() => {
-    return () => {
-      chartRef.current?.dispose()
-      chartRef.current = null
-    }
-  }, [])
 
   return <div ref={elRef} style={{ height: `${height}px` }} className="w-full" />
 }

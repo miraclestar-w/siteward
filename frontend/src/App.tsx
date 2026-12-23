@@ -5,32 +5,24 @@ import {
   BookCheck,
   BookOpenText,
   Box,
-  ChevronRight,
   ClipboardCheck,
   FileBarChart2,
   FolderKanban,
   LayoutDashboard,
-  LogOut,
-  Menu,
-  Moon,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Search,
   Server,
   Settings,
   ShieldAlert,
   ShieldCheck,
-  Sun,
   Wrench,
-  X,
 } from 'lucide-react'
 import { AuthError, api } from './api/client'
 import { useLiveWS } from './api/useLiveWS'
 import { useUrlRouter, type RoutePage } from './app/router'
 import type { AuthUser, Location } from './api/types'
 import { CommandPalette } from './components/command/CommandPalette'
+import { AppTopBar, DesktopSidebar, MobileNavDrawer, type NavGroup } from './components/layout/AppChrome'
+import { LoginView } from './components/layout/LoginView'
 import { ErrorBoundary } from './components/ui/ErrorBoundary'
-import { SiteWardLogo } from './components/ui/SiteWardLogo'
 
 // Lazy-loaded pages keep entry bundle lightweight (~90KB gzip)
 const WelcomePortalPage = lazy(() =>
@@ -59,19 +51,6 @@ const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ de
 const DeviceInspectorDrawer = lazy(() =>
   import('./components/inspector/DeviceInspectorDrawer').then((m) => ({ default: m.DeviceInspectorDrawer })),
 )
-
-interface NavItem {
-  key: RoutePage
-  label: string
-  icon: typeof ShieldAlert
-  requiresTelemetry?: boolean
-}
-
-interface NavGroup {
-  id: string
-  title: string
-  items: NavItem[]
-}
 
 const TELEMETRY_ONLY_PAGES: ReadonlySet<RoutePage> = new Set(['monitoring', 'alarms', 'system'])
 
@@ -126,54 +105,6 @@ function findAncestorIds(nodes: Location[], targetId: string, path: string[] = [
     }
   }
   return null
-}
-
-function renderLocationTree(
-  nodes: Location[],
-  activeRoomId: string,
-  expandedIds: Set<string>,
-  onToggleExpand: (id: string) => void,
-  onPickRoom: (roomId: string) => void,
-  depth = 0,
-): React.ReactNode {
-  return nodes.map((node) => {
-    const isRoom = node.type === 'room'
-    const hasAlert = (node.alert_count ?? 0) > 0
-    const active = isRoom && node.id === activeRoomId
-    const isExpanded = expandedIds.has(node.id)
-    const hasChildren = Boolean(node.children && node.children.length > 0)
-    return (
-      <div key={node.id} style={{ paddingLeft: depth > 0 ? 10 : 0 }}>
-        {isRoom ? (
-          <button
-            onClick={() => onPickRoom(node.id)}
-            className="w-full text-left px-2 py-1.5 text-xs flex items-center justify-between gap-2 cursor-pointer transition border"
-            style={{
-              background: active ? 'var(--surface-2)' : 'transparent',
-              borderColor: active ? 'var(--border-strong)' : 'transparent',
-              color: active ? 'var(--text)' : 'var(--text-2)',
-            }}
-          >
-            <span className="truncate">{node.name}</span>
-            <span className={`w-2 h-2 rounded-full shrink-0 ${hasAlert ? 'bg-rose-500' : 'bg-emerald-500'}`} />
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => onToggleExpand(node.id)}
-            className="w-full px-2 py-1 text-[11px] font-medium flex items-center gap-1 cursor-pointer hover:opacity-80 text-left"
-            style={{ color: 'var(--text-3)' }}
-          >
-            <ChevronRight size={11} className={`shrink-0 transition-transform ${isExpanded ? 'rotate-90' : ''}`} />
-            <span className="truncate">{node.name}</span>
-          </button>
-        )}
-        {isExpanded &&
-          hasChildren &&
-          renderLocationTree(node.children!, activeRoomId, expandedIds, onToggleExpand, onPickRoom, depth + 1)}
-      </div>
-    )
-  })
 }
 
 export function App() {
@@ -404,68 +335,17 @@ export function App() {
 
   if (!isAuthenticated || !user) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4 login-grid-bg siteward-glow-stage">
-        <form onSubmit={handleLogin} className="dcim-card p-8 w-full max-w-sm space-y-6 relative z-10">
-          <div className="flex items-center gap-3.5">
-            <SiteWardLogo size={36} inverse={!isDark} />
-            <div>
-              <h1 className="text-base font-semibold tracking-tight">SiteWard</h1>
-              <p className="text-xs mt-0.5" style={{ color: 'var(--text-3)' }}>
-                职场与机房基础设施治理平台
-              </p>
-            </div>
-          </div>
-
-          <div className="space-y-3.5 text-xs">
-            <label className="block space-y-1.5">
-              <span style={{ color: 'var(--text-2)' }}>用户名</span>
-              <input
-                autoFocus
-                required
-                autoComplete="username"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder="输入账号"
-                className="w-full dcim-subcard px-3.5 py-2.5 font-mono outline-none focus:border-white/40 transition"
-                style={{ color: 'var(--text)' }}
-              />
-            </label>
-            <label className="block space-y-1.5">
-              <span style={{ color: 'var(--text-2)' }}>密码</span>
-              <input
-                required
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="输入密码"
-                className="w-full dcim-subcard px-3.5 py-2.5 font-mono outline-none focus:border-white/40 transition"
-                style={{ color: 'var(--text)' }}
-              />
-            </label>
-            {loginErr && <div className="text-rose-500 text-xs">{loginErr}</div>}
-          </div>
-
-          <div className="space-y-2.5">
-            <button
-              type="submit"
-              disabled={loggingIn}
-              className="w-full py-2.5 border text-xs font-semibold cursor-pointer disabled:opacity-50 transition hover:border-[#5b5e68]"
-              style={{ background: '#16161a', borderColor: '#383a42', color: '#fcfcfd' }}
-            >
-              {loggingIn ? '登录中...' : '登录'}
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate({ page: 'welcome' })}
-              className="w-full py-2 text-xs cursor-pointer hover:underline"
-              style={{ color: 'var(--text-3)' }}
-            >
-              系统门户与能力概览 →
-            </button>
-          </div>
-        </form>
-      </div>
+      <LoginView
+        isDark={isDark}
+        username={username}
+        password={password}
+        loginErr={loginErr}
+        loggingIn={loggingIn}
+        onUsernameChange={setUsername}
+        onPasswordChange={setPassword}
+        onSubmit={handleLogin}
+        onOpenWelcome={() => navigate({ page: 'welcome' })}
+      />
     )
   }
 
@@ -505,206 +385,42 @@ export function App() {
     setMobileDrawerOpen(false)
   }
 
-  const renderNavGroups = (expanded: boolean, isMobileDrawer: boolean) =>
-    visibleGroups.map((group) => (
-      <div key={group.id} className="space-y-1 w-full">
-        {expanded && (
-          <div className="px-2.5 pb-1 text-[11px] font-semibold tracking-wide" style={{ color: 'var(--text-3)' }}>
-            {group.title}
-          </div>
-        )}
-        {group.items.map(({ key, label, icon: Icon }) => {
-          const active = state.page === key
-          const isRoomMenu = key === 'room'
-          const showSubRooms = isRoomMenu && expanded && roomsExpanded
-          return (
-            <div key={key}>
-              <div
-                className="w-full flex items-center justify-between border transition"
-                style={{
-                  background: active ? 'var(--surface-2)' : 'transparent',
-                  borderColor: active ? 'var(--border-strong)' : 'transparent',
-                }}
-              >
-                <button
-                  onClick={() => {
-                    if (isRoomMenu && state.page === 'room' && expanded && !isMobileDrawer) {
-                      setRoomsExpanded((v) => !v)
-                      return
-                    }
-                    handleNavPick(key)
-                  }}
-                  title={expanded ? undefined : label}
-                  className={`flex-1 flex items-center ${
-                    expanded ? 'justify-start px-2.5 py-2 md:py-1.5' : 'justify-center py-2'
-                  } text-[13px] cursor-pointer min-w-0`}
-                  style={{
-                    color: active ? 'var(--text)' : 'var(--text-2)',
-                    fontWeight: active ? 500 : 400,
-                  }}
-                >
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <Icon size={15} style={{ color: active ? 'var(--text)' : 'var(--text-3)' }} className="shrink-0" />
-                    {expanded && <span className="truncate">{label}</span>}
-                  </span>
-                </button>
-                {expanded && key === 'rectifications' && overdueCnt > 0 && (
-                  <span className="mr-2 px-1.5 py-0.5 text-[10px] font-mono border border-rose-500/40 bg-rose-500/14 text-rose-400 shrink-0">
-                    {overdueCnt}
-                  </span>
-                )}
-                {expanded && isRoomMenu && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      setRoomsExpanded((v) => !v)
-                    }}
-                    aria-label={showSubRooms ? '折叠机房列表' : '展开机房列表'}
-                    className="px-2.5 py-2 md:py-1.5 cursor-pointer hover:opacity-80 shrink-0"
-                    style={{ color: 'var(--text-3)' }}
-                  >
-                    <ChevronRight
-                      size={13}
-                      className={`transition-transform ${showSubRooms ? 'rotate-90' : ''}`}
-                    />
-                  </button>
-                )}
-              </div>
-
-              {showSubRooms && (
-                <div className="mt-1 ml-4 pl-2.5 border-l space-y-0.5" style={{ borderColor: 'var(--border)' }}>
-                  {renderLocationTree(locTree?.tree ?? [], state.roomId, expandedLocIds, toggleLocExpand, handleRoomPick)}
-                </div>
-              )}
-            </div>
-          )
-        })}
-      </div>
-    ))
+  const navProps = {
+    visibleGroups,
+    activePage: state.page,
+    activeRoomId: state.roomId,
+    overdueCnt,
+    roomsExpanded,
+    expandedLocIds,
+    locTreeNodes: locTree?.tree ?? [],
+    onToggleRooms: () => setRoomsExpanded((v) => !v),
+    onToggleLocExpand: toggleLocExpand,
+    onPickNav: handleNavPick,
+    onPickRoom: handleRoomPick,
+  }
 
   return (
     <div className="h-screen flex flex-col overflow-hidden w-full max-w-full">
-      {/* 48px Global Topbar */}
       {/* Top Bar (hidden in TV Kiosk mode) */}
       {!state.kiosk && (
-      <header
-        className="h-12 border-b px-3 sm:px-4 flex items-center justify-between gap-2 sm:gap-3 shrink-0 sticky top-0 z-30 backdrop-blur-md w-full min-w-0"
-        style={{ background: 'var(--rail)', borderColor: 'var(--border)' }}
-      >
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 md:flex-initial">
-          {state.page !== 'mobile_inspect' && (
-            <>
-              <button
-                type="button"
-                onClick={() => setMobileDrawerOpen(true)}
-                className="md:hidden p-2 -ml-1 hover:opacity-80 cursor-pointer inline-flex items-center justify-center shrink-0"
-                style={{ color: 'var(--text-2)' }}
-                aria-label="打开导航菜单"
-              >
-                <Menu size={18} />
-              </button>
-              <button
-                type="button"
-                onClick={() => setTreeOpen((v) => !v)}
-                className="hidden md:inline-flex p-1.5 hover:opacity-80 cursor-pointer shrink-0"
-                style={{ color: 'var(--text-3)' }}
-                aria-label="切换导航栏"
-              >
-                {treeOpen ? <PanelLeftClose size={15} /> : <PanelLeftOpen size={15} />}
-              </button>
-            </>
-          )}
-
-          <button
-            onClick={() => navigate({ page: 'governance', deviceId: '', portId: '', inspectionId: '' })}
-            className="flex items-center gap-2 cursor-pointer shrink-0"
-          >
-            <SiteWardLogo size={22} inverse={!isDark} />
-            <span className="text-sm font-semibold tracking-tight hidden sm:inline">SiteWard</span>
-          </button>
-
-          <span className="text-xs font-medium truncate min-w-0" style={{ color: 'var(--text-2)' }}>
-            {currentTitle}
-          </span>
-        </div>
-
-        <button
-          onClick={() => setCmdOpen(true)}
-          className="hidden md:flex items-center justify-between gap-4 px-3 py-1.5 border text-xs w-64 cursor-pointer hover:border-[#4a4c52] transition"
-          style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-3)' }}
-        >
-          <span className="flex items-center gap-2">
-            <Search size={13} />
-            <span>搜索...</span>
-          </span>
-          <kbd className="font-mono text-[10px] px-1.5 py-0.5 dcim-subcard">⌘K</kbd>
-        </button>
-
-        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setCmdOpen(true)}
-            className="md:hidden p-1.5 border cursor-pointer hover:border-[#4a4c52] transition inline-flex items-center justify-center"
-            style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-2)' }}
-            aria-label="全局搜索"
-          >
-            <Search size={14} />
-          </button>
-
-          {overdueCnt > 0 && (
-            <button
-              onClick={() => navigate({ page: 'rectifications' })}
-              className="px-2 py-1 text-[11px] sm:text-xs font-mono font-semibold cursor-pointer bg-rose-500/15 text-rose-500 border border-rose-500/30 alarm-glow shrink-0"
-            >
-              {overdueCnt} 逾期
-            </button>
-          )}
-
-          <button
-            onClick={() => navigate({ page: 'welcome' })}
-            className="hidden sm:inline-flex px-2.5 py-1.5 border text-xs cursor-pointer hover:border-[#4a4c52] transition"
-            style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-2)' }}
-          >
-            系统门户
-          </button>
-
-          <button
-            onClick={() => setIsDark(!isDark)}
-            className="p-1.5 border cursor-pointer hover:border-[#4a4c52] transition inline-flex items-center justify-center"
-            style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-2)' }}
-            aria-label="切换主题"
-          >
-            {isDark ? <Sun size={14} /> : <Moon size={14} />}
-          </button>
-
-          <div className="hidden sm:flex items-center gap-2 pl-2.5 border-l text-xs" style={{ borderColor: 'var(--border)' }}>
-            <button
-              type="button"
-              onClick={() => navigate({ page: 'settings' })}
-              title="个人资料与系统设置"
-              className="font-medium cursor-pointer hover:underline transition"
-              style={{ color: 'var(--text-2)' }}
-            >
-              {user.display_name || user.username}
-            </button>
-            {demoNoAuth ? (
-              <span className="px-1.5 py-0.5 text-[10px] font-mono border border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
-                免密演示
-              </span>
-            ) : (
-              <button
-                onClick={() => void handleLogout()}
-                className="p-1.5 cursor-pointer hover:text-rose-400 transition"
-                style={{ color: 'var(--text-3)' }}
-                aria-label="退出登录"
-              >
-                <LogOut size={14} />
-              </button>
-            )}
-          </div>
-        </div>
-      </header>
+        <AppTopBar
+          page={state.page}
+          currentTitle={currentTitle}
+          isDark={isDark}
+          treeOpen={treeOpen}
+          overdueCnt={overdueCnt}
+          user={user}
+          demoNoAuth={demoNoAuth}
+          onOpenMobileDrawer={() => setMobileDrawerOpen(true)}
+          onToggleTree={() => setTreeOpen((v) => !v)}
+          onGoHome={() => navigate({ page: 'governance', deviceId: '', portId: '', inspectionId: '' })}
+          onOpenCmd={() => setCmdOpen(true)}
+          onGoRectifications={() => navigate({ page: 'rectifications' })}
+          onGoWelcome={() => navigate({ page: 'welcome' })}
+          onToggleDark={() => setIsDark(!isDark)}
+          onGoSettings={() => navigate({ page: 'settings' })}
+          onLogout={() => void handleLogout()}
+        />
       )}
 
       {/* Kiosk Floating Minimal Exit Pill */}
@@ -724,109 +440,21 @@ export function App() {
 
       {/* Mobile Slide-Over Navigation Drawer */}
       {mobileDrawerOpen && state.page !== 'mobile_inspect' && (
-        <div
-          className="fixed inset-0 z-50 md:hidden flex bg-black/65 backdrop-blur-[2px]"
-          onClick={() => setMobileDrawerOpen(false)}
-        >
-          <aside
-            className="w-[272px] max-w-[82vw] h-full border-r flex flex-col shadow-2xl"
-            style={{ background: 'var(--rail)', borderColor: 'var(--border-strong)' }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="h-12 px-4 border-b flex items-center justify-between shrink-0" style={{ borderColor: 'var(--border)' }}>
-              <div className="flex items-center gap-2.5">
-                <SiteWardLogo size={22} inverse={!isDark} />
-                <span className="text-sm font-semibold">SiteWard</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setMobileDrawerOpen(false)}
-                className="p-1.5 cursor-pointer"
-                style={{ color: 'var(--text-3)' }}
-                aria-label="关闭导航菜单"
-              >
-                <X size={17} />
-              </button>
-            </div>
-            <div className="flex-1 overflow-y-auto px-3 py-3.5 space-y-4">
-              {renderNavGroups(true, true)}
-              {!telemetryEnabled && (
-                <button
-                  type="button"
-                  onClick={() => handleNavPick('settings')}
-                  className="w-full text-left px-2.5 py-2 border text-[11px] font-mono cursor-pointer transition hover:opacity-90"
-                  style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-3)' }}
-                >
-                  <div className="text-emerald-400 font-semibold">纯治理轻量模式</div>
-                  <div className="mt-0.5 text-[10px]">已隐藏监控/告警/采集节点入口</div>
-                </button>
-              )}
-            </div>
-            <div className="p-3 border-t space-y-2 text-xs shrink-0" style={{ borderColor: 'var(--border)' }}>
-              <div className="flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleNavPick('settings')}
-                  className="font-medium truncate hover:underline cursor-pointer"
-                  style={{ color: 'var(--text-2)' }}
-                >
-                  {user.display_name || user.username}
-                </button>
-                {demoNoAuth ? (
-                  <span className="px-1.5 py-0.5 text-[10px] font-mono border border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
-                    免密演示
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMobileDrawerOpen(false)
-                      void handleLogout()
-                    }}
-                    className="text-rose-400 font-mono cursor-pointer"
-                  >
-                    退出登录
-                  </button>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => handleNavPick('welcome')}
-                className="w-full sw-btn-ghost py-1.5 text-xs"
-              >
-                查看系统门户概览 →
-              </button>
-            </div>
-          </aside>
-        </div>
+        <MobileNavDrawer
+          {...navProps}
+          isDark={isDark}
+          user={user}
+          demoNoAuth={demoNoAuth}
+          telemetryEnabled={telemetryEnabled}
+          onClose={() => setMobileDrawerOpen(false)}
+          onLogout={() => void handleLogout()}
+        />
       )}
 
       {/* Main Body */}
       <div className="flex-1 flex min-h-0 min-w-0">
         {state.page !== 'mobile_inspect' && !state.kiosk && (
-          <aside
-            className={`hidden md:flex ${
-              treeOpen ? 'w-56 px-2.5' : 'w-14 px-1.5 items-center'
-            } shrink-0 border-r py-3.5 flex-col gap-4 transition-all duration-150 overflow-y-auto`}
-            style={{ background: 'var(--rail)', borderColor: 'var(--border)' }}
-          >
-            <div className="flex-1 flex flex-col gap-4 w-full">{renderNavGroups(treeOpen, false)}</div>
-            {treeOpen && !telemetryEnabled && (
-              <button
-                type="button"
-                onClick={() => handleNavPick('settings')}
-                title="点击查看运行模式与系统配置"
-                className="w-full text-left px-2.5 py-2 border text-[11px] font-mono cursor-pointer transition hover:border-[#4a4c52]"
-                style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-3)' }}
-              >
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-emerald-400 font-semibold">纯治理模式</span>
-                  <span className="text-[10px]">轻量</span>
-                </div>
-                <div className="mt-0.5 text-[10px] truncate">已收敛实时采集菜单</div>
-              </button>
-            )}
-          </aside>
+          <DesktopSidebar {...navProps} treeOpen={treeOpen} telemetryEnabled={telemetryEnabled} />
         )}
 
         {/* Primary View Area (min-w-0 prevents wide tables/charts from blowing out mobile viewport) */}

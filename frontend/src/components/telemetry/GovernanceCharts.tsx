@@ -1,4 +1,3 @@
-import { useEffect, useRef, useState } from 'react'
 import * as echarts from 'echarts/core'
 import { BarChart, GaugeChart, LineChart, PieChart } from 'echarts/charts'
 import {
@@ -11,6 +10,7 @@ import {
 } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import type { GovernanceAnnotation, GovernanceTrendPoint } from '../../api/types'
+import { useECharts, useIsDarkMode } from '../../lib/useECharts'
 
 echarts.use([
   BarChart,
@@ -25,17 +25,6 @@ echarts.use([
   MarkAreaComponent,
   CanvasRenderer,
 ])
-
-function useIsDarkMode() {
-  const [isDark, setIsDark] = useState(() => !document.documentElement.classList.contains('mode-light'))
-  useEffect(() => {
-    const sync = () => setIsDark(!document.documentElement.classList.contains('mode-light'))
-    const obs = new MutationObserver(sync)
-    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
-    return () => obs.disconnect()
-  }, [])
-  return isDark
-}
 
 function tooltipStyle(isDark: boolean) {
   return {
@@ -216,15 +205,7 @@ export function GovernanceTrendAnnotatedChart({
   onAnnotationClick?: (ann: GovernanceAnnotation) => void
 }) {
   const isDark = useIsDarkMode()
-  const elRef = useRef<HTMLDivElement>(null)
-  const chartRef = useRef<echarts.ECharts | null>(null)
-
-  useEffect(() => {
-    if (!elRef.current) return
-    if (!chartRef.current) {
-      chartRef.current = echarts.init(elRef.current)
-    }
-    const chart = chartRef.current
+  const elRef = useECharts((chart) => {
     const gridColor = isDark ? 'rgba(148,163,184,0.08)' : 'rgba(15,23,42,0.08)'
     const axisText = isDark ? '#94a3b8' : '#475569'
 
@@ -435,18 +416,7 @@ export function GovernanceTrendAnnotatedChart({
         }
       })
     }
-
-    const ro = new ResizeObserver(() => chart.resize())
-    ro.observe(elRef.current)
-    return () => ro.disconnect()
   }, [trend, annotations, enabledCategories, isDark, onAnnotationClick])
-
-  useEffect(() => {
-    return () => {
-      chartRef.current?.dispose()
-      chartRef.current = null
-    }
-  }, [])
 
   return <div ref={elRef} style={{ height: `${height}px` }} className="w-full" />
 }
@@ -466,15 +436,7 @@ export function ComplianceThresholdGauge({
   height?: number
 }) {
   const isDark = useIsDarkMode()
-  const elRef = useRef<HTMLDivElement>(null)
-  const chartRef = useRef<echarts.ECharts | null>(null)
-
-  useEffect(() => {
-    if (!elRef.current) return
-    if (!chartRef.current) {
-      chartRef.current = echarts.init(elRef.current)
-    }
-    const chart = chartRef.current
+  const elRef = useECharts((chart) => {
     const clamped = Math.max(0, Math.min(100, Number.isFinite(value) ? value : 0))
     const activeColor = clamped >= 85 ? '#10b981' : clamped >= 60 ? '#f59e0b' : '#f43f5e'
     const trackColor = isDark ? 'rgba(148,163,184,0.14)' : 'rgba(15,23,42,0.09)'
@@ -554,18 +516,7 @@ export function ComplianceThresholdGauge({
         },
       ],
     })
-
-    const ro = new ResizeObserver(() => chart.resize())
-    ro.observe(elRef.current)
-    return () => ro.disconnect()
   }, [value, label, isDark])
-
-  useEffect(() => {
-    return () => {
-      chartRef.current?.dispose()
-      chartRef.current = null
-    }
-  }, [])
 
   return (
     <div className="relative w-full" style={{ height: `${height}px` }}>
@@ -594,15 +545,7 @@ export function HorizontalBarChart({
   onBarClick?: (id: string) => void
 }) {
   const isDark = useIsDarkMode()
-  const elRef = useRef<HTMLDivElement>(null)
-  const chartRef = useRef<echarts.ECharts | null>(null)
-
-  useEffect(() => {
-    if (!elRef.current) return
-    if (!chartRef.current) {
-      chartRef.current = echarts.init(elRef.current)
-    }
-    const chart = chartRef.current
+  const elRef = useECharts((chart) => {
     const gridColor = isDark ? 'rgba(148,163,184,0.08)' : 'rgba(15,23,42,0.07)'
     const trackBg = isDark ? 'rgba(148,163,184,0.07)' : 'rgba(15,23,42,0.05)'
     const axisText = isDark ? '#94a3b8' : '#475569'
@@ -673,18 +616,7 @@ export function HorizontalBarChart({
         if (item?.id) onBarClick(item.id)
       })
     }
-
-    const ro = new ResizeObserver(() => chart.resize())
-    ro.observe(elRef.current)
-    return () => ro.disconnect()
   }, [items, unit, isDark, onBarClick])
-
-  useEffect(() => {
-    return () => {
-      chartRef.current?.dispose()
-      chartRef.current = null
-    }
-  }, [])
 
   return <div ref={elRef} style={{ height: `${height}px` }} className="w-full" />
 }
@@ -707,15 +639,7 @@ export function DonutBreakdownChart({
   height?: number
 }) {
   const isDark = useIsDarkMode()
-  const elRef = useRef<HTMLDivElement>(null)
-  const chartRef = useRef<echarts.ECharts | null>(null)
-
-  useEffect(() => {
-    if (!elRef.current) return
-    if (!chartRef.current) {
-      chartRef.current = echarts.init(elRef.current)
-    }
-    const chart = chartRef.current
+  const elRef = useECharts((chart) => {
     const textMuted = isDark ? '#94a3b8' : '#475569'
     const nonZero = slices.filter((s) => s.value > 0)
     const displayData =
@@ -759,18 +683,7 @@ export function DonutBreakdownChart({
         },
       ],
     })
-
-    const ro = new ResizeObserver(() => chart.resize())
-    ro.observe(elRef.current)
-    return () => ro.disconnect()
   }, [slices, isDark])
-
-  useEffect(() => {
-    return () => {
-      chartRef.current?.dispose()
-      chartRef.current = null
-    }
-  }, [])
 
   return (
     <div className="relative w-full" style={{ height: `${height}px` }}>
@@ -810,18 +723,10 @@ export function GroupedBarChart({
   height?: number
 }) {
   const isDark = useIsDarkMode()
-  const elRef = useRef<HTMLDivElement>(null)
-  const chartRef = useRef<echarts.ECharts | null>(null)
-
-  useEffect(() => {
-    if (!elRef.current) return
-    if (!chartRef.current) {
-      chartRef.current = echarts.init(elRef.current)
-    }
-    const chart = chartRef.current
+  const elRef = useECharts((chart, el) => {
     const gridColor = isDark ? 'rgba(148,163,184,0.08)' : 'rgba(15,23,42,0.07)'
     const axisText = isDark ? '#94a3b8' : '#475569'
-    const compact = elRef.current.clientWidth > 0 && elRef.current.clientWidth < 520
+    const compact = el.clientWidth > 0 && el.clientWidth < 520
 
     chart.setOption({
       animationDuration: 360,
@@ -873,18 +778,7 @@ export function GroupedBarChart({
         data: s.values,
       })),
     })
-
-    const ro = new ResizeObserver(() => chart.resize())
-    ro.observe(elRef.current)
-    return () => ro.disconnect()
   }, [categories, series, unit, isDark])
-
-  useEffect(() => {
-    return () => {
-      chartRef.current?.dispose()
-      chartRef.current = null
-    }
-  }, [])
 
   return <div ref={elRef} style={{ height: `${height}px` }} className="w-full" />
 }

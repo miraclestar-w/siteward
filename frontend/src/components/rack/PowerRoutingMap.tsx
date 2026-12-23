@@ -1,5 +1,6 @@
 import { useRef } from 'react'
 import type { Device, Rack, RoomPowerFeed } from '../../api/types'
+import { downloadBlob } from '../../lib/download'
 import { ZoomableCanvasFrame } from './ZoomableCanvasFrame'
 
 interface Props {
@@ -79,13 +80,7 @@ export function PowerRoutingMap({
     if (!svg) return
     const serialized = new XMLSerializer().serializeToString(svg)
     const content = serialized.startsWith('<?xml') ? serialized : `<?xml version="1.0" encoding="UTF-8"?>\n${serialized}`
-    const blob = new Blob([content], { type: 'image/svg+xml;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `${roomName.replace(/\s+/g, '-')}-供电路线图.svg`
-    link.click()
-    URL.revokeObjectURL(url)
+    downloadBlob(content, `${roomName.replace(/\s+/g, '-')}-供电路线图.svg`, 'image/svg+xml;charset=utf-8')
   }
 
   return (
