@@ -73,6 +73,36 @@ jobs:
           npm run test
           npm run build
 
+      - name: Production-mode drill & E2E regression (nodemo binary + live PG16)
+        env:
+          DATABASE_URL: postgres://dcim:dcim_ci_password@127.0.0.1:5432/dcim?sslmode=disable
+          ENV: production
+          JWT_SECRET: ci_production_jwt_secret_key_32bytes_min
+          CLUSTER_PEER_SECRET: ci_cluster_peer_secret_24bytes
+          ALLOWED_ORIGINS: http://127.0.0.1:18081
+          ENABLE_TELEMETRY: "false"
+          SEED_DEMO: "false"
+          DEMO_NO_AUTH: "false"
+          BOOTSTRAP_ADMIN_USER: admin
+          BOOTSTRAP_ADMIN_PASSWORD: CiProdAdmin#Password2026
+          METRICS_TOKEN: ci_metrics_scrape_token_2026
+          LISTEN_ADDR: 127.0.0.1:18081
+          MIGRATIONS_DIR: backend/migrations
+          CATALOG_DIR: catalog
+          API_BASE: http://127.0.0.1:18081
+          ADMIN_USER: admin
+          ADMIN_PASS: CiProdAdmin#Password2026
+          MODE: api
+        run: |
+          /tmp/siteward-api-nodemo > /tmp/siteward-ci-e2e.log 2>&1 &
+          API_PID=$!
+          trap 'kill $API_PID 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:18081/healthz > /dev/null; then break; fi
+            sleep 0.5
+          done
+          node scripts/e2e_smoke.mjs || (echo "=== API LOG ===" && cat /tmp/siteward-ci-e2e.log && exit 1)
+
   images:
     name: Build & Push Multi-Arch Images (GHCR)
     needs: verify

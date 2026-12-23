@@ -14,7 +14,7 @@
  */
 
 import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -146,12 +146,56 @@ async function runClosureFlow(token) {
   console.log('\n[E2E] === Part 2: Core Governance Closure Flow (Inspect -> Rectify -> Verify -> Snapshot -> PDF) ===')
 
   const locs = await apiReq('/api/v1/locations/tree', {}, token)
-  assert(locs.status === 200 && Array.isArray(locs.json?.rooms) && locs.json.rooms.length > 0, 'no rooms available for closure test')
-  const roomId = locs.json.rooms[0].id
+  assert(locs.status === 200, `locations/tree failed: ${locs.status}`)
+  let roomId = Array.isArray(locs.json?.rooms) && locs.json.rooms.length > 0 ? locs.json.rooms[0].id : ''
+  if (!roomId) {
+    const createLoc = await apiReq(
+      '/api/v1/locations',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          type: 'room',
+          name: 'E2E 生产验证机房',
+          code: 'E2E-ROOM-01',
+          city: '上海',
+          address: '张江研发中心 3F',
+          tier: 'T3',
+          owner_name: '运维负责人',
+        }),
+      },
+      token,
+    )
+    assert(createLoc.status === 201 && createLoc.json?.id, `bootstrap location failed: ${createLoc.status} ${createLoc.text}`)
+    roomId = createLoc.json.id
+    console.log(`  [PASS] Bootstrapped room on empty production DB (${roomId})`)
+  }
 
   const templates = await apiReq('/api/v1/governance/checklists', {}, token)
-  assert(templates.status === 200 && Array.isArray(templates.json?.items) && templates.json.items.length > 0, 'no checklist templates available')
-  const tplId = templates.json.items[0].id
+  assert(templates.status === 200, `list checklists failed: ${templates.status}`)
+  let tplId = Array.isArray(templates.json?.items) && templates.json.items.length > 0 ? templates.json.items[0].id : ''
+  if (!tplId) {
+    const createTpl = await apiReq(
+      '/api/v1/governance/checklists',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'E2E 机房日常飞检模板',
+          category: 'comprehensive',
+          description: '生产 E2E 自动创建标准巡检模板',
+          items: [
+            { key: 'door_alarm', title: '弱电间门禁闭锁与告警联动', category: 'access', require_photo: true, weight: 20, sort_order: 1 },
+            { key: 'rack_grounding', title: '机柜接地铜排与配电标签完整', category: 'power', require_photo: false, weight: 20, sort_order: 2 },
+          ],
+        }),
+      },
+      token,
+    )
+    assert(createTpl.status === 201 && createTpl.json?.id, `bootstrap checklist failed: ${createTpl.status} ${createTpl.text}`)
+    tplId = createTpl.json.id
+    const approveTpl = await apiReq(`/api/v1/governance/checklists/${tplId}/approve`, { method: 'POST' }, token)
+    assert(approveTpl.status === 200, `approve checklist failed: ${approveTpl.status}`)
+    console.log(`  [PASS] Bootstrapped & approved checklist template on empty production DB (${tplId})`)
+  }
 
   // 1. Create inspection
   const insCreate = await apiReq(
@@ -274,6 +318,64 @@ async function runClosureFlow(token) {
   )
   console.log('  [PASS] Monthly report A4 PDF print HTML exported')
 
+  // 7. Enterprise Governance Checks: Notification Deliveries, SSO secret masking, Backup Health & Export
+  const deliveries = await apiReq('/api/v1/system/notification-deliveries', {}, token)
+  assert(deliveries.status === 200 && Array.isArray(deliveries.json?.items), `notification-deliveries failed: ${deliveries.status}`)
+  console.log(`  [PASS] Notification delivery audit log operational (count=${deliveries.json.items.length})`)
+
+  const pubSSO = await apiReq('/api/v1/auth/sso/providers')
+  assert(pubSSO.status === 200 && Array.isArray(pubSSO.json?.items), `public SSO providers failed: ${pubSSO.status}`)
+  const saveSSO = await apiReq(
+    '/api/v1/system/sso-providers/oidc',
+    {
+      method: 'PUT',
+      body: JSON.stringify({
+        label: 'E2E OIDC SSO',
+        enabled: false,
+        issuer_url: 'https://idp.example.com',
+        authorize_url: 'https://idp.example.com/oauth/authorize',
+        token_url: 'https://idp.example.com/oauth/token',
+        userinfo_url: 'https://idp.example.com/oauth/userinfo',
+        client_id: 'siteward-e2e',
+        client_secret: 'super-secret-value-never-leak',
+        redirect_uri: 'https://siteward.example.com/api/v1/auth/sso/callback?provider=oidc',
+        scopes: 'openid profile email',
+        default_role: 'viewer',
+        auto_provision: false,
+      }),
+    },
+    token,
+  )
+  assert(saveSSO.status === 200, `save SSO provider failed: ${saveSSO.status}`)
+  const adminSSO = await apiReq('/api/v1/system/sso-providers', {}, token)
+  const oidcRow = (adminSSO.json?.items || []).find((p) => p.provider === 'oidc')
+  assert(oidcRow && oidcRow.client_secret === '***', `expected masked SSO client_secret '***', got ${oidcRow?.client_secret}`)
+  console.log('  [PASS] Enterprise SSO CRUD works & client_secret strictly masked on read')
+
+  const bkZip = await fetch(`${API_BASE}/api/v1/system/backup/export.zip`, {
+    headers: token.startsWith('Cookie:') ? { Cookie: token.slice('Cookie:'.length).trim() } : { Authorization: `Bearer ${token}` },
+  })
+  assert(bkZip.status === 200, `backup export.zip failed: ${bkZip.status}`)
+  const bkHealth = await apiReq('/api/v1/system/backup/health', {}, token)
+  assert(bkHealth.status === 200 && bkHealth.json?.status === 'healthy', `backup health expected healthy after export, got ${bkHealth.text}`)
+  console.log(`  [PASS] Backup export ZIP & freshness health check -> status=${bkHealth.json.status}`)
+
+  // 8. Auth rate-limiting verification (isolated disposable username so admin stays clean)
+  let got429 = false
+  for (let i = 0; i < 18; i++) {
+    const r = await apiReq('/api/v1/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username: 'ratelimit_probe_user', password: 'wrong' }),
+    })
+    if (r.status === 429) {
+      assert(r.headers.get('retry-after') === '60', '429 missing Retry-After: 60 header')
+      got429 = true
+      break
+    }
+  }
+  assert(got429, 'expected login brute-force probe to hit HTTP 429 rate limit')
+  console.log('  [PASS] Auth login rate limiter enforced HTTP 429 + Retry-After: 60')
+
   return { shareToken }
 }
 
@@ -285,7 +387,7 @@ function findChromeBinary() {
     '/usr/bin/chromium',
     '/usr/bin/chromium-browser',
   ].filter(Boolean)
-  return candidates[0]
+  return candidates.find((p) => existsSync(p)) || candidates[0]
 }
 
 async function runBrowserE2E(shareToken) {
@@ -449,10 +551,12 @@ async function runBrowserE2E(shareToken) {
 
 async function main() {
   const token = await runProdDrill()
-  if (MODE === 'browser') {
+  if (MODE === 'api' || MODE === 'browser') {
     const { shareToken } = await runClosureFlow(token)
-    assert(WEB_BASE, 'WEB_BASE required when MODE=browser')
-    await runBrowserE2E(shareToken)
+    if (MODE === 'browser') {
+      assert(WEB_BASE, 'WEB_BASE required when MODE=browser')
+      await runBrowserE2E(shareToken)
+    }
   }
   console.log('\n[E2E] ALL CHECKS PASSED!\n')
 }
