@@ -356,9 +356,43 @@ async function runClosureFlow(token) {
     headers: token.startsWith('Cookie:') ? { Cookie: token.slice('Cookie:'.length).trim() } : { Authorization: `Bearer ${token}` },
   })
   assert(bkZip.status === 200, `backup export.zip failed: ${bkZip.status}`)
+  const bkZipBuf = Buffer.from(await bkZip.arrayBuffer())
   const bkHealth = await apiReq('/api/v1/system/backup/health', {}, token)
   assert(bkHealth.status === 200 && bkHealth.json?.status === 'healthy', `backup health expected healthy after export, got ${bkHealth.text}`)
-  console.log(`  [PASS] Backup export ZIP & freshness health check -> status=${bkHealth.json.status}`)
+
+  // Non-destructive backup restore drill verification
+  const drillRes = await fetch(`${API_BASE}/api/v1/system/backup/verify`, {
+    method: 'POST',
+    headers: {
+      ...(token.startsWith('Cookie:') ? { Cookie: token.slice('Cookie:'.length).trim() } : { Authorization: `Bearer ${token}` }),
+      'Content-Type': 'application/octet-stream',
+    },
+    body: bkZipBuf,
+  })
+  const drillJson = await drillRes.json()
+  assert(drillRes.status === 200 && drillJson?.verified === true, `backup restore drill failed: ${drillRes.status} ${JSON.stringify(drillJson)}`)
+  console.log(`  [PASS] Backup export ZIP, restore drill (verified=${drillJson.verified}) & freshness health (${bkHealth.json.status})`)
+
+  // 7b. OpenAPI 3.1 spec, security headers, conditional ETag 304, & Audit Log filter/CSV export
+  const openapiRes = await apiReq('/api/v1/openapi.json', {}, token)
+  assert(openapiRes.status === 200 && openapiRes.json?.openapi === '3.1.0', `openapi.json failed: ${openapiRes.status}`)
+  assert(openapiRes.headers.get('x-content-type-options') === 'nosniff', 'missing X-Content-Type-Options: nosniff')
+  assert(openapiRes.headers.get('x-frame-options') === 'SAMEORIGIN', 'missing X-Frame-Options: SAMEORIGIN')
+
+  const prof1 = await apiReq('/api/v1/profiles', {}, token)
+  const profETag = prof1.headers.get('etag')
+  assert(prof1.status === 200 && profETag, `expected ETag on /api/v1/profiles, got status=${prof1.status} etag=${profETag}`)
+  const prof2 = await apiReq('/api/v1/profiles', { headers: { 'If-None-Match': profETag } }, token)
+  assert(prof2.status === 304, `expected 304 Not Modified on conditional /api/v1/profiles, got ${prof2.status}`)
+
+  const auditList = await apiReq('/api/v1/system/audit-logs?limit=20', {}, token)
+  assert(auditList.status === 200 && Array.isArray(auditList.json?.items), `audit-logs filter failed: ${auditList.status}`)
+  const auditCsv = await fetch(`${API_BASE}/api/v1/system/audit-logs/export.csv?limit=50`, {
+    headers: token.startsWith('Cookie:') ? { Cookie: token.slice('Cookie:'.length).trim() } : { Authorization: `Bearer ${token}` },
+  })
+  const auditCsvText = await auditCsv.text()
+  assert(auditCsv.status === 200 && auditCsvText.includes('occurred_at,actor,action'), `audit-logs CSV export failed: ${auditCsv.status}`)
+  console.log('  [PASS] OpenAPI 3.1, security headers, conditional ETag 304, and audit log filter/CSV export verified')
 
   // 8. Auth rate-limiting verification (isolated disposable username so admin stays clean)
   let got429 = false

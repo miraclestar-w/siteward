@@ -158,6 +158,15 @@ body,
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
 }
+.sw-scroll-tabs > * {
+  flex-shrink: 0;
+}
+@media (min-width: 640px) {
+  .sw-scroll-tabs {
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+}
 .sw-scroll-tabs::-webkit-scrollbar {
   display: none;
 }

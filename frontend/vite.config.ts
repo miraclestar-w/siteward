@@ -17,6 +17,9 @@ export default defineConfig({
           if (id.includes('node_modules/react') || id.includes('node_modules/@tanstack/react-query')) {
             return 'vendor-react'
           }
+          if (id.includes('node_modules/lucide-react')) {
+            return 'icons'
+          }
         },
       },
     },
@@ -29,7 +32,7 @@ export default defineConfig({
         changeOrigin: true,
         ws: true,
       },
-      '/catalog': {
+      '/catalog/assets': {
         target: apiTarget,
         changeOrigin: true,
       },

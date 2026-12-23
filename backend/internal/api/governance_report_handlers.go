@@ -247,7 +247,7 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 			}
 		}
 	}
-	if locIDStr != "" && c.Role == "site_owner" && !s.canAccessRoom(ctx, c, locIDStr) {
+	if locIDStr != "" && c.Role != "vendor" && !s.canAccessRoom(ctx, c, locIDStr) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权向非管辖职场上传证据文件"})
 		return
 	}
@@ -298,7 +298,7 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 		VendorID:    vendorIDPtr,
 	}
 	if err := s.pg.InsertAttachment(ctx, att); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "attachments.insert", err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
@@ -322,7 +322,7 @@ func (s *Server) handleGetAttachment(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权下载非本司整改证据附件"})
 			return
 		}
-	} else if c.Role == "site_owner" {
+	} else if _, restricted := s.resolveAllowedRooms(ctx, c); restricted {
 		if att.LocationID != nil && *att.LocationID != "" {
 			if !s.canAccessRoom(ctx, c, *att.LocationID) {
 				writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权下载非管辖职场附件"})

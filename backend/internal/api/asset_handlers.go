@@ -1,10 +1,15 @@
 package api
 
 import (
+	"encoding/csv"
 	"encoding/json"
 	"net/http"
+	"strconv"
+	"strings"
+	"time"
 
 	"dcim/internal/domain"
+	"dcim/internal/store"
 )
 
 func (s *Server) registerAssetAndSettingsRoutes() {
@@ -42,6 +47,7 @@ func (s *Server) registerAssetAndSettingsRoutes() {
 	s.mux.HandleFunc("POST /api/v1/system/users", adminAuth(s.handleCreateUser))
 	s.mux.HandleFunc("PATCH /api/v1/system/users/{id}", adminAuth(s.handleUpdateUser))
 	s.mux.HandleFunc("GET /api/v1/system/audit-logs", reviewAuth(s.handleListAuditLogs))
+	s.mux.HandleFunc("GET /api/v1/system/audit-logs/export.csv", reviewAuth(s.handleExportAuditLogsCSV))
 }
 
 func (s *Server) handleCreateLocation(w http.ResponseWriter, r *http.Request) {
@@ -288,11 +294,68 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
 }
 
+func parseAuditLogFilter(r *http.Request, defaultLimit int) store.AuditLogFilter {
+	q := r.URL.Query()
+	limit := defaultLimit
+	if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	return store.AuditLogFilter{
+		Actor:  q.Get("actor"),
+		Action: q.Get("action"),
+		Query:  q.Get("q"),
+		Limit:  limit,
+	}
+}
+
+// sanitizeCSVCell neutralizes spreadsheet formula injection (=, +, -, @, tab, CR) on exported CSV cells.
+func sanitizeCSVCell(s string) string {
+	if s == "" {
+		return ""
+	}
+	switch s[0] {
+	case '=', '+', '-', '@', '\t', '\r':
+		return "'" + s
+	default:
+		return s
+	}
+}
+
 func (s *Server) handleListAuditLogs(w http.ResponseWriter, r *http.Request) {
-	items, err := s.pg.ListAuditLogs(r.Context(), 80)
+	items, err := s.pg.ListAuditLogsFiltered(r.Context(), parseAuditLogFilter(r, 100))
 	if err != nil {
 		writeInternalError(w, "audit_logs.list", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) handleExportAuditLogsCSV(w http.ResponseWriter, r *http.Request) {
+	items, err := s.pg.ListAuditLogsFiltered(r.Context(), parseAuditLogFilter(r, 1000))
+	if err != nil {
+		writeInternalError(w, "audit_logs.export_csv", err)
+		return
+	}
+	fn := "siteward-audit-logs-" + time.Now().Format("20060102-1504") + ".csv"
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+fn+`"`)
+	w.Header().Set("Cache-Control", "no-store")
+	// UTF-8 BOM for direct Microsoft Excel compatibility
+	_, _ = w.Write([]byte{0xEF, 0xBB, 0xBF})
+	cw := csv.NewWriter(w)
+	_ = cw.Write([]string{"occurred_at", "actor", "action", "entity_type", "entity_id", "diff_json"})
+	for _, it := range items {
+		diffBytes, _ := json.Marshal(it.Diff)
+		_ = cw.Write([]string{
+			it.OccurredAt.Format(time.RFC3339),
+			sanitizeCSVCell(it.Actor),
+			sanitizeCSVCell(it.Action),
+			sanitizeCSVCell(it.EntityType),
+			sanitizeCSVCell(it.EntityID),
+			sanitizeCSVCell(string(diffBytes)),
+		})
+	}
+	cw.Flush()
 }

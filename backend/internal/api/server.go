@@ -133,7 +133,11 @@ func resolveCORSOrigin(origin, reqHost string, allowedOrigins map[string]bool) (
 }
 
 func (s *Server) Handler() http.Handler {
+	inner := recoverPanic(gzipMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.observeAndServe(w, r, s.mux)
+	})))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		applySecurityHeaders(w)
 		if s.cluster != nil {
 			w.Header().Set("X-DCIM-Node", s.cluster.NodeID())
 		}
@@ -141,7 +145,7 @@ func (s *Server) Handler() http.Handler {
 			w.Header().Set("Access-Control-Allow-Origin", allowOrigin)
 			if allowCreds {
 				w.Header().Set("Access-Control-Allow-Credentials", "true")
-				w.Header().Set("Vary", "Origin")
+				w.Header().Add("Vary", "Origin")
 			}
 		}
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Cluster-Secret, X-Request-ID")
@@ -150,7 +154,7 @@ func (s *Server) Handler() http.Handler {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		s.observeAndServe(w, r, s.mux)
+		inner.ServeHTTP(w, r)
 	})
 }
 
@@ -201,6 +205,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/v1/events/{id}/resolve", opAuth(s.handleResolveEvent))
 
 	s.mux.HandleFunc("GET /api/v1/profiles", anyAuth(s.handleProfiles))
+	s.mux.HandleFunc("GET /api/v1/openapi.json", anyAuth(s.handleOpenAPI))
 	s.mux.HandleFunc("GET /api/v1/collectors", anyAuth(s.handleCollectors))
 	s.mux.HandleFunc("GET /api/v1/cluster/status", anyAuth(s.handleClusterStatus))
 
@@ -212,7 +217,7 @@ func (s *Server) routes() {
 	s.mux.Handle("/api/v1/ws", s.wsHub)
 
 	assetsDir := filepath.Join(s.catalogDir, "assets")
-	s.mux.Handle("GET /catalog/assets/", http.StripPrefix("/catalog/assets/", http.FileServer(http.Dir(assetsDir))))
+	s.mux.Handle("GET /catalog/assets/", withStaticCache("public, max-age=86400", http.StripPrefix("/catalog/assets/", http.FileServer(http.Dir(assetsDir)))))
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

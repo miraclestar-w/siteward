@@ -12,15 +12,26 @@ interface Props {
 
 export function SettingsAuditBackupTab({ isAdmin, telemetryEnabled, simulatorEnabled }: Props) {
   const qc = useQueryClient()
+  const [auditQuery, setAuditQuery] = useState('')
+  const [auditAction, setAuditAction] = useState('')
   const { data: auditData, refetch: refetchAudit } = useQuery({
-    queryKey: ['system-audit-logs'],
-    queryFn: api.auditLogs,
+    queryKey: ['system-audit-logs', auditQuery, auditAction],
+    queryFn: () => api.auditLogs({ q: auditQuery.trim() || undefined, action: auditAction || undefined, limit: 120 }),
   })
   const { data: runtimeData } = useQuery({
     queryKey: ['telemetry-runtime'],
     queryFn: api.telemetryRuntime,
-    refetchInterval: 10000,
+    enabled: telemetryEnabled,
+    refetchInterval: telemetryEnabled ? 10000 : false,
   })
+
+  const auditExportHref = (() => {
+    const qs = new URLSearchParams()
+    if (auditQuery.trim()) qs.set('q', auditQuery.trim())
+    if (auditAction) qs.set('action', auditAction)
+    qs.set('limit', '1000')
+    return `/api/v1/system/audit-logs/export.csv?${qs.toString()}`
+  })()
 
   const [backupBusy, setBackupBusy] = useState(false)
   const [backupRes, setBackupRes] = useState<BackupRestoreResult | null>(null)
@@ -47,7 +58,7 @@ export function SettingsAuditBackupTab({ isAdmin, telemetryEnabled, simulatorEna
         </div>
       </div>
 
-      {runtimeData && (
+      {telemetryEnabled && runtimeData && (
         <div className="dcim-card p-5 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold">内置采集与时序引擎运行状态（单进程免外部组件）</h2>
@@ -175,12 +186,54 @@ export function SettingsAuditBackupTab({ isAdmin, telemetryEnabled, simulatorEna
         </div>
       )}
 
+      <div className="dcim-card p-5 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-semibold">开放 API 规范与外部系统集成（OpenAPI 3.1）</h2>
+          <div className="text-[11px] font-mono mt-0.5" style={{ color: 'var(--text-3)' }}>
+            支持 CMDB、ITSM、Ansible、Terraform 与外部监控系统通过标准 REST / Webhook 对接
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <a href="/api/v1/openapi.json" target="_blank" rel="noreferrer" className="sw-btn-ghost py-1.5 px-3">
+            查看 OpenAPI 3.1 JSON
+          </a>
+          <a href="/api/v1/openapi.json" download="siteward-openapi-3.1.json" className="sw-btn-ghost py-1.5 px-3">
+            下载 API 规范
+          </a>
+        </div>
+      </div>
+
       <div className="dcim-card p-4 sm:p-6 space-y-3 min-w-0">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold">最近配置与资产变更审计日志</h2>
-          <button onClick={() => void refetchAudit()} className="sw-btn-ghost py-1 px-2.5">
-            刷新日志
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="search"
+              value={auditQuery}
+              onChange={(e) => setAuditQuery(e.target.value)}
+              placeholder="搜索操作人 / 对象 / 变更内容..."
+              className="sw-input py-1 px-2.5 text-xs w-48 sm:w-56"
+            />
+            <select
+              value={auditAction}
+              onChange={(e) => setAuditAction(e.target.value)}
+              className="sw-input py-1 px-2 text-xs"
+              aria-label="按动作筛选"
+            >
+              <option value="">全部动作</option>
+              <option value="create">create</option>
+              <option value="update">update</option>
+              <option value="delete">delete</option>
+              <option value="login">login</option>
+              <option value="verify">verify</option>
+            </select>
+            <a href={auditExportHref} className="sw-btn-ghost py-1 px-2.5">
+              导出审计 CSV
+            </a>
+            <button onClick={() => void refetchAudit()} className="sw-btn-ghost py-1 px-2.5">
+              刷新日志
+            </button>
+          </div>
         </div>
         <div className="md:hidden space-y-2 font-mono text-[11px]">
           {(auditData?.items ?? []).map((a) => (

@@ -74,14 +74,13 @@ func (s *Server) reportScopeKey(c *Claims) string {
 	if c == nil {
 		return "anonymous"
 	}
-	switch c.Role {
-	case "site_owner":
-		return "site_owner:" + c.UserID
-	case "vendor":
+	if c.Role == "vendor" {
 		return "vendor:" + c.VendorID
-	default:
-		return "global"
 	}
+	if _, restricted := c.AllowedRoomSet(); restricted {
+		return c.Role + ":" + c.UserID
+	}
+	return "global"
 }
 
 func (s *Server) handleGovOverview(w http.ResponseWriter, r *http.Request) {
@@ -89,7 +88,7 @@ func (s *Server) handleGovOverview(w http.ResponseWriter, r *http.Request) {
 	scope := s.resolveGovernanceScope(ctx, ClaimsFromContext(ctx))
 	ov, err := s.pg.BuildGovernanceOverview(ctx, s.telemetryEnabled, scope)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "governance.overview", err)
 		return
 	}
 	bh := s.pg.GetBackupHealth(ctx)
@@ -102,7 +101,7 @@ func (s *Server) handleListVendors(w http.ResponseWriter, r *http.Request) {
 	scope := s.resolveGovernanceScope(ctx, ClaimsFromContext(ctx))
 	items, err := s.pg.ListVendors(ctx, scope)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "vendors.list", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -115,7 +114,7 @@ func (s *Server) handleCreateVendor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.pg.CreateVendor(r.Context(), &v); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "vendors.create", err)
 		return
 	}
 	s.autoSyncWikiAsync(ClaimsFromContext(r.Context()), "vendor_created")
@@ -133,7 +132,7 @@ func (s *Server) handleListCircuits(w http.ResponseWriter, r *http.Request) {
 	}
 	items, err := s.pg.ListCircuits(ctx, locID, scope)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "circuits.list", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -152,7 +151,7 @@ func (s *Server) handleCreateCircuit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.pg.CreateCircuit(ctx, &c); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "circuits.create", err)
 		return
 	}
 	s.autoSyncWikiAsync(cClaim, "circuit_created")
@@ -170,7 +169,7 @@ func (s *Server) handleListZones(w http.ResponseWriter, r *http.Request) {
 	}
 	items, err := s.pg.ListZones(ctx, locID, scope)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "zones.list", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -189,7 +188,7 @@ func (s *Server) handleCreateZone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.pg.CreateZone(ctx, &z); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "zones.create", err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, z)
@@ -205,7 +204,7 @@ func (s *Server) handleImportCircuitsCSV(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
 		return
 	}
-	if c.Role == "site_owner" {
+	if _, restricted := s.resolveAllowedRooms(ctx, c); restricted {
 		rowsParsed, _ := store.ParseCircuitsCSV(body.CSVText)
 		for _, row := range rowsParsed {
 			if rid, err := s.pg.ResolveRoomIDByCode(ctx, row.LocationCode); err == nil && !s.canAccessRoom(ctx, c, rid) {
@@ -216,7 +215,7 @@ func (s *Server) handleImportCircuitsCSV(w http.ResponseWriter, r *http.Request)
 	}
 	applied, warnings, err := s.pg.ImportCircuitsCSV(ctx, body.CSVText)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "circuits.import_csv", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"applied": applied, "warnings": warnings})

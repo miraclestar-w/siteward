@@ -28,13 +28,25 @@ export function useECharts(
   useEffect(() => {
     const el = elRef.current
     if (!el) return
-    if (!chartRef.current) {
-      chartRef.current = echarts.init(el)
-    }
-    const chart = chartRef.current
-    configureRef.current(chart, el)
 
-    const ro = new ResizeObserver(() => chart.resize())
+    const ensureAndConfigure = () => {
+      if (el.clientWidth === 0 || el.clientHeight === 0) return
+      if (!chartRef.current) {
+        chartRef.current = echarts.init(el)
+      }
+      configureRef.current(chartRef.current, el)
+    }
+
+    ensureAndConfigure()
+
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth === 0 || el.clientHeight === 0) return
+      if (!chartRef.current) {
+        ensureAndConfigure()
+      } else {
+        chartRef.current.resize()
+      }
+    })
     ro.observe(el)
     return () => ro.disconnect()
     // eslint-disable-next-line react-hooks/exhaustive-deps

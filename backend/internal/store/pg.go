@@ -31,6 +31,10 @@ func NewPGStore(ctx context.Context, dsn string) (*PGStore, error) {
 	}
 	cfg.MaxConns = maxConns
 	cfg.MinConns = 4
+	cfg.MaxConnLifetime = 30 * time.Minute
+	cfg.MaxConnIdleTime = 5 * time.Minute
+	cfg.HealthCheckPeriod = 30 * time.Second
+	cfg.ConnConfig.ConnectTimeout = 5 * time.Second
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("connect pg: %w", err)
@@ -94,6 +98,7 @@ var DefaultMigrationFiles = []string{
 	"012_multi_channel_webhooks.sql",
 	"013_enterprise_governance.sql",
 	"014_sso_role_mapping.sql",
+	"015_performance_indexes.sql",
 }
 
 // RunMigrations acquires a dedicated single connection for pg_advisory_lock so session locks

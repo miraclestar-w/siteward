@@ -1,0 +1,145 @@
+package api
+
+import "net/http"
+
+// buildOpenAPISpec returns a machine-readable OpenAPI 3.1.0 document covering SiteWard's
+// core governance, asset, inspection, rectification, incident, backup, SSO, and audit APIs.
+func (s *Server) buildOpenAPISpec() map[string]any {
+	return map[string]any{
+		"openapi": "3.1.0",
+		"info": map[string]any{
+			"title":       "SiteWard DCIM & Multi-Site Governance API",
+			"version":     "1.0.0",
+			"description": "Lightweight workplace & computer-room governance API: asset/rack ledger, mobile offline inspection, four-eyes rectification, incident review, monthly PDF reports, read-only snapshots, SSO, encrypted backups, and audit logs.",
+		},
+		"servers": []map[string]any{
+			{"url": "/", "description": "Current SiteWard instance"},
+		},
+		"components": map[string]any{
+			"securitySchemes": map[string]any{
+				"bearerAuth": map[string]any{
+					"type":         "http",
+					"scheme":       "bearer",
+					"bearerFormat": "JWT",
+				},
+				"cookieAuth": map[string]any{
+					"type": "apiKey",
+					"in":   "cookie",
+					"name": "siteward_token",
+				},
+			},
+		},
+		"security": []map[string]any{
+			{"bearerAuth": []string{}},
+			{"cookieAuth": []string{}},
+		},
+		"paths": map[string]any{
+			"/healthz": map[string]any{
+				"get": map[string]any{
+					"tags":      []string{"System"},
+					"summary":   "Liveness & PostgreSQL readiness check",
+					"security":  []any{},
+					"responses": map[string]any{"200": map[string]any{"description": "Healthy"}, "503": map[string]any{"description": "Database unavailable"}},
+				},
+			},
+			"/api/v1/auth/login": map[string]any{
+				"post": map[string]any{
+					"tags":      []string{"Auth"},
+					"summary":   "Authenticate with username & password",
+					"security":  []any{},
+					"responses": map[string]any{"200": map[string]any{"description": "Session cookie + user profile"}, "401": map[string]any{"description": "Invalid credentials"}},
+				},
+			},
+			"/api/v1/auth/me": map[string]any{
+				"get": map[string]any{
+					"tags":      []string{"Auth"},
+					"summary":   "Current authenticated user, role, site_scopes, and runtime feature flags",
+					"responses": map[string]any{"200": map[string]any{"description": "Current session"}},
+				},
+			},
+			"/api/v1/locations/tree": map[string]any{
+				"get": map[string]any{
+					"tags":      []string{"Assets"},
+					"summary":   "Hierarchical campus / building / room location tree (RBAC site-scoped)",
+					"responses": map[string]any{"200": map[string]any{"description": "Location tree"}},
+				},
+			},
+			"/api/v1/views/room/{id}": map[string]any{
+				"get": map[string]any{
+					"tags":      []string{"Assets"},
+					"summary":   "BFF view for a room: racks, mounted devices, cables, power routing",
+					"responses": map[string]any{"200": map[string]any{"description": "Room view"}},
+				},
+			},
+			"/api/v1/devices": map[string]any{
+				"get":  map[string]any{"tags": []string{"Assets"}, "summary": "List devices (filter by room_id, rack_id, category, q)", "responses": map[string]any{"200": map[string]any{"description": "Device list"}}},
+				"post": map[string]any{"tags": []string{"Assets"}, "summary": "Create device asset", "responses": map[string]any{"201": map[string]any{"description": "Created"}}},
+			},
+			"/api/v1/profiles": map[string]any{
+				"get": map[string]any{"tags": []string{"Catalog"}, "summary": "List YAML device catalog profiles (ETag cached)", "responses": map[string]any{"200": map[string]any{"description": "Profile list"}, "304": map[string]any{"description": "Not modified"}}},
+			},
+			"/api/v1/governance/overview": map[string]any{
+				"get": map[string]any{"tags": []string{"Governance"}, "summary": "Executive governance dashboard KPIs, SLA health, and backup freshness", "responses": map[string]any{"200": map[string]any{"description": "Governance overview"}}},
+			},
+			"/api/v1/governance/inspections": map[string]any{
+				"get":  map[string]any{"tags": []string{"Inspections"}, "summary": "List inspection sheets (site-scoped)", "responses": map[string]any{"200": map[string]any{"description": "Inspection list"}}},
+				"post": map[string]any{"tags": []string{"Inspections"}, "summary": "Create inspection sheet from checklist template", "responses": map[string]any{"201": map[string]any{"description": "Created"}}},
+			},
+			"/api/v1/governance/inspections/{id}/items/{itemId}": map[string]any{
+				"patch": map[string]any{"tags": []string{"Inspections"}, "summary": "Update single inspection checklist item result, notes, and photo evidence", "responses": map[string]any{"200": map[string]any{"description": "Updated"}}},
+			},
+			"/api/v1/governance/rectifications": map[string]any{
+				"get":  map[string]any{"tags": []string{"Rectifications"}, "summary": "List rectification tickets (site & vendor scoped)", "responses": map[string]any{"200": map[string]any{"description": "Rectification list"}}},
+				"post": map[string]any{"tags": []string{"Rectifications"}, "summary": "Create rectification ticket", "responses": map[string]any{"201": map[string]any{"description": "Created"}}},
+			},
+			"/api/v1/governance/rectifications/{id}/submit": map[string]any{
+				"post": map[string]any{"tags": []string{"Rectifications"}, "summary": "Submit remediation evidence for four-eyes review", "responses": map[string]any{"200": map[string]any{"description": "Submitted"}}},
+			},
+			"/api/v1/governance/rectifications/{id}/verify": map[string]any{
+				"post": map[string]any{"tags": []string{"Rectifications"}, "summary": "Reviewer approves (verified) or rejects rectification", "responses": map[string]any{"200": map[string]any{"description": "Verified or rejected"}}},
+			},
+			"/api/v1/governance/incidents": map[string]any{
+				"get":  map[string]any{"tags": []string{"Incidents"}, "summary": "List incident post-mortems", "responses": map[string]any{"200": map[string]any{"description": "Incident list"}}},
+				"post": map[string]any{"tags": []string{"Incidents"}, "summary": "Record incident post-mortem", "responses": map[string]any{"201": map[string]any{"description": "Created"}}},
+			},
+			"/api/v1/governance/adapters/incident-ingest": map[string]any{
+				"post": map[string]any{"tags": []string{"Integrations"}, "summary": "External alert/ITSM webhook ingest adapter for automatic incident creation", "responses": map[string]any{"201": map[string]any{"description": "Ingested"}}},
+			},
+			"/api/v1/governance/reports/monthly": map[string]any{
+				"get": map[string]any{"tags": []string{"Reports"}, "summary": "Generate monthly governance summary report (JSON)", "responses": map[string]any{"200": map[string]any{"description": "Monthly report"}}},
+			},
+			"/api/v1/governance/reports/monthly.pdf": map[string]any{
+				"get": map[string]any{"tags": []string{"Reports"}, "summary": "Export monthly governance report as PDF", "responses": map[string]any{"200": map[string]any{"description": "PDF binary"}}},
+			},
+			"/api/v1/governance/snapshots": map[string]any{
+				"get":  map[string]any{"tags": []string{"Reports"}, "summary": "List shareable read-only governance snapshots", "responses": map[string]any{"200": map[string]any{"description": "Snapshot list"}}},
+				"post": map[string]any{"tags": []string{"Reports"}, "summary": "Create expiring read-only snapshot link", "responses": map[string]any{"201": map[string]any{"description": "Created"}}},
+			},
+			"/api/v1/system/backup/health": map[string]any{
+				"get": map[string]any{"tags": []string{"Backup"}, "summary": "Backup freshness, encryption, off-site S3, and latest restore-drill status", "responses": map[string]any{"200": map[string]any{"description": "Backup health"}}},
+			},
+			"/api/v1/system/backup/export.zip": map[string]any{
+				"get": map[string]any{"tags": []string{"Backup"}, "summary": "Export full governance backup ZIP (optionally AES-256-GCM SWENC1 encrypted)", "responses": map[string]any{"200": map[string]any{"description": "Backup archive"}}},
+			},
+			"/api/v1/system/backup/verify": map[string]any{
+				"post": map[string]any{"tags": []string{"Backup"}, "summary": "Non-destructive restore drill: verifies decryption, SHA-256 integrity, schema version, and table counts", "responses": map[string]any{"200": map[string]any{"description": "Verification result"}}},
+			},
+			"/api/v1/system/audit-logs": map[string]any{
+				"get": map[string]any{"tags": []string{"Audit"}, "summary": "Query audit trail with optional actor, action, q, and limit filters", "responses": map[string]any{"200": map[string]any{"description": "Audit log entries"}}},
+			},
+			"/api/v1/system/audit-logs/export.csv": map[string]any{
+				"get": map[string]any{"tags": []string{"Audit"}, "summary": "Export filtered audit logs as UTF-8 BOM CSV", "responses": map[string]any{"200": map[string]any{"description": "CSV file"}}},
+			},
+			"/api/v1/system/sso-providers": map[string]any{
+				"get": map[string]any{"tags": []string{"SSO"}, "summary": "List configured OIDC / WeCom / Feishu SSO providers & role claim mappings", "responses": map[string]any{"200": map[string]any{"description": "SSO providers"}}},
+			},
+			"/api/v1/openapi.json": map[string]any{
+				"get": map[string]any{"tags": []string{"System"}, "summary": "OpenAPI 3.1.0 specification (ETag cached)", "responses": map[string]any{"200": map[string]any{"description": "OpenAPI JSON"}}},
+			},
+		},
+	}
+}
+
+func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
+	writeETagJSON(w, r, "private, max-age=300", s.buildOpenAPISpec())
+}

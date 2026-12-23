@@ -411,7 +411,15 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(body),
     }),
-  auditLogs: () => request<{ items: AuditLogItem[] }>('/api/v1/system/audit-logs'),
+  auditLogs: (params?: { actor?: string; action?: string; q?: string; limit?: number }) => {
+    const qs = new URLSearchParams()
+    if (params?.actor) qs.set('actor', params.actor)
+    if (params?.action) qs.set('action', params.action)
+    if (params?.q) qs.set('q', params.q)
+    if (params?.limit) qs.set('limit', String(params.limit))
+    const qstr = qs.toString()
+    return request<{ items: AuditLogItem[] }>(`/api/v1/system/audit-logs${qstr ? `?${qstr}` : ''}`)
+  },
 
   wikiOverview: () => request<WikiOverviewPayload>('/api/v1/governance/wiki/overview'),
   wikiPageVersions: (docKey: string) =>

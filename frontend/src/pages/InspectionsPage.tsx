@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle,
@@ -34,8 +34,11 @@ import {
   type OfflinePhotoRecord,
 } from '../app/offlineInspectStore'
 import { StatusBadge } from '../components/ui/StatusBadge'
-import { DoorAccessAuditPanel } from '../components/governance/DoorAccessAuditPanel'
 import { InspectionCardStepper } from '../components/governance/InspectionCardStepper'
+
+const DoorAccessAuditPanel = lazy(() =>
+  import('../components/governance/DoorAccessAuditPanel').then((m) => ({ default: m.DoorAccessAuditPanel })),
+)
 
 interface Props {
   activeInspectionId: string
@@ -997,11 +1000,13 @@ export function InspectionsPage({
 
       {/* Door Access Audit Utility */}
       {showAccessTool && (
-        <DoorAccessAuditPanel
-          canWrite={canWrite}
-          targetRoomId={newLoc || locData?.rooms[0]?.id || ""}
-          onOpenRectifications={onOpenRectifications}
-        />
+        <Suspense fallback={<div className="dcim-card p-5 text-xs font-mono" style={{ color: 'var(--text-3)' }}>加载门禁核对工具...</div>}>
+          <DoorAccessAuditPanel
+            canWrite={canWrite}
+            targetRoomId={newLoc || locData?.rooms[0]?.id || ""}
+            onOpenRectifications={onOpenRectifications}
+          />
+        </Suspense>
       )}
 
       {/* Inspection Tasks List */}

@@ -114,16 +114,16 @@ func (s *Server) handleResolveEvent(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleProfiles(w http.ResponseWriter, r *http.Request) {
 	items, err := s.pg.ListProfiles(r.Context())
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "profiles.list", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	writeETagJSON(w, r, "private, max-age=60", map[string]any{"items": items})
 }
 
 func (s *Server) handleCollectors(w http.ResponseWriter, r *http.Request) {
 	items, err := s.pg.ListCollectors(r.Context())
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "collectors.list", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})

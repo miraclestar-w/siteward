@@ -1,16 +1,23 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, ChevronRight, Layers, PencilRuler, Plus, QrCode, SlidersHorizontal } from 'lucide-react'
 import { api } from '../api/client'
 import type { FloorLayer } from '../app/router'
 import type { Device, Location, Rack } from '../api/types'
 import { ArchitecturalFloorplan } from '../components/rack/ArchitecturalFloorplan'
-import { RoomFloorplanEditor } from '../components/rack/RoomFloorplanEditor'
 import { DeviceCategoryIcon } from '../components/rack/DeviceCategoryIcon'
-import { PowerRoutingMap } from '../components/rack/PowerRoutingMap'
 import { RackElevationView, type RackMetaSnapshot } from '../components/rack/RackElevationView'
 import { StatusBadge } from '../components/ui/StatusBadge'
-import { QrLabelModal } from '../components/ui/QrLabelModal'
+
+const RoomFloorplanEditor = lazy(() =>
+  import('../components/rack/RoomFloorplanEditor').then((m) => ({ default: m.RoomFloorplanEditor })),
+)
+const PowerRoutingMap = lazy(() =>
+  import('../components/rack/PowerRoutingMap').then((m) => ({ default: m.PowerRoutingMap })),
+)
+const QrLabelModal = lazy(() =>
+  import('../components/ui/QrLabelModal').then((m) => ({ default: m.QrLabelModal })),
+)
 
 type RackEditOp =
   | {
@@ -814,15 +821,17 @@ export function RacksPage({
                 onOpenDevice={onOpenDevice}
               />
             ) : (
-              <PowerRoutingMap
-                roomName={activeRoom?.name || '核心机房'}
-                racks={racks}
-                sensors={sensors}
-                powerFeeds={powerFeeds}
-                powerByDev={powerByDev}
-                onSelectRack={onSelectRack}
-                onOpenDevice={onOpenDevice}
-              />
+              <Suspense fallback={<div className="py-12 text-center text-xs font-mono" style={{ color: 'var(--text-3)' }}>加载供电路线图...</div>}>
+                <PowerRoutingMap
+                  roomName={activeRoom?.name || '核心机房'}
+                  racks={racks}
+                  sensors={sensors}
+                  powerFeeds={powerFeeds}
+                  powerByDev={powerByDev}
+                  onSelectRack={onSelectRack}
+                  onOpenDevice={onOpenDevice}
+                />
+              </Suspense>
             )}
           </div>
 
@@ -934,33 +943,37 @@ export function RacksPage({
         </div>
       </div>
 
-      {activeRack && (
-        <QrLabelModal
-          open={qrOpen}
-          onClose={() => setQrOpen(false)}
-          code={activeRack.code}
-          title={activeRack.name}
-          subtitle={activeRoom?.name}
-          deepLinkPath={`/rooms/${encodeURIComponent(activeRoomId)}?rack=${encodeURIComponent(activeRack.id)}`}
-          metaLines={[
-            `高度 ${activeRack.u_height}U · 额定 ${(activeRack.rated_power_w / 1000).toFixed(1)} kW`,
-            `已上架 ${activeRack.device_count ?? 0} 台设备`,
-          ]}
-        />
+      {activeRack && qrOpen && (
+        <Suspense fallback={null}>
+          <QrLabelModal
+            open={qrOpen}
+            onClose={() => setQrOpen(false)}
+            code={activeRack.code}
+            title={activeRack.name}
+            subtitle={activeRoom?.name}
+            deepLinkPath={`/rooms/${encodeURIComponent(activeRoomId)}?rack=${encodeURIComponent(activeRack.id)}`}
+            metaLines={[
+              `高度 ${activeRack.u_height}U · 额定 ${(activeRack.rated_power_w / 1000).toFixed(1)} kW`,
+              `已上架 ${activeRack.device_count ?? 0} 台设备`,
+            ]}
+          />
+        </Suspense>
       )}
 
       {floorEditorOpen && activeRoom && (
-        <RoomFloorplanEditor
-          room={activeRoom}
-          racks={racks}
-          sensors={sensors}
-          onClose={() => setFloorEditorOpen(false)}
-          onSaved={async () => {
-            setFormMsg('机房形状、面积与设备空间位置已保存')
-            await qc.invalidateQueries({ queryKey: ['locations'] })
-            await qc.invalidateQueries({ queryKey: ['room-view', activeRoomId] })
-          }}
-        />
+        <Suspense fallback={null}>
+          <RoomFloorplanEditor
+            room={activeRoom}
+            racks={racks}
+            sensors={sensors}
+            onClose={() => setFloorEditorOpen(false)}
+            onSaved={async () => {
+              setFormMsg('机房形状、面积与设备空间位置已保存')
+              await qc.invalidateQueries({ queryKey: ['locations'] })
+              await qc.invalidateQueries({ queryKey: ['room-view', activeRoomId] })
+            }}
+          />
+        </Suspense>
       )}
     </div>
   )

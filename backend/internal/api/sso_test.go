@@ -1,6 +1,7 @@
 package api
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -55,6 +56,28 @@ func TestAllowedRoomSetRBACScoping(t *testing.T) {
 	vRooms, vRestricted := viewerScoped.AllowedRoomSet()
 	if !vRestricted || !vRooms["rm-sz"] || vRooms["rm-bj"] {
 		t.Fatalf("scoped viewer must only allow assigned rooms, got (%v, %v)", vRooms, vRestricted)
+	}
+}
+
+func TestReportScopeKeyAndCSVCellSanitization(t *testing.T) {
+	srv := &Server{}
+	if got := srv.reportScopeKey(&Claims{UserID: "u-admin", Role: "admin", SiteScopes: []string{"rm-1"}}); got != "global" {
+		t.Fatalf("expected admin scope key global, got %q", got)
+	}
+	if got := srv.reportScopeKey(&Claims{UserID: "u-rev", Role: "reviewer", SiteScopes: []string{"rm-1"}}); got != "reviewer:u-rev" {
+		t.Fatalf("expected scoped reviewer isolated key, got %q", got)
+	}
+	if got := srv.reportScopeKey(&Claims{UserID: "u-rev2", Role: "reviewer"}); got != "global" {
+		t.Fatalf("expected global reviewer key, got %q", got)
+	}
+	if got := srv.reportScopeKey(&Claims{UserID: "u-v", Role: "vendor", VendorID: "v-1"}); got != "vendor:v-1" {
+		t.Fatalf("expected vendor key, got %q", got)
+	}
+	if got := sanitizeCSVCell(`=HYPERLINK("http://evil")`); !strings.HasPrefix(got, "'=") {
+		t.Fatalf("expected formula neutralization, got %q", got)
+	}
+	if got := sanitizeCSVCell("normal_text"); got != "normal_text" {
+		t.Fatalf("expected normal text untouched, got %q", got)
 	}
 }
 

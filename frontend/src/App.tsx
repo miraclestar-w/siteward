@@ -19,10 +19,13 @@ import { AuthError, api } from './api/client'
 import { useLiveWS } from './api/useLiveWS'
 import { useUrlRouter, type RoutePage } from './app/router'
 import type { AuthUser, Location } from './api/types'
-import { CommandPalette } from './components/command/CommandPalette'
 import { AppTopBar, DesktopSidebar, MobileNavDrawer, type NavGroup } from './components/layout/AppChrome'
 import { LoginView } from './components/layout/LoginView'
 import { ErrorBoundary } from './components/ui/ErrorBoundary'
+
+const CommandPalette = lazy(() =>
+  import('./components/command/CommandPalette').then((m) => ({ default: m.CommandPalette })),
+)
 
 // Lazy-loaded pages keep entry bundle lightweight (~90KB gzip)
 const WelcomePortalPage = lazy(() =>
@@ -635,13 +638,17 @@ export function App() {
         </ErrorBoundary>
       )}
 
-      {/* Global ⌘K Command Palette */}
-      <CommandPalette
-        open={cmdOpen}
-        onClose={() => setCmdOpen(false)}
-        onPickRoom={(rid) => navigate({ page: 'room', roomId: rid, rackId: '' })}
-        onPickDevice={(did) => navigate({ deviceId: did, portId: '' })}
-      />
+      {/* Global ⌘K Command Palette (lazy-loaded on first open) */}
+      {cmdOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            open={cmdOpen}
+            onClose={() => setCmdOpen(false)}
+            onPickRoom={(rid) => navigate({ page: 'room', roomId: rid, rackId: '' })}
+            onPickDevice={(did) => navigate({ deviceId: did, portId: '' })}
+          />
+        </Suspense>
+      )}
     </div>
   )
 }

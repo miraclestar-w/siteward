@@ -188,7 +188,7 @@ func (s *Server) handleCreateRectification(w http.ResponseWriter, r *http.Reques
 	}
 	rec.CreatedBy = c.Username
 	if err := s.pg.CreateRectification(ctx, &rec); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "rectifications.create", err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, rec)
@@ -203,7 +203,7 @@ func (s *Server) handleStartRectification(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "rectification not found"})
 		return
 	}
-	if c.Role == "site_owner" && !s.canAccessRoom(ctx, c, locID) {
+	if c.Role != "vendor" && !s.canAccessRoom(ctx, c, locID) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权操作非管辖职场整改单"})
 		return
 	}
@@ -235,7 +235,7 @@ func (s *Server) handleSubmitRectification(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "rectification not found"})
 		return
 	}
-	if c.Role == "site_owner" && !s.canAccessRoom(ctx, c, locID) {
+	if c.Role != "vendor" && !s.canAccessRoom(ctx, c, locID) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权提交非管辖职场整改单"})
 		return
 	}
@@ -263,6 +263,18 @@ func (s *Server) handleSubmitRectification(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleVerifyRectification(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	c := ClaimsFromContext(ctx)
+	rectID := r.PathValue("id")
+	locID, _, err := s.pg.GetRectificationScope(ctx, rectID)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "rectification not found"})
+		return
+	}
+	if !s.canAccessRoom(ctx, c, locID) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权复核非管辖职场整改单"})
+		return
+	}
 	var body struct {
 		Decision    string `json:"decision"` // verified | rejected
 		VerifyNotes string `json:"verify_notes"`
@@ -271,8 +283,7 @@ func (s *Server) handleVerifyRectification(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
 		return
 	}
-	c := ClaimsFromContext(r.Context())
-	if err := s.pg.VerifyRectification(r.Context(), r.PathValue("id"), c.Username, body.Decision, body.VerifyNotes); err != nil {
+	if err := s.pg.VerifyRectification(ctx, rectID, c.Username, body.Decision, body.VerifyNotes); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
@@ -291,7 +302,7 @@ func (s *Server) handleListIncidents(w http.ResponseWriter, r *http.Request) {
 	}
 	items, err := s.pg.ListIncidents(ctx, q.Get("category"), q.Get("carrier"), q.Get("device_model"), vendorQ, q.Get("profile_id"), scope)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "incidents.list", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -311,7 +322,7 @@ func (s *Server) handleCreateIncident(w http.ResponseWriter, r *http.Request) {
 	}
 	inc.CreatedBy = c.Username
 	if err := s.pg.CreateIncident(ctx, &inc); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "incidents.create", err)
 		return
 	}
 	s.autoSyncWikiAsync(c, "incident_created")

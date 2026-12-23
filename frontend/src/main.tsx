@@ -30,7 +30,9 @@ const queryClient = new QueryClient({
   }),
   defaultOptions: {
     queries: {
-      staleTime: 5000,
+      staleTime: 15_000,
+      gcTime: 10 * 60_000,
+      refetchOnWindowFocus: false,
       retry: (failureCount, error) => !(error instanceof AuthError) && failureCount < 1,
     },
   },

@@ -432,18 +432,57 @@ func (s *PGStore) UpdateUserAdmin(ctx context.Context, actor, userID string, dis
 	return nil
 }
 
+type AuditLogFilter struct {
+	Actor  string
+	Action string
+	Query  string
+	Limit  int
+}
+
 func (s *PGStore) ListAuditLogs(ctx context.Context, limit int) ([]domain.AuditLogItem, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 80
+	return s.ListAuditLogsFiltered(ctx, AuditLogFilter{Limit: limit})
+}
+
+func (s *PGStore) ListAuditLogsFiltered(ctx context.Context, f AuditLogFilter) ([]domain.AuditLogItem, error) {
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 100
 	}
-	rows, err := s.Pool.Query(ctx, `
+	if limit > 1000 {
+		limit = 1000
+	}
+	conds := []string{"1=1"}
+	args := make([]any, 0, 4)
+	argIdx := 1
+	if actor := strings.TrimSpace(f.Actor); actor != "" {
+		conds = append(conds, fmt.Sprintf("LOWER(actor) LIKE $%d", argIdx))
+		args = append(args, "%"+strings.ToLower(actor)+"%")
+		argIdx++
+	}
+	if action := strings.TrimSpace(f.Action); action != "" {
+		conds = append(conds, fmt.Sprintf("LOWER(action) = $%d", argIdx))
+		args = append(args, strings.ToLower(action))
+		argIdx++
+	}
+	if q := strings.TrimSpace(f.Query); q != "" {
+		like := "%" + strings.ToLower(q) + "%"
+		conds = append(conds, fmt.Sprintf("(LOWER(actor) LIKE $%d OR LOWER(action) LIKE $%d OR LOWER(entity_type) LIKE $%d OR LOWER(COALESCE(entity_id::text,'')) LIKE $%d OR LOWER(COALESCE(diff::text,'')) LIKE $%d)", argIdx, argIdx, argIdx, argIdx, argIdx))
+		args = append(args, like)
+		argIdx++
+	}
+	args = append(args, limit)
+	sqlText := fmt.Sprintf(`
 		SELECT id, occurred_at, actor, action, entity_type, entity_id, diff
-		FROM audit_logs ORDER BY occurred_at DESC LIMIT $1`, limit)
+		FROM audit_logs
+		WHERE %s
+		ORDER BY occurred_at DESC
+		LIMIT $%d`, strings.Join(conds, " AND "), argIdx)
+	rows, err := s.Pool.Query(ctx, sqlText, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []domain.AuditLogItem
+	out := make([]domain.AuditLogItem, 0)
 	for rows.Next() {
 		var item domain.AuditLogItem
 		var diffRaw []byte
