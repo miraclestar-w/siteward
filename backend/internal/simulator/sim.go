@@ -97,15 +97,18 @@ func (e *Engine) step(ctx context.Context) {
 	e.mu.Unlock()
 
 	if needBackfill {
-		log.Printf("[simulator] leader %s backfilling 45m 64-bit counter telemetry to VictoriaMetrics...", e.cluster.NodeID())
+		log.Printf("[simulator] leader %s backfilling 50m 64-bit counter telemetry in micro-batches...", e.cluster.NodeID())
 		now := time.Now()
 		var batch strings.Builder
-		for minsAgo := 45; minsAgo >= 0; minsAgo-- {
+		for minsAgo := 50; minsAgo >= 0; minsAgo-- {
 			ts := now.Add(-time.Duration(minsAgo) * time.Minute)
 			e.appendMetrics(&batch, devs, ifByDev, ts, 60.0, flags, minsAgo == 18 || minsAgo == 29)
-		}
-		if err := e.vm.ImportPrometheus(ctx, batch.String()); err != nil {
-			log.Printf("[simulator] backfill vm import warn: %v", err)
+			if minsAgo%5 == 0 {
+				if err := e.vm.ImportPrometheus(ctx, batch.String()); err != nil {
+					log.Printf("[simulator] backfill vm import warn: %v", err)
+				}
+				batch.Reset()
+			}
 		}
 		e.ensureRecentFluctuationEvents(ctx, devs, ifByDev, now)
 	}
@@ -134,7 +137,7 @@ func (e *Engine) BackfillDemoTelemetry(ctx context.Context) {
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
-	ticker := time.NewTicker(15 * time.Second)
+	ticker := time.NewTicker(20 * time.Second)
 	defer ticker.Stop()
 	for {
 		select {

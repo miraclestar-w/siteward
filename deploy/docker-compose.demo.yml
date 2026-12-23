@@ -2,6 +2,7 @@ services:
   siteward-pg:
     image: postgres:16-alpine
     container_name: siteward-pg
+    mem_limit: 384m
     restart: unless-stopped
     environment:
       POSTGRES_DB: dcim
@@ -22,9 +23,12 @@ services:
       args:
         GO_BUILD_TAGS: ""
     container_name: siteward-api
+    mem_limit: 1024m
     restart: unless-stopped
     environment:
       ENV: production
+      GOMEMLIMIT: "768MiB"
+      GOGC: "60"
       NODE_ID: siteward-oci-1
       LISTEN_ADDR: ":8081"
       DATABASE_URL: postgres://dcim:${PG_PASSWORD}@siteward-pg:5432/dcim?sslmode=disable
@@ -52,6 +56,7 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile.frontend
     container_name: siteward-web
+    mem_limit: 128m
     restart: unless-stopped
     depends_on:
       - siteward-api
@@ -66,6 +71,7 @@ services:
   siteward-tunnel:
     image: cloudflare/cloudflared:latest
     container_name: siteward-tunnel
+    mem_limit: 128m
     profiles: ["tunnel"]
     restart: unless-stopped
     command: tunnel --no-autoupdate run

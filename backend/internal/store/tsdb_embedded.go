@@ -17,6 +17,22 @@ import (
 	"github.com/nakabonne/tstorage"
 )
 
+const (
+	hotWindowSec     int64 = 5400 // Retain 90m hot samples in flat value slices (zero pointer GC)
+	hotMaxSmallSeries      = 1024
+	hotMaxLargeSeries      = 256
+)
+
+type hotPoint struct {
+	ts  int64
+	val float64
+}
+
+type hotSeries struct {
+	labels []tstorage.Label
+	pts    []hotPoint
+}
+
 // EmbeddedTSDB wraps nakabonne/tstorage to store high-frequency time-series metrics inside
 // the Go binary with WAL + disk partitions (eliminating external VictoriaMetrics).
 type EmbeddedTSDB struct {
@@ -25,10 +41,11 @@ type EmbeddedTSDB struct {
 	indexPath     string
 	retentionDays int
 
-	mu       sync.RWMutex
-	series   map[string]map[string][]tstorage.Label // metric -> canonicalKey -> labels
-	dirty    bool
-	indexGen uint64
+	mu          sync.RWMutex
+	series      map[string]map[string]*hotSeries // metric -> canonicalKey -> labels + hot window
+	seriesTotal int
+	dirty       bool
+	indexGen    uint64
 
 	stopOnce sync.Once
 	stopCh   chan struct{}
@@ -72,7 +89,7 @@ func NewEmbeddedTSDBWithRetention(dataPath string, retentionDays int) (*Embedded
 		dataPath:      dataPath,
 		indexPath:     filepath.Join(dataPath, "series_index.json"),
 		retentionDays: retentionDays,
-		series:        make(map[string]map[string][]tstorage.Label),
+		series:        make(map[string]map[string]*hotSeries),
 		stopCh:        make(chan struct{}),
 	}
 	db.loadIndex()
@@ -109,7 +126,17 @@ func (e *EmbeddedTSDB) loadIndex() {
 	}
 	var saved map[string]map[string][]tstorage.Label
 	if json.Unmarshal(raw, &saved) == nil && saved != nil {
-		e.series = saved
+		total := 0
+		for metric, entries := range saved {
+			if e.series[metric] == nil {
+				e.series[metric] = make(map[string]*hotSeries, len(entries))
+			}
+			for key, lbls := range entries {
+				e.series[metric][key] = &hotSeries{labels: lbls}
+				total++
+			}
+		}
+		e.seriesTotal = total
 	}
 }
 
@@ -120,8 +147,16 @@ func (e *EmbeddedTSDB) persistIndexIfDirty() {
 		return
 	}
 	snapGen := e.indexGen
-	raw, err := json.Marshal(e.series)
+	snap := make(map[string]map[string][]tstorage.Label, len(e.series))
+	for metric, entries := range e.series {
+		m := make(map[string][]tstorage.Label, len(entries))
+		for key, hs := range entries {
+			m[key] = hs.labels
+		}
+		snap[metric] = m
+	}
 	e.mu.RUnlock()
+	raw, err := json.Marshal(snap)
 	if err != nil {
 		return
 	}
@@ -200,6 +235,46 @@ func canonicalLabelsKey(labels []tstorage.Label) (string, []tstorage.Label) {
 	return sb.String(), cp
 }
 
+func appendHotPoint(pts []hotPoint, pt hotPoint, maxPts int) []hotPoint {
+	n := len(pts)
+	if n == 0 || pt.ts > pts[n-1].ts {
+		pts = append(pts, pt)
+	} else if pt.ts == pts[n-1].ts {
+		pts[n-1].val = pt.val
+	} else {
+		idx := sort.Search(n, func(i int) bool { return pts[i].ts >= pt.ts })
+		if idx < n && pts[idx].ts == pt.ts {
+			pts[idx].val = pt.val
+		} else {
+			pts = append(pts, hotPoint{})
+			copy(pts[idx+1:], pts[idx:])
+			pts[idx] = pt
+		}
+	}
+	if len(pts) == 0 {
+		return pts
+	}
+	cutoff := pts[len(pts)-1].ts - hotWindowSec
+	drop := 0
+	for drop < len(pts)-1 && pts[drop].ts < cutoff {
+		drop++
+	}
+	if len(pts)-drop > maxPts {
+		drop = len(pts) - maxPts
+	}
+	if drop > 0 {
+		rem := len(pts) - drop
+		copy(pts[:rem], pts[drop:])
+		pts = pts[:rem]
+		if cap(pts) > maxPts*2 && cap(pts) > 64 {
+			trimmed := make([]hotPoint, rem)
+			copy(trimmed, pts)
+			pts = trimmed
+		}
+	}
+	return pts
+}
+
 // InsertRows ingests structured metric samples into embedded tstorage and registers their label sets.
 func (e *EmbeddedTSDB) InsertRows(rows []tstorage.Row) error {
 	if e == nil || len(rows) == 0 {
@@ -209,6 +284,10 @@ func (e *EmbeddedTSDB) InsertRows(rows []tstorage.Row) error {
 	clean := make([]tstorage.Row, 0, len(rows))
 
 	e.mu.Lock()
+	maxPts := hotMaxSmallSeries
+	if e.seriesTotal > 2000 {
+		maxPts = hotMaxLargeSeries
+	}
 	for _, r := range rows {
 		if r.Metric == "" {
 			continue
@@ -219,13 +298,20 @@ func (e *EmbeddedTSDB) InsertRows(rows []tstorage.Row) error {
 		key, sortedLbls := canonicalLabelsKey(r.Labels)
 		r.Labels = sortedLbls
 		if e.series[r.Metric] == nil {
-			e.series[r.Metric] = make(map[string][]tstorage.Label)
+			e.series[r.Metric] = make(map[string]*hotSeries)
 		}
-		if _, exists := e.series[r.Metric][key]; !exists {
-			e.series[r.Metric][key] = sortedLbls
+		hs, exists := e.series[r.Metric][key]
+		if !exists {
+			hs = &hotSeries{labels: sortedLbls}
+			e.series[r.Metric][key] = hs
+			e.seriesTotal++
+			if e.seriesTotal > 2000 {
+				maxPts = hotMaxLargeSeries
+			}
 			e.dirty = true
 			e.indexGen++
 		}
+		hs.pts = appendHotPoint(hs.pts, hotPoint{ts: r.Timestamp, val: r.Value}, maxPts)
 		clean = append(clean, r)
 	}
 	e.mu.Unlock()
@@ -358,9 +444,9 @@ func (e *EmbeddedTSDB) matchingSeries(metric string, filter map[string]string) [
 	defer e.mu.RUnlock()
 	m := e.series[metric]
 	var out [][]tstorage.Label
-	for _, lbls := range m {
-		if matchFilterLabels(lbls, filter) {
-			out = append(out, lbls)
+	for _, hs := range m {
+		if matchFilterLabels(hs.labels, filter) {
+			out = append(out, hs.labels)
 		}
 	}
 	return out
@@ -492,6 +578,43 @@ func computeCounterRate(pts []*tstorage.DataPoint, nowTs, winSec int64) (float64
 	return dv / dt, true
 }
 
+func computeCounterRateHot(pts []hotPoint, nowTs, winSec int64) (float64, bool) {
+	if len(pts) < 2 {
+		return 0, false
+	}
+	cutoff := nowTs - winSec
+	firstIdx := -1
+	lastIdx := -1
+	for i := range pts {
+		if pts[i].ts >= cutoff {
+			if firstIdx == -1 {
+				firstIdx = i
+			}
+			lastIdx = i
+		}
+	}
+	if firstIdx == -1 || lastIdx == -1 || lastIdx == firstIdx {
+		firstIdx = len(pts) - 2
+		lastIdx = len(pts) - 1
+	}
+	first := pts[firstIdx]
+	last := pts[lastIdx]
+	dt := float64(last.ts - first.ts)
+	if dt <= 0 {
+		return 0, false
+	}
+	dv := last.val - first.val
+	if dv < 0 {
+		prev := pts[len(pts)-2]
+		dt2 := float64(last.ts - prev.ts)
+		if dt2 > 0 && last.val >= prev.val {
+			return (last.val - prev.val) / dt2, true
+		}
+		return 0, true
+	}
+	return dv / dt, true
+}
+
 func (e *EmbeddedTSDB) QueryInstantMap(expr, labelKey string) (map[string]float64, error) {
 	if e == nil {
 		return map[string]float64{}, nil
@@ -502,7 +625,46 @@ func (e *EmbeddedTSDB) QueryInstantMap(expr, labelKey string) (map[string]float6
 
 	evalMetric := func(metric string) map[string]float64 {
 		res := make(map[string]float64)
-		for idx, lbls := range e.matchingSeries(metric, p.filters) {
+		var missLabels [][]tstorage.Label
+
+		e.mu.RLock()
+		m := e.series[metric]
+		idx := 0
+		for canonKey, hs := range m {
+			if !matchFilterLabels(hs.labels, p.filters) {
+				continue
+			}
+			pts := hs.pts
+			if len(pts) > 0 && pts[len(pts)-1].ts >= start {
+				var val float64
+				var ok bool
+				if p.isRate {
+					var r float64
+					r, ok = computeCounterRateHot(pts, now-1, p.winSec)
+					val = r * p.mult
+				} else {
+					val = pts[len(pts)-1].val * p.mult
+					ok = true
+				}
+				if ok {
+					if p.agg == "avg" || p.agg == "sum" {
+						if canonKey == "" {
+							canonKey = fmt.Sprintf("_s_%d", idx)
+						}
+						res[canonKey] = val
+					} else {
+						res[labelValue(hs.labels, labelKey)] += val
+					}
+				}
+				idx++
+				continue
+			}
+			missLabels = append(missLabels, hs.labels)
+			idx++
+		}
+		e.mu.RUnlock()
+
+		for mIdx, lbls := range missLabels {
 			pts, err := e.storage.Select(metric, lbls, start, now)
 			if err != nil || len(pts) == 0 {
 				continue
@@ -520,12 +682,11 @@ func (e *EmbeddedTSDB) QueryInstantMap(expr, labelKey string) (map[string]float6
 			if p.agg == "avg" || p.agg == "sum" {
 				canonKey, _ := canonicalLabelsKey(lbls)
 				if canonKey == "" {
-					canonKey = fmt.Sprintf("_s_%d", idx)
+					canonKey = fmt.Sprintf("_m_%d", mIdx)
 				}
 				res[canonKey] = val
 			} else {
-				key := labelValue(lbls, labelKey)
-				res[key] += val
+				res[labelValue(lbls, labelKey)] += val
 			}
 		}
 		return res
@@ -585,16 +746,56 @@ func (e *EmbeddedTSDB) QueryRange(expr string, start, end time.Time, stepSec int
 	sUnix := sTs - p.winSec - int64(stepSec)
 	eUnix := eTs + 1
 
-	seriesList := e.matchingSeries(p.metric, p.filters)
-	if len(seriesList) == 0 {
-		return []domain.TimePoint{}, nil
-	}
-
 	// Pre-allocated flat accumulator arrays eliminate per-step map hashing and slice allocations: O(T + N).
 	bucketSums := make([]float64, nSteps)
 	bucketCnts := make([]int, nSteps)
+	var missLabels [][]tstorage.Label
+	matched := 0
 
-	for _, lbls := range seriesList {
+	e.mu.RLock()
+	for _, hs := range e.series[p.metric] {
+		if !matchFilterLabels(hs.labels, p.filters) {
+			continue
+		}
+		matched++
+		pts := hs.pts
+		if len(pts) > 0 && (pts[0].ts <= sUnix || (pts[0].ts <= sTs+int64(stepSec) && eTs-sTs <= hotWindowSec)) {
+			left, right := 0, 0
+			nPts := len(pts)
+			for idx := 0; idx < nSteps; idx++ {
+				t := sTs + int64(idx)*int64(stepSec)
+				for right < nPts && pts[right].ts <= t {
+					right++
+				}
+				var val float64
+				var ok bool
+				if p.isRate {
+					winFloor := t - p.winSec - int64(stepSec)
+					for left < right && pts[left].ts < winFloor {
+						left++
+					}
+					val, ok = computeCounterRateHot(pts[left:right], t, p.winSec)
+					val *= p.mult
+				} else if right > 0 {
+					val = pts[right-1].val * p.mult
+					ok = true
+				}
+				if ok {
+					bucketSums[idx] += val
+					bucketCnts[idx]++
+				}
+			}
+			continue
+		}
+		missLabels = append(missLabels, hs.labels)
+	}
+	e.mu.RUnlock()
+
+	if matched == 0 {
+		return []domain.TimePoint{}, nil
+	}
+
+	for _, lbls := range missLabels {
 		pts, err := e.storage.Select(p.metric, lbls, sUnix, eUnix)
 		if err != nil || len(pts) == 0 {
 			continue

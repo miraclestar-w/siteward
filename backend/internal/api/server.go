@@ -37,9 +37,10 @@ type Server struct {
 	allowedOrigins   map[string]bool
 	mux              *http.ServeMux
 
-	cacheMu       sync.RWMutex
-	overviewCache *domain.DashboardSummary
-	overviewExp   time.Time
+	cacheMu         sync.RWMutex
+	overviewBuildMu sync.Mutex
+	overviewCache   *domain.DashboardSummary
+	overviewExp     time.Time
 }
 
 func NewServer(pg *store.PGStore, vm *store.VMClient, bus *store.Bus, cm *cluster.Manager, sim *simulator.Engine, auth *AuthManager, catalogDir, uploadDir string, enableSim, telemetryEnabled bool, allowedOrigins []string) *Server {
@@ -296,6 +297,18 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	s.cacheMu.RUnlock()
 
+	// Prevent concurrent overview rebuild stampedes on cold cache
+	s.overviewBuildMu.Lock()
+	defer s.overviewBuildMu.Unlock()
+	s.cacheMu.RLock()
+	if s.overviewCache != nil && time.Now().Before(s.overviewExp) {
+		cached := *s.overviewCache
+		s.cacheMu.RUnlock()
+		writeJSON(w, http.StatusOK, cached)
+		return
+	}
+	s.cacheMu.RUnlock()
+
 	ctx := r.Context()
 	counts, err := s.pg.GetDashboardCounts(ctx)
 	if err != nil {
@@ -425,7 +438,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	s.cacheMu.Lock()
 	cp := sum
 	s.overviewCache = &cp
-	s.overviewExp = time.Now().Add(5 * time.Second)
+	s.overviewExp = time.Now().Add(10 * time.Second)
 	s.cacheMu.Unlock()
 
 	writeJSON(w, http.StatusOK, sum)
