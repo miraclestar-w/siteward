@@ -719,6 +719,7 @@ export interface WikiSyncPage {
   title: string
   content_hash: string
   current_version?: number
+  manual_override?: boolean
   markdown: string
   external_url: string
   last_synced_at: string

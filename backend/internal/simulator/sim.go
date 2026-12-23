@@ -100,19 +100,104 @@ func (e *Engine) step(ctx context.Context) {
 		log.Printf("[simulator] leader %s backfilling 45m 64-bit counter telemetry to VictoriaMetrics...", e.cluster.NodeID())
 		now := time.Now()
 		var batch strings.Builder
-		for minsAgo := 45; minsAgo >= 1; minsAgo-- {
+		for minsAgo := 45; minsAgo >= 0; minsAgo-- {
 			ts := now.Add(-time.Duration(minsAgo) * time.Minute)
-			e.appendMetrics(&batch, devs, ifByDev, ts, 60.0, flags, minsAgo == 18)
+			e.appendMetrics(&batch, devs, ifByDev, ts, 60.0, flags, minsAgo == 18 || minsAgo == 29)
 		}
 		if err := e.vm.ImportPrometheus(ctx, batch.String()); err != nil {
 			log.Printf("[simulator] backfill vm import warn: %v", err)
 		}
+		e.ensureRecentFluctuationEvents(ctx, devs, ifByDev, now)
 	}
 
 	var live strings.Builder
 	e.appendMetrics(&live, devs, ifByDev, time.Now(), 10.0, flags, false)
 	if err := e.vm.ImportPrometheus(ctx, live.String()); err != nil {
 		log.Printf("[simulator] live vm import warn: %v", err)
+	}
+}
+
+// BackfillDemoTelemetry seeds 45m of realistic waves & keeps live demo metrics refreshing every 15s
+// so power, env temp/humidity, water leak, and traffic curves never expire while demo mode is running.
+func (e *Engine) BackfillDemoTelemetry(ctx context.Context) {
+	if e.vm == nil || !e.vm.Enabled() || e.pg == nil {
+		return
+	}
+	for i := 0; i < 25; i++ {
+		if e.cluster.IsLeader() {
+			e.step(ctx)
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			e.step(ctx)
+		}
+	}
+}
+
+func (e *Engine) ensureRecentFluctuationEvents(ctx context.Context, devs []domain.Device, ifByDev map[string][]domain.Interface, now time.Time) {
+	var recentCnt int
+	if err := e.pg.Pool.QueryRow(ctx, `
+		SELECT count(*) FROM events
+		WHERE occurred_at >= now() - interval '40 minutes'
+		  AND severity IN ('warning', 'critical')`).Scan(&recentCnt); err != nil || recentCnt >= 3 {
+		return
+	}
+	findCat := func(cats ...string) *domain.Device {
+		for i := range devs {
+			for _, c := range cats {
+				if devs[i].Category == c {
+					return &devs[i]
+				}
+			}
+		}
+		if len(devs) > 0 {
+			return &devs[0]
+		}
+		return nil
+	}
+	sw := findCat("switch", "router")
+	th := findCat("temp_humi")
+	ups := findCat("ups")
+	if sw != nil {
+		var ifID *string
+		ifName := "25GE1/0/1"
+		if ifs := ifByDev[sw.ID]; len(ifs) > 0 {
+			ifID = &ifs[0].ID
+			ifName = ifs[0].Name
+		}
+		_, _ = e.pg.Pool.Exec(ctx, `
+			INSERT INTO events (occurred_at, location_id, device_id, device_name, interface_id, if_name, event_type, severity, source, summary, detail)
+			VALUES ($1,$2,$3,$4,$5,$6,'link_flap','warning','baseline_detector',$7,'{"flaps":4,"window_sec":120}'::jsonb),
+			       ($8,$2,$3,$4,$5,$6,'traffic_spike','critical','baseline_detector',$9,'{"peak_pct":182,"baseline_mbps":420}'::jsonb)`,
+			now.Add(-29*time.Minute), sw.RoomID, sw.ID, sw.Name, ifID, ifName,
+			fmt.Sprintf("%s %s 链路短时震荡 4 次（已自愈保持观察）", sw.Name, ifName),
+			now.Add(-18*time.Minute),
+			fmt.Sprintf("%s %s 入向流量突发 +182%%（触发峰值波动标记）", sw.Name, ifName))
+	}
+	if th != nil {
+		_, _ = e.pg.Pool.Exec(ctx, `
+			INSERT INTO events (occurred_at, location_id, device_id, device_name, event_type, severity, source, summary, detail)
+			VALUES ($1,$2,$3,$4,'temp_high','warning','env_threshold',$5,'{"temp_c":27.8,"threshold_c":26.0}'::jsonb)`,
+			now.Add(-8*time.Minute), th.RoomID, th.ID, th.Name,
+			fmt.Sprintf("%s 回风通道温度短时偏高至 27.8°C", th.Name))
+	} else if ups != nil {
+		_, _ = e.pg.Pool.Exec(ctx, `
+			INSERT INTO events (occurred_at, location_id, device_id, device_name, event_type, severity, source, summary, detail)
+			VALUES ($1,$2,$3,$4,'ups_overload','warning','ups_poll',$5,'{"load_pct":78.4}'::jsonb)`,
+			now.Add(-8*time.Minute), ups.RoomID, ups.ID, ups.Name,
+			fmt.Sprintf("%s 负载短时攀升至 78.4%%", ups.Name))
 	}
 }
 
@@ -131,12 +216,17 @@ func (e *Engine) appendMetrics(b *strings.Builder, devs []domain.Device, ifByDev
 	for idx, d := range devs {
 		seed := float64((idx*17)%100) / 100.0
 		switch d.Category {
-		case "switch", "firewall":
+		case "switch", "firewall", "router":
 			cpu := 22.0 + 14.0*seed + 6.0*wave + rand.Float64()*3.0
 			temp := 34.0 + 6.0*seed + rand.Float64()*1.2
 			fmt.Fprintf(b, "dcim_dev_cpu_pct{%s=%q} %.2f %d\n", profile.LabelDeviceID, d.ID, cpu, tsMs)
 			fmt.Fprintf(b, "dcim_dev_temp_c{%s=%q} %.2f %d\n", profile.LabelDeviceID, d.ID, temp, tsMs)
 			fmt.Fprintf(b, "dcim_dev_power_w{%s=%q} %.1f %d\n", profile.LabelDeviceID, d.ID, float64(d.RatedPowerW)*0.62, tsMs)
+
+			// Skip SNMP/poller-managed interfaces so simulated counters never collide with real poller writes.
+			if polled, ok := d.ProtocolCfg["poll_enabled"].(bool); ok && polled {
+				continue
+			}
 
 			for _, ifc := range ifByDev[d.ID] {
 				operVal := 1.0
@@ -148,17 +238,17 @@ func (e *Engine) appendMetrics(b *strings.Builder, devs []domain.Device, ifByDev
 				}
 				var inBps, outBps float64
 				if operVal == 1.0 {
-					base := float64(ifc.SpeedMbps) * 1e6 * (0.14 + 0.16*seed + 0.05*wave)
+					base := float64(ifc.SpeedMbps) * 1e6 * (0.002 + 0.003*seed + 0.001*wave)
 					if ifc.PortCategory == "sfp_plus" || ifc.PortCategory == "sfp28" || ifc.PortCategory == "qsfp28" {
-						base = float64(ifc.SpeedMbps) * 1e6 * (0.28 + 0.12*seed + 0.06*wave)
+						base = float64(ifc.SpeedMbps) * 1e6 * (0.008 + 0.006*seed + 0.003*wave)
 						if spikeOn && strings.HasSuffix(ifc.Name, "/1") {
-							base *= 2.15
+							base *= 2.45
 						}
 						rxDbm := -4.2 - seed*1.8 + (rand.Float64()-0.5)*0.3
 						fmt.Fprintf(b, "%s{%s=%q,%s=%q} %.2f %d\n",
 							profile.MetricIfOpticalRxDbm, profile.LabelDeviceID, d.ID, profile.LabelIfName, ifc.Name, rxDbm, tsMs)
 					}
-					inBps = math.Max(0, base*(0.92+rand.Float64()*0.18))
+					inBps = math.Max(0, base*(0.90+rand.Float64()*0.20))
 					outBps = math.Max(0, inBps*(0.65+rand.Float64()*0.15))
 				}
 				// Advance monotonic 64-bit byte counters (matching real SNMP IF-MIB::ifHCInOctets / ifHCOutOctets)

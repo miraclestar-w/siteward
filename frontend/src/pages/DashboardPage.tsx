@@ -385,16 +385,45 @@ export function DashboardPage({
       </div>
 
       {/* Row 3: Traffic Curve + Real UPS Host & Battery Bank Health Matrix */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-        <div className="xl:col-span-6 dcim-card p-5 flex flex-col justify-between gap-3">
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
+        <div className="xl:col-span-6 dcim-card p-5 flex flex-col gap-3">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold">全网汇聚流量与波动标记</h2>
             <span className="text-[11px] font-mono" style={{ color: 'var(--text-3)' }}>
               {telemetryEnabled ? '64位 IF-MIB 实测' : '需启用 VictoriaMetrics 采集实时曲线'}
             </span>
           </div>
+          {telemetryEnabled && data.traffic_series.length > 0 && (() => {
+            const inVals = (data.traffic_series[0]?.points ?? []).map((p) => p.value)
+            const outVals = (data.traffic_series[1]?.points ?? []).map((p) => p.value)
+            const peakIn = inVals.length > 0 ? Math.max(...inVals) : 0
+            const peakOut = outVals.length > 0 ? Math.max(...outVals) : 0
+            const spikeCount = data.recent_events.filter((e) => e.severity === 'critical' || e.severity === 'warning').length
+            return (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono tabular-nums">
+                <div className="dcim-subcard px-2.5 py-1.5">
+                  <div style={{ color: 'var(--text-3)' }}>入向峰值</div>
+                  <div className="font-semibold text-indigo-400 mt-0.5">{peakIn.toFixed(2)} Gbps</div>
+                </div>
+                <div className="dcim-subcard px-2.5 py-1.5">
+                  <div style={{ color: 'var(--text-3)' }}>出向峰值</div>
+                  <div className="font-semibold text-sky-400 mt-0.5">{peakOut.toFixed(2)} Gbps</div>
+                </div>
+                <div className="dcim-subcard px-2.5 py-1.5">
+                  <div style={{ color: 'var(--text-3)' }}>UPS 均载</div>
+                  <div className="font-semibold text-emerald-400 mt-0.5">{data.avg_ups_load_pct.toFixed(1)}%</div>
+                </div>
+                <div className="dcim-subcard px-2.5 py-1.5">
+                  <div style={{ color: 'var(--text-3)' }}>波动标记</div>
+                  <div className="font-semibold text-amber-400 mt-0.5">{spikeCount} 次异常</div>
+                </div>
+              </div>
+            )
+          })()}
           {telemetryEnabled ? (
-            <EChartsAreaChart series={data.traffic_series} events={data.recent_events} height={220} isDark={isDark} />
+            <div className="flex-1 min-h-[280px] flex items-center">
+              <EChartsAreaChart series={data.traffic_series} events={data.recent_events} height={290} isDark={isDark} />
+            </div>
           ) : (
             <div className="dcim-subcard p-8 text-center text-xs space-y-2" style={{ color: 'var(--text-3)' }}>
               <div>当前处于治理优先轻量运行模式（未连接时序数据库）</div>

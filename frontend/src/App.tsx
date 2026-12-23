@@ -181,9 +181,6 @@ export function App() {
   const [expandedLocIds, setExpandedLocIds] = useState<Set<string>>(() => new Set())
   const treeInitedRef = useRef(false)
   const [cmdOpen, setCmdOpen] = useState(false)
-  const [phoneModalOpen, setPhoneModalOpen] = useState(false)
-  const [notifyPhone, setNotifyPhone] = useState('')
-  const [phoneSaved, setPhoneSaved] = useState('')
 
   // Clean empty login form (zero prefilled passwords)
   const [username, setUsername] = useState('')
@@ -505,16 +502,13 @@ export function App() {
 
           <div className="hidden sm:flex items-center gap-2 pl-2.5 border-l text-xs" style={{ borderColor: 'var(--border)' }}>
             <button
-              onClick={() => {
-                setNotifyPhone(user.notify_phone || '')
-                setPhoneSaved('')
-                setPhoneModalOpen((v) => !v)
-              }}
+              type="button"
+              onClick={() => navigate({ page: 'settings' })}
+              title="个人资料与系统设置"
               className="font-medium cursor-pointer hover:underline transition"
               style={{ color: 'var(--text-2)' }}
             >
               {user.display_name || user.username}
-              {user.notify_phone ? '' : ' · 设手机'}
             </button>
             <button
               onClick={() => void handleLogout()}
@@ -527,40 +521,6 @@ export function App() {
           </div>
         </div>
       </header>
-
-      {phoneModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setPhoneModalOpen(false)}>
-          <div className="dcim-card p-5 w-full max-w-sm space-y-3 text-xs" onClick={(e) => e.stopPropagation()}>
-            <div className="font-semibold text-sm">个人钉钉通知设置</div>
-            <label className="block space-y-1">
-              <span style={{ color: 'var(--text-3)' }}>钉钉接收手机号（告警与逾期将 @ 本号码）</span>
-              <input
-                value={notifyPhone}
-                onChange={(e) => setNotifyPhone(e.target.value)}
-                placeholder="例如 13800138000"
-                className="w-full dcim-subcard px-3 py-2 font-mono"
-                style={{ color: 'var(--text)' }}
-              />
-            </label>
-            {phoneSaved && <div className="text-emerald-500">{phoneSaved}</div>}
-            <div className="flex justify-end gap-2">
-              <button onClick={() => setPhoneModalOpen(false)} className="sw-btn-ghost">
-                取消
-              </button>
-              <button
-                onClick={async () => {
-                  await api.updateProfile({ notify_phone: notifyPhone })
-                  setPhoneSaved('已保存')
-                  await refetchSession()
-                }}
-                className="sw-btn"
-              >
-                保存
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Main Body */}
       <div className="flex-1 flex min-h-0">

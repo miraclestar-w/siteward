@@ -230,31 +230,37 @@ func sha256Hex(s string) string {
 	return hex.EncodeToString(h[:])
 }
 
-func (s *PGStore) buildPageMeta(ctx context.Context, actor string) map[string]domain.WikiSyncPage {
+func (s *PGStore) buildPageMeta(ctx context.Context, actor string) (map[string]domain.WikiSyncPage, []string) {
 	out := make(map[string]domain.WikiSyncPage)
-	rows, err := s.Pool.Query(ctx, `SELECT doc_key, external_url, last_synced_at, synced_by, COALESCE(current_version, 1) FROM wiki_sync_pages`)
+	var keys []string
+	rows, err := s.Pool.Query(ctx, `
+		SELECT doc_key, section, title, content_hash, markdown, external_url, last_synced_at, synced_by,
+		       COALESCE(current_version, 1), COALESCE(manual_override, false)
+		FROM wiki_sync_pages
+		ORDER BY section ASC, doc_key ASC`)
 	if err != nil {
-		return out
+		return out, keys
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var k, extURL, by string
-		var curVer int
-		var ts time.Time
-		if rows.Scan(&k, &extURL, &ts, &by, &curVer) == nil {
-			out[k] = domain.WikiSyncPage{DocKey: k, ExternalURL: extURL, LastSyncedAt: ts, SyncedBy: by, CurrentVersion: curVer}
+		var p domain.WikiSyncPage
+		if rows.Scan(&p.DocKey, &p.Section, &p.Title, &p.ContentHash, &p.Markdown, &p.ExternalURL, &p.LastSyncedAt, &p.SyncedBy, &p.CurrentVersion, &p.ManualOverride) == nil {
+			out[p.DocKey] = p
+			keys = append(keys, p.DocKey)
 		}
 	}
-	return out
+	return out, keys
 }
 
 // BuildWikiDocuments generates the 5-section Markdown knowledge base strictly scoped to the caller.
 func (s *PGStore) BuildWikiDocuments(ctx context.Context, role, scopeKey string, scope *domain.ScopeFilter, telemetryEnabled bool) ([]domain.WikiSyncPage, error) {
 	nowStr := time.Now().In(ShanghaiLoc).Format("2006-01-02 15:04:05")
-	meta := s.buildPageMeta(ctx, role)
+	meta, metaKeys := s.buildPageMeta(ctx, role)
 	var pages []domain.WikiSyncPage
+	emittedKeys := make(map[string]bool)
 
 	appendPage := func(key, section, title, md string) {
+		emittedKeys[key] = true
 		p := domain.WikiSyncPage{
 			DocKey:         key,
 			Section:        section,
@@ -271,6 +277,14 @@ func (s *PGStore) BuildWikiDocuments(ctx context.Context, role, scopeKey string,
 			p.SyncedBy = m.SyncedBy
 			if m.CurrentVersion > 0 {
 				p.CurrentVersion = m.CurrentVersion
+			}
+			if m.ManualOverride {
+				p.ManualOverride = true
+				if strings.TrimSpace(m.Title) != "" {
+					p.Title = m.Title
+				}
+				p.Markdown = m.Markdown
+				p.ContentHash = sha256Hex(m.Markdown)
 			}
 		}
 		pages = append(pages, p)
@@ -434,6 +448,16 @@ func (s *PGStore) BuildWikiDocuments(ctx context.Context, role, scopeKey string,
 			}
 		}
 		appendPage("05-reports/monthly-reports", "05-月报归档", "月度治理报告存档", sbRep.String())
+
+		// Append any custom manually-created Wiki pages not emitted by automatic generators.
+		for _, k := range metaKeys {
+			if emittedKeys[k] {
+				continue
+			}
+			if m, ok := meta[k]; ok && m.ManualOverride {
+				pages = append(pages, m)
+			}
+		}
 	}
 
 	return pages, nil
@@ -516,6 +540,7 @@ func (s *PGStore) SyncWiki(ctx context.Context, role, scopeKey string, scope *do
 				markdown = EXCLUDED.markdown,
 				external_url = CASE WHEN EXCLUDED.external_url <> '' THEN EXCLUDED.external_url ELSE wiki_sync_pages.external_url END,
 				current_version = EXCLUDED.current_version,
+				manual_override = wiki_sync_pages.manual_override,
 				last_synced_at = now(),
 				synced_by = EXCLUDED.synced_by`,
 			doc.DocKey, doc.Section, doc.Title, doc.ContentHash, doc.Markdown, extURL, nextVer, actor); err != nil {
@@ -614,6 +639,97 @@ func (s *PGStore) ListWikiPageVersions(ctx context.Context, docKey string) ([]do
 		out = append(out, v)
 	}
 	return out, rows.Err()
+}
+
+// SaveManualWikiPage persists a manual edit or custom Wiki document and appends an immutable version snapshot.
+func (s *PGStore) SaveManualWikiPage(ctx context.Context, docKey, section, title, markdown, actor string) (*domain.WikiSyncPage, error) {
+	docKey = strings.TrimSpace(strings.TrimSuffix(docKey, ".md"))
+	section = strings.TrimSpace(section)
+	title = strings.TrimSpace(title)
+	if docKey == "" || strings.Contains(docKey, "..") || strings.HasPrefix(docKey, "/") {
+		return nil, fmt.Errorf("invalid doc_key")
+	}
+	if section == "" {
+		section = "01-活台账"
+	}
+	if title == "" || strings.TrimSpace(markdown) == "" {
+		return nil, fmt.Errorf("title and markdown are required")
+	}
+	if actor == "" {
+		actor = "admin"
+	}
+	hash := sha256Hex(markdown)
+
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(7042009)`); err != nil {
+		return nil, err
+	}
+
+	var maxVer int
+	_ = tx.QueryRow(ctx, `SELECT COALESCE(MAX(version), 0) FROM wiki_page_versions WHERE doc_key = $1`, docKey).Scan(&maxVer)
+	nextVer := maxVer + 1
+
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO wiki_page_versions (doc_key, version, section, title, content_hash, markdown, synced_by, change_summary)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,'manual_edit')`,
+		docKey, nextVer, section, title, hash, markdown, actor); err != nil {
+		return nil, err
+	}
+
+	var saved domain.WikiSyncPage
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO wiki_sync_pages (doc_key, section, title, content_hash, markdown, external_url, current_version, manual_override, last_synced_at, synced_by)
+		VALUES ($1,$2,$3,$4,$5,'',$6,true,now(),$7)
+		ON CONFLICT (doc_key) DO UPDATE SET
+			section = EXCLUDED.section,
+			title = EXCLUDED.title,
+			content_hash = EXCLUDED.content_hash,
+			markdown = EXCLUDED.markdown,
+			current_version = EXCLUDED.current_version,
+			manual_override = true,
+			last_synced_at = now(),
+			synced_by = EXCLUDED.synced_by
+		RETURNING doc_key, section, title, content_hash, current_version, manual_override, markdown, external_url, last_synced_at, synced_by`,
+		docKey, section, title, hash, markdown, nextVer, actor).
+		Scan(&saved.DocKey, &saved.Section, &saved.Title, &saved.ContentHash, &saved.CurrentVersion, &saved.ManualOverride, &saved.Markdown, &saved.ExternalURL, &saved.LastSyncedAt, &saved.SyncedBy); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return &saved, nil
+}
+
+// ResetManualWikiPage clears manual_override on a Wiki document and restores auto-generated ledger content (or removes custom docs).
+func (s *PGStore) ResetManualWikiPage(ctx context.Context, docKey, role, scopeKey, actor string, scope *domain.ScopeFilter, telemetryEnabled bool) error {
+	docKey = strings.TrimSpace(strings.TrimSuffix(docKey, ".md"))
+	if docKey == "" {
+		return fmt.Errorf("doc_key is required")
+	}
+	if _, err := s.Pool.Exec(ctx, `UPDATE wiki_sync_pages SET manual_override = false WHERE doc_key = $1`, docKey); err != nil {
+		return err
+	}
+	docs, err := s.BuildWikiDocuments(ctx, role, scopeKey, scope, telemetryEnabled)
+	if err != nil {
+		return err
+	}
+	isGenerated := false
+	for _, d := range docs {
+		if d.DocKey == docKey {
+			isGenerated = true
+			break
+		}
+	}
+	if !isGenerated {
+		_, err = s.Pool.Exec(ctx, `DELETE FROM wiki_sync_pages WHERE doc_key = $1`, docKey)
+		return err
+	}
+	_, err = s.SyncWiki(ctx, role, scopeKey, scope, actor, "reset_auto", telemetryEnabled)
+	return err
 }
 
 // BuildWikiZIPBytes builds an offline-importable Markdown knowledge base + ledger archive zip.

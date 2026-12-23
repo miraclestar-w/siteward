@@ -10,6 +10,7 @@ import (
 	"strconv"
 
 	"dcim/internal/mocktarget"
+	"dcim/internal/simulator"
 	"dcim/internal/store"
 )
 
@@ -93,4 +94,11 @@ func startMockTargetsIfEnabled(ctx context.Context, pg *store.PGStore, nodeID st
 			LIMIT 1
 		)`, protoPatch)
 	log.Printf("[%s] mock hardware targets ready (snmp=%s ssh=%s)", nodeID, srv.SNMPAddr, srv.SSHAddr)
+}
+
+func seedDemoTelemetryIfEnabled(ctx context.Context, sim *simulator.Engine, enabled bool) {
+	if !enabled || sim == nil {
+		return
+	}
+	go sim.BackfillDemoTelemetry(ctx)
 }

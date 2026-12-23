@@ -8,10 +8,12 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"net"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/gosnmp/gosnmp"
@@ -22,10 +24,14 @@ type Server struct {
 	SNMPAddr string
 	SSHAddr  string
 
-	udpConn *net.UDPConn
-	sshLn   net.Listener
-	polls   atomic.Int64
-	sshPull atomic.Int64
+	udpConn    *net.UDPConn
+	sshLn      net.Listener
+	polls      atomic.Int64
+	sshPull    atomic.Int64
+	cntMu      sync.Mutex
+	lastSeq    int64
+	countersIn [3]uint64
+	countersOut [3]uint64
 }
 
 type oidEntry struct {
@@ -112,10 +118,12 @@ func Start(ctx context.Context, snmpListenAddr, sshListenAddr string) (*Server, 
 	sshCfg.AddHostKey(signer)
 
 	srv := &Server{
-		SNMPAddr: udpConn.LocalAddr().String(),
-		SSHAddr:  sshLn.Addr().String(),
-		udpConn:  udpConn,
-		sshLn:    sshLn,
+		SNMPAddr:    udpConn.LocalAddr().String(),
+		SSHAddr:     sshLn.Addr().String(),
+		udpConn:     udpConn,
+		sshLn:       sshLn,
+		countersIn:  [3]uint64{4_000_000_000, 2_800_000_000, 900_000_000},
+		countersOut: [3]uint64{3_500_000_000, 2_200_000_000, 750_000_000},
 	}
 
 	go srv.serveSNMP(ctx)
@@ -137,6 +145,29 @@ func (s *Server) Close() error {
 	return nil
 }
 
+func (s *Server) counterValue(pollNum int64, isOut bool, idx int) uint64 {
+	s.cntMu.Lock()
+	defer s.cntMu.Unlock()
+	for s.lastSeq < pollNum {
+		s.lastSeq++
+		seq := s.lastSeq
+		wave := 0.85 + 0.45*math.Sin(float64(seq)*0.38) + 0.25*math.Cos(float64(seq)*0.19)
+		if seq%11 == 0 || seq%11 == 1 {
+			wave += 0.95
+		}
+		inBases := [3]float64{48_500_000, 32_100_000, 11_400_000}
+		outBases := [3]float64{39_200_000, 27_600_000, 8_900_000}
+		for i := 0; i < 3; i++ {
+			s.countersIn[i] += uint64(math.Max(1_000_000, inBases[i]*wave))
+			s.countersOut[i] += uint64(math.Max(800_000, outBases[i]*wave))
+		}
+	}
+	if isOut {
+		return s.countersOut[idx]
+	}
+	return s.countersIn[idx]
+}
+
 func (s *Server) buildMIB() []oidEntry {
 	add := func(oid string, fn func(int64) gosnmp.SnmpPDU) oidEntry {
 		return oidEntry{oid: oid, parts: parseOIDParts(oid), pduFn: fn}
@@ -154,23 +185,23 @@ func (s *Server) buildMIB() []oidEntry {
 		}),
 		// IF-MIB::ifHCInOctets (.1.3.6.1.2.1.31.1.1.1.6)
 		add(".1.3.6.1.2.1.31.1.1.1.6.1", func(n int64) gosnmp.SnmpPDU {
-			return gosnmp.SnmpPDU{Name: ".1.3.6.1.2.1.31.1.1.1.6.1", Type: gosnmp.Counter64, Value: uint64(4_000_000_000 + n*48_500_000)}
+			return gosnmp.SnmpPDU{Name: ".1.3.6.1.2.1.31.1.1.1.6.1", Type: gosnmp.Counter64, Value: s.counterValue(n, false, 0)}
 		}),
 		add(".1.3.6.1.2.1.31.1.1.1.6.2", func(n int64) gosnmp.SnmpPDU {
-			return gosnmp.SnmpPDU{Name: ".1.3.6.1.2.1.31.1.1.1.6.2", Type: gosnmp.Counter64, Value: uint64(2_800_000_000 + n*32_100_000)}
+			return gosnmp.SnmpPDU{Name: ".1.3.6.1.2.1.31.1.1.1.6.2", Type: gosnmp.Counter64, Value: s.counterValue(n, false, 1)}
 		}),
 		add(".1.3.6.1.2.1.31.1.1.1.6.3", func(n int64) gosnmp.SnmpPDU {
-			return gosnmp.SnmpPDU{Name: ".1.3.6.1.2.1.31.1.1.1.6.3", Type: gosnmp.Counter64, Value: uint64(900_000_000 + n*11_400_000)}
+			return gosnmp.SnmpPDU{Name: ".1.3.6.1.2.1.31.1.1.1.6.3", Type: gosnmp.Counter64, Value: s.counterValue(n, false, 2)}
 		}),
 		// IF-MIB::ifHCOutOctets (.1.3.6.1.2.1.31.1.1.1.10)
 		add(".1.3.6.1.2.1.31.1.1.1.10.1", func(n int64) gosnmp.SnmpPDU {
-			return gosnmp.SnmpPDU{Name: ".1.3.6.1.2.1.31.1.1.1.10.1", Type: gosnmp.Counter64, Value: uint64(3_500_000_000 + n*39_200_000)}
+			return gosnmp.SnmpPDU{Name: ".1.3.6.1.2.1.31.1.1.1.10.1", Type: gosnmp.Counter64, Value: s.counterValue(n, true, 0)}
 		}),
 		add(".1.3.6.1.2.1.31.1.1.1.10.2", func(n int64) gosnmp.SnmpPDU {
-			return gosnmp.SnmpPDU{Name: ".1.3.6.1.2.1.31.1.1.1.10.2", Type: gosnmp.Counter64, Value: uint64(2_200_000_000 + n*27_600_000)}
+			return gosnmp.SnmpPDU{Name: ".1.3.6.1.2.1.31.1.1.1.10.2", Type: gosnmp.Counter64, Value: s.counterValue(n, true, 1)}
 		}),
 		add(".1.3.6.1.2.1.31.1.1.1.10.3", func(n int64) gosnmp.SnmpPDU {
-			return gosnmp.SnmpPDU{Name: ".1.3.6.1.2.1.31.1.1.1.10.3", Type: gosnmp.Counter64, Value: uint64(750_000_000 + n*8_900_000)}
+			return gosnmp.SnmpPDU{Name: ".1.3.6.1.2.1.31.1.1.1.10.3", Type: gosnmp.Counter64, Value: s.counterValue(n, true, 2)}
 		}),
 		// Huawei & Cisco scalar device health OIDs
 		add(".1.3.6.1.4.1.2011.5.25.31.1.1.1.1.5.0", func(n int64) gosnmp.SnmpPDU {

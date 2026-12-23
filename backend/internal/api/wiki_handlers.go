@@ -25,6 +25,8 @@ func (s *Server) registerWikiRoutes() {
 
 	s.mux.HandleFunc("GET /api/v1/governance/wiki/overview", anyAuth(s.handleWikiOverview))
 	s.mux.HandleFunc("GET /api/v1/governance/wiki/pages/versions", anyAuth(s.handleListWikiPageVersions))
+	s.mux.HandleFunc("PUT /api/v1/governance/wiki/pages", reviewAuth(s.handleSaveManualWikiPage))
+	s.mux.HandleFunc("POST /api/v1/governance/wiki/pages/reset", reviewAuth(s.handleResetManualWikiPage))
 	s.mux.HandleFunc("GET /api/v1/governance/wiki/export.zip", anyAuth(s.handleWikiExportZIP))
 	s.mux.HandleFunc("POST /api/v1/governance/wiki/sync", reviewAuth(s.handleWikiSync))
 	s.mux.HandleFunc("GET /api/v1/governance/wiki/config", adminAuth(s.handleGetWikiConfig))
@@ -163,6 +165,61 @@ func (s *Server) handleWikiSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, run)
+}
+
+func (s *Server) handleSaveManualWikiPage(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		DocKey   string `json:"doc_key"`
+		Section  string `json:"section"`
+		Title    string `json:"title"`
+		Markdown string `json:"markdown"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	actor := "admin"
+	if c := ClaimsFromContext(r.Context()); c != nil && c.Username != "" {
+		actor = c.Username
+	}
+	page, err := s.pg.SaveManualWikiPage(r.Context(), body.DocKey, body.Section, body.Title, body.Markdown, actor)
+	if err != nil {
+		status := http.StatusInternalServerError
+		if strings.Contains(err.Error(), "required") || strings.Contains(err.Error(), "invalid") {
+			status = http.StatusBadRequest
+		}
+		writeJSON(w, status, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+func (s *Server) handleResetManualWikiPage(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		DocKey string `json:"doc_key"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	ctx := r.Context()
+	c := ClaimsFromContext(ctx)
+	scope := s.resolveGovernanceScope(ctx, c)
+	actor := "admin"
+	role := "admin"
+	if c != nil {
+		if c.Username != "" {
+			actor = c.Username
+		}
+		if c.Role != "" {
+			role = c.Role
+		}
+	}
+	if err := s.pg.ResetManualWikiPage(ctx, body.DocKey, role, s.reportScopeKey(c), actor, scope, s.telemetryEnabled); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "reset"})
 }
 
 func (s *Server) handleGetWikiConfig(w http.ResponseWriter, r *http.Request) {

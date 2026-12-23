@@ -40,6 +40,7 @@ import type {
   WikiOverviewPayload,
   WikiPageVersion,
   WikiSyncConfig,
+  WikiSyncPage,
   WikiSyncRun,
   WorkplaceZone,
   KnowledgeQA,
@@ -398,6 +399,13 @@ export const api = {
   wikiOverview: () => request<WikiOverviewPayload>('/api/v1/governance/wiki/overview'),
   wikiPageVersions: (docKey: string) =>
     request<{ items: WikiPageVersion[] }>(`/api/v1/governance/wiki/pages/versions?doc_key=${encodeURIComponent(docKey)}`),
+  saveWikiPage: (body: { doc_key: string; section: string; title: string; markdown: string }) =>
+    request<WikiSyncPage>('/api/v1/governance/wiki/pages', { method: 'PUT', body: JSON.stringify(body) }),
+  resetWikiPage: (docKey: string) =>
+    request<{ status: string }>('/api/v1/governance/wiki/pages/reset', {
+      method: 'POST',
+      body: JSON.stringify({ doc_key: docKey }),
+    }),
   wikiSync: () => request<WikiSyncRun>('/api/v1/governance/wiki/sync', { method: 'POST' }),
   wikiConfig: () => request<WikiSyncConfig>('/api/v1/governance/wiki/config'),
   saveWikiConfig: (body: Partial<WikiSyncConfig>) =>
@@ -411,6 +419,11 @@ export const api = {
   },
   createQA: (body: Partial<KnowledgeQA>) =>
     request<KnowledgeQA>('/api/v1/governance/qa', { method: 'POST', body: JSON.stringify(body) }),
+  updateQA: (id: string, body: Partial<KnowledgeQA>) =>
+    request<{ status: string }>(`/api/v1/governance/qa/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
   promoteIncidentToQA: (incidentId: string) =>
     request<KnowledgeQA>(`/api/v1/governance/incidents/${encodeURIComponent(incidentId)}/promote-qa`, { method: 'POST' }),
   importBackupFile: async (file: File) => {

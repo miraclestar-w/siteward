@@ -36,6 +36,7 @@ type WikiSyncPage struct {
 	Title          string    `json:"title"`
 	ContentHash    string    `json:"content_hash"`
 	CurrentVersion int       `json:"current_version"`
+	ManualOverride bool      `json:"manual_override"`
 	Markdown       string    `json:"markdown"`
 	ExternalURL    string    `json:"external_url"`
 	LastSyncedAt   time.Time `json:"last_synced_at"`

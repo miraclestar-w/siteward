@@ -99,6 +99,7 @@ func main() {
 		"007_wiki_knowledge.sql",
 		"008_wiki_page_versions.sql",
 		"009_partition_and_scale.sql",
+		"010_wiki_manual_edit.sql",
 	}
 	if err := pg.RunMigrations(ctx, migrationsDir, migFiles); err != nil {
 		log.Fatalf("[%s] %v", nodeID, err)
@@ -169,6 +170,8 @@ func main() {
 	sim := simulator.NewEngine(pg, vm, bus, cm, webhookURL)
 	if enableSim {
 		go sim.Start(ctx)
+	} else if enableTelemetry && seedDemo {
+		seedDemoTelemetryIfEnabled(ctx, sim, true)
 	}
 
 	auth := api.NewAuthManager(jwtSecret, peerSecret)

@@ -1,12 +1,26 @@
 import { useEffect, useRef } from 'react'
 import * as echarts from 'echarts/core'
 import { LineChart } from 'echarts/charts'
-import { GridComponent, MarkPointComponent, TooltipComponent } from 'echarts/components'
+import { GridComponent, MarkLineComponent, MarkPointComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import type { EventItem, TelemetrySeries } from '../../api/types'
 
 // Modular tree-shaken ECharts registration (~65% smaller bundle than full import)
-echarts.use([LineChart, GridComponent, TooltipComponent, MarkPointComponent, CanvasRenderer])
+echarts.use([LineChart, GridComponent, TooltipComponent, MarkPointComponent, MarkLineComponent, CanvasRenderer])
+
+const EVENT_SHORT_LABELS: Record<string, string> = {
+  traffic_spike: '流量突发',
+  traffic_drop: '流量骤降',
+  link_flap: '链路抖动',
+  link_down: '链路中断',
+  temp_high: '温度偏高',
+  ups_on_battery: 'UPS切电',
+  ups_overload: 'UPS高载',
+  optical_degraded: '光衰告警',
+  water_leak: '水浸告警',
+  access_door_alarm: '门禁告警',
+  leader_failover: '主备切换',
+}
 
 interface Props {
   series: TelemetrySeries[]
@@ -36,19 +50,50 @@ export function EChartsAreaChart({ series, events = [], height = 220, isDark }: 
     const axisText = isDark ? '#6b7280' : '#64748b'
     const unit = series[0]?.unit || 'Mbps'
 
-    const markPoints = events
-      .filter((e) => e.severity === 'critical' || e.severity === 'warning')
-      .slice(0, 3)
-      .map((e, idx) => {
-        const ptIdx = Math.max(0, Math.min(primaryPts.length - 1, primaryPts.length - 2 - idx * 4))
-        const val = primaryPts[ptIdx]?.value ?? 0
-        return {
-          name: e.event_type,
-          coord: [ptIdx, val],
-          value: e.event_type,
-          itemStyle: { color: e.severity === 'critical' ? '#f43f5e' : '#f59e0b' },
-        }
-      })
+    const alertEvents = events.filter((e) => e.severity === 'critical' || e.severity === 'warning')
+    const minTs = primaryPts[0]?.ts ?? 0
+    const maxTs = primaryPts[primaryPts.length - 1]?.ts ?? 0
+    const inWindowEvents = alertEvents.filter((e) => {
+      if (!e.occurred_at || primaryPts.length === 0) return false
+      const evTs = Math.floor(new Date(e.occurred_at).getTime() / 1000)
+      return evTs >= minTs - 120 && evTs <= maxTs + 120
+    })
+    const pickedEvents = (inWindowEvents.length > 0 ? inWindowEvents : alertEvents).slice(0, 4)
+
+    const usedIndices: number[] = []
+    const markPoints = pickedEvents.map((e, idx) => {
+      let bestIdx = Math.max(2, Math.min(primaryPts.length - 3, primaryPts.length - 4 - idx * 8))
+      if (inWindowEvents.length > 0 && primaryPts.length > 0 && e.occurred_at) {
+        const evTs = Math.floor(new Date(e.occurred_at).getTime() / 1000)
+        let bestDiff = Number.POSITIVE_INFINITY
+        primaryPts.forEach((p, pIdx) => {
+          const diff = Math.abs(p.ts - evTs)
+          if (diff < bestDiff) {
+            bestDiff = diff
+            bestIdx = pIdx
+          }
+        })
+      }
+      while (usedIndices.some((u) => Math.abs(u - bestIdx) < 6) && bestIdx > 2) {
+        bestIdx -= 6
+      }
+      bestIdx = Math.max(0, Math.min(primaryPts.length - 1, bestIdx))
+      usedIndices.push(bestIdx)
+
+      const val = Number((primaryPts[bestIdx]?.value ?? 0).toFixed(2))
+      const shortLabel = EVENT_SHORT_LABELS[e.event_type] || e.event_type
+      return {
+        name: e.summary || shortLabel,
+        coord: [bestIdx, val],
+        value: shortLabel,
+        itemStyle: { color: e.severity === 'critical' ? '#f43f5e' : '#f59e0b' },
+      }
+    })
+    const markLines = markPoints.map((mp) => ({
+      xAxis: mp.coord[0],
+      lineStyle: { color: mp.itemStyle.color, type: 'dashed' as const, width: 1 },
+      label: { show: false },
+    }))
 
     const colors = ['#6366f1', '#38bdf8', '#10b981']
     chart.setOption({
@@ -60,7 +105,7 @@ export function EChartsAreaChart({ series, events = [], height = 220, isDark }: 
         borderColor: isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.12)',
         textStyle: { color: isDark ? '#f3f4f6' : '#0f172a', fontSize: 12 },
       },
-      grid: { top: 20, right: 16, bottom: 26, left: 48 },
+      grid: { top: 44, right: 20, bottom: 26, left: 52 },
       xAxis: {
         type: 'category',
         boundaryGap: false,
@@ -94,7 +139,11 @@ export function EChartsAreaChart({ series, events = [], height = 220, isDark }: 
               }
             : undefined,
         data: s.points.map((p) => Number(p.value.toFixed(2))),
-        markPoint: i === 0 && markPoints.length > 0 ? { symbolSize: 32, label: { fontSize: 9, color: '#fff' }, data: markPoints } : undefined,
+        markPoint:
+          i === 0 && markPoints.length > 0
+            ? { symbol: 'pin', symbolSize: 40, label: { fontSize: 9, color: '#fff', fontWeight: 600 }, data: markPoints }
+            : undefined,
+        markLine: i === 0 && markLines.length > 0 ? { silent: true, symbol: ['none', 'none'], data: markLines } : undefined,
       })),
     })
 
