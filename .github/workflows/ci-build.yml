@@ -42,7 +42,7 @@ jobs:
       - name: Backend golangci-lint
         uses: golangci/golangci-lint-action@v7
         with:
-          version: v2.1
+          version: latest
           working-directory: backend
 
       - name: Backend fmt, vet, race & live PG tests & binary builds
