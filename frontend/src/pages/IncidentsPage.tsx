@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Download, Search } from 'lucide-react'
+import { Download, Printer, Search } from 'lucide-react'
 import { api } from '../api/client'
 import { StatusBadge } from '../components/ui/StatusBadge'
 import { DonutBreakdownChart, HorizontalBarChart } from '../components/telemetry/GovernanceCharts'
@@ -115,6 +115,10 @@ export function IncidentsPage({ canWrite, onOpenDevice }: Props) {
     window.open(`/api/v1/governance/reports/monthly?month=${encodeURIComponent(reportMonth)}&format=markdown`, '_blank')
   }
 
+  const exportPrintPDF = () => {
+    window.open(`/api/v1/governance/reports/monthly?month=${encodeURIComponent(reportMonth)}&format=pdf`, '_blank')
+  }
+
   return (
     <div className="space-y-5">
       {/* Cross-Workplace Similar-Cause Search + Monthly Report Export */}
@@ -141,9 +145,13 @@ export function IncidentsPage({ canWrite, onOpenDevice }: Props) {
             <button onClick={() => setShowReport(!showReport)} className="sw-btn-ghost">
               {showReport ? '收起月报' : '预览月报'}
             </button>
-            <button onClick={downloadMarkdown} className="sw-btn">
+            <button onClick={downloadMarkdown} className="sw-btn-ghost">
               <Download size={14} />
-              <span>导出月报</span>
+              <span>导出 MD</span>
+            </button>
+            <button onClick={exportPrintPDF} className="sw-btn">
+              <Printer size={14} />
+              <span>导出月报 PDF</span>
             </button>
           </div>
         </div>

@@ -20,6 +20,7 @@ interface Props {
   onSelectPort: (ifc: InterfaceItem) => void
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function isStackInterface(ifc: InterfaceItem): boolean {
   const a = (ifc.attrs || {}) as Record<string, unknown>
   return Boolean(a.is_stack_port) || ifc.port_category === 'stack'
@@ -268,7 +269,7 @@ export function InteractiveSwitchFaceplate({
                 ifc.id === matchedPortId ||
                 (Boolean(matchedPortName) && ifc.name === matchedPortName)
               const clr = portColors(ifc, isSel, colorMode)
-              const shortLbl = ifc.name.replace(/.*[/\-]/, '')
+              const shortLbl = ifc.name.replace(/.*[/-]/, '')
               return (
                 <g
                   key={ifc.id}

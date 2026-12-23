@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import type { AuthUser, BackupRestoreResult, Location } from '../api/types'
 import { StatusBadge } from '../components/ui/StatusBadge'
+import { GovernancePolicyPanel } from '../components/settings/GovernancePolicyPanel'
 
 interface Props {
   user: AuthUser
@@ -40,7 +41,7 @@ export function SettingsPage({
   const qc = useQueryClient()
   const isAdmin = user.role === 'admin'
   const canAudit = user.role === 'admin' || user.role === 'reviewer' || user.role === 'site_owner'
-  const [tab, setTab] = useState<'account' | 'alerts' | 'users' | 'audit'>('account')
+  const [tab, setTab] = useState<'account' | 'alerts' | 'governance' | 'users' | 'audit'>('account')
   const [msg, setMsg] = useState('')
   const [errMsg, setErrMsg] = useState('')
 
@@ -213,6 +214,7 @@ export function SettingsPage({
           {(
             [
               ['account', '个人与偏好'],
+              ['governance', '升级策略与规则包'],
               ['alerts', '告警与维护'],
               ...(isAdmin ? [['users', '账号与权限范围'] as const] : []),
               ...(canAudit ? [['audit', '系统状态与审计'] as const] : []),
@@ -228,6 +230,8 @@ export function SettingsPage({
           <span className={`text-xs font-mono ${errMsg ? 'text-rose-500' : 'text-emerald-500'}`}>{errMsg || msg}</span>
         )}
       </div>
+
+      {tab === 'governance' && <GovernancePolicyPanel isAdmin={isAdmin} />}
 
       {tab === 'account' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -292,7 +296,7 @@ export function SettingsPage({
                   autoComplete="new-password"
                   value={newPwd}
                   onChange={(e) => setNewPwd(e.target.value)}
-                  placeholder="新密码（至少 6 位）"
+                  placeholder="新密码（至少 8 位）"
                   className="dcim-subcard px-3 py-2 font-mono"
                   style={{ color: 'var(--text)' }}
                 />

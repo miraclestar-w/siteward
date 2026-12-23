@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 export type RoutePage =
   | 'welcome'
   | 'governance'
+  | 'snapshot'
   | 'ledger'
   | 'checklists'
   | 'inspections'
@@ -18,6 +19,7 @@ export type RoutePage =
   | 'settings'
 
 export type FloorLayer = 'status' | 'temp' | 'power' | 'u'
+export type RiskFilterMode = 'all' | 'priority'
 
 export interface UrlState {
   page: RoutePage
@@ -26,21 +28,36 @@ export interface UrlState {
   deviceId: string
   portId: string
   inspectionId: string
+  snapshotToken: string
   layer: FloorLayer
   rangeMin: number
+  // Grafana-style global template variables & TV kiosk controls
+  city: string
+  riskFilter: RiskFilterMode
+  windowDays: number
+  kiosk: boolean
+  playlistSec: number
 }
 
-function parseUrl(): UrlState {
-  const rawPath = window.location.pathname
+const VALID_WINDOWS = new Set([7, 30, 90, 180])
+
+export function parseUrl(
+  rawPath: string = window.location.pathname,
+  rawSearch: string = window.location.search,
+): UrlState {
   const path = rawPath.length > 1 ? rawPath.replace(/\/+$/, '') : rawPath
-  const sp = new URLSearchParams(window.location.search)
+  const sp = new URLSearchParams(rawSearch)
 
   let page: RoutePage = 'governance'
   let roomId = ''
   let inspectionId = sp.get('inspection') || ''
+  let snapshotToken = ''
 
   if (path === '/welcome') {
     page = 'welcome'
+  } else if (path.startsWith('/snapshot/')) {
+    page = 'snapshot'
+    snapshotToken = decodeURIComponent(path.slice('/snapshot/'.length).split('/')[0] || '')
   } else if (path.startsWith('/m/inspect/')) {
     page = 'mobile_inspect'
     inspectionId = decodeURIComponent(path.slice('/m/inspect/'.length).split('/')[0] || '')
@@ -77,6 +94,18 @@ function parseUrl(): UrlState {
   const layer: FloorLayer =
     rawLayer === 'temp' || rawLayer === 'power' || rawLayer === 'u' ? rawLayer : 'status'
 
+  const rawRisk = sp.get('risk')
+  const riskFilter: RiskFilterMode = rawRisk === 'priority' ? 'priority' : 'all'
+
+  const rawDays = Number(sp.get('days'))
+  const windowDays = VALID_WINDOWS.has(rawDays) ? rawDays : 30
+
+  const rawKiosk = sp.get('kiosk')
+  const kiosk = rawKiosk === '1' || rawKiosk === 'true' || rawKiosk === 'tv'
+
+  const rawPlaylist = Number(sp.get('playlist'))
+  const playlistSec = Number.isFinite(rawPlaylist) && rawPlaylist >= 10 && rawPlaylist <= 300 ? Math.floor(rawPlaylist) : 0
+
   return {
     page,
     roomId,
@@ -84,16 +113,25 @@ function parseUrl(): UrlState {
     deviceId: sp.get('device') || '',
     portId: sp.get('port') || '',
     inspectionId,
+    snapshotToken,
     layer,
     rangeMin: Number(sp.get('range')) || 45,
+    city: sp.get('city') || 'all',
+    riskFilter,
+    windowDays,
+    kiosk,
+    playlistSec,
   }
 }
 
-function buildUrl(next: UrlState): string {
+export function buildUrl(next: UrlState): string {
   let pathname = '/'
   switch (next.page) {
     case 'welcome':
       pathname = '/welcome'
+      break
+    case 'snapshot':
+      pathname = `/snapshot/${encodeURIComponent(next.snapshotToken)}`
       break
     case 'ledger':
       pathname = '/ledger'
@@ -143,6 +181,11 @@ function buildUrl(next: UrlState): string {
   if (next.page === 'inspections' && next.inspectionId) sp.set('inspection', next.inspectionId)
   if (next.page === 'room' && next.layer !== 'status') sp.set('layer', next.layer)
   if (next.rangeMin !== 45) sp.set('range', String(next.rangeMin))
+  if (next.city && next.city !== 'all') sp.set('city', next.city)
+  if (next.riskFilter !== 'all') sp.set('risk', next.riskFilter)
+  if (next.windowDays !== 30) sp.set('days', String(next.windowDays))
+  if (next.kiosk) sp.set('kiosk', '1')
+  if (next.playlistSec > 0) sp.set('playlist', String(next.playlistSec))
 
   const qs = sp.toString()
   return qs ? `${pathname}?${qs}` : pathname

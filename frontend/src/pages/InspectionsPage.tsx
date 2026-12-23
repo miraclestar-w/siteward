@@ -1,9 +1,40 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Camera, CheckCircle2, Smartphone, Wrench } from 'lucide-react'
+import {
+  AlertTriangle,
+  Camera,
+  CheckCircle2,
+  CloudOff,
+  CloudUpload,
+  RefreshCw,
+  Smartphone,
+  Trash2,
+  Wifi,
+  WifiOff,
+  Wrench,
+} from 'lucide-react'
 import { api } from '../api/client'
-import type { AccessAuditResult, InspectionItem } from '../api/types'
+import type { Inspection, InspectionItem } from '../api/types'
+import {
+  deleteOfflineDraft,
+  deleteOfflinePhoto,
+  enqueueOfflinePhoto,
+  formatBytes,
+  getCachedInspection,
+  isLikelyNetworkError,
+  listOfflineDrafts,
+  listOfflinePhotos,
+  makeDraftKey,
+  saveCachedInspection,
+  syncOfflineInspectionQueue,
+  upsertOfflineDraft,
+  type OfflineBaseSnapshot,
+  type OfflineDraftRecord,
+  type OfflineItemPatch,
+  type OfflinePhotoRecord,
+} from '../app/offlineInspectStore'
 import { StatusBadge } from '../components/ui/StatusBadge'
+import { DoorAccessAuditPanel } from '../components/governance/DoorAccessAuditPanel'
 
 interface Props {
   activeInspectionId: string
@@ -12,6 +43,15 @@ interface Props {
   onSelectInspection: (id: string, mobile?: boolean) => void
   onBackToList: () => void
   onOpenRectifications: () => void
+}
+
+function toBaseSnapshot(it: InspectionItem): OfflineBaseSnapshot {
+  return {
+    result: it.result,
+    measured_value: it.measured_value || '',
+    scanned_code: it.scanned_code || '',
+    notes: it.notes || '',
+  }
 }
 
 export function InspectionsPage({
@@ -24,19 +64,106 @@ export function InspectionsPage({
 }: Props) {
   const qc = useQueryClient()
   const [inspErr, setInspErr] = useState('')
-  const [offlineQueue, setOfflineQueue] = useState<{ inspectionId: string; itemId: string; body: Record<string, unknown>; title: string }[]>(() => {
-    try {
-      const raw = localStorage.getItem('siteward_inspect_offline_queue')
-      return raw ? JSON.parse(raw) : []
-    } catch {
-      return []
-    }
-  })
+  const [syncNotice, setSyncNotice] = useState('')
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true))
+  const [isSyncing, setIsSyncing] = useState(false)
+  const [offlineDrafts, setOfflineDrafts] = useState<OfflineDraftRecord[]>([])
+  const [offlinePhotos, setOfflinePhotos] = useState<OfflinePhotoRecord[]>([])
+  const [cachedDetail, setCachedDetail] = useState<{ data: Inspection; cachedAt: number } | null>(null)
+  const [photoPreviewUrls, setPhotoPreviewUrls] = useState<Record<string, string>>({})
 
-  const saveOfflineQueue = (next: typeof offlineQueue) => {
-    setOfflineQueue(next)
-    localStorage.setItem('siteward_inspect_offline_queue', JSON.stringify(next))
-  }
+  const reloadOfflineQueue = useCallback(async () => {
+    try {
+      const [drafts, photos] = await Promise.all([listOfflineDrafts(), listOfflinePhotos()])
+      setOfflineDrafts(drafts)
+      setOfflinePhotos(photos)
+    } catch {
+      // IndexedDB unavailable
+    }
+  }, [])
+
+  // Manage Blob preview ObjectURLs cleanly without leaking memory
+  useEffect(() => {
+    const nextUrls: Record<string, string> = {}
+    for (const p of offlinePhotos) {
+      try {
+        nextUrls[p.id] = URL.createObjectURL(p.blob)
+      } catch {
+        // Ignore broken blob
+      }
+    }
+    setPhotoPreviewUrls(nextUrls)
+    return () => {
+      for (const u of Object.values(nextUrls)) {
+        URL.revokeObjectURL(u)
+      }
+    }
+  }, [offlinePhotos])
+
+  const runSync = useCallback(
+    async (opts?: { inspectionId?: string; forceOverwriteDraftKey?: string; includeErrors?: boolean; silent?: boolean }) => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        if (!opts?.silent) setSyncNotice('当前处于离线状态，已安全暂存在本地 IndexedDB，恢复联网后将自动同步')
+        return
+      }
+      setIsSyncing(true)
+      try {
+        const res = await syncOfflineInspectionQueue({
+          inspectionId: opts?.inspectionId,
+          forceOverwriteDraftKey: opts?.forceOverwriteDraftKey,
+          includeErrors: opts?.includeErrors ?? true,
+        })
+        await reloadOfflineQueue()
+        if (res.syncedDrafts > 0 || res.syncedPhotos > 0) {
+          void qc.invalidateQueries({ queryKey: ['gov-inspection-detail'] })
+          void qc.invalidateQueries({ queryKey: ['gov-inspections'] })
+          const parts: string[] = []
+          if (res.syncedDrafts > 0) parts.push(`${res.syncedDrafts} 项草稿`)
+          if (res.syncedPhotos > 0) parts.push(`${res.syncedPhotos} 张现场照片`)
+          setSyncNotice(`已同步 ${parts.join('、')}${res.conflicts > 0 ? `（另有 ${res.conflicts} 项冲突待确认）` : ''}`)
+          setInspErr('')
+        } else if (res.conflicts > 0) {
+          setSyncNotice(`检测到 ${res.conflicts} 项同步冲突，请在下方确认处理`)
+        } else if (res.failed > 0 && !opts?.silent) {
+          setSyncNotice(`仍有 ${res.failed} 项同步失败，可稍后重试`)
+        }
+      } finally {
+        setIsSyncing(false)
+      }
+    },
+    [qc, reloadOfflineQueue],
+  )
+
+  useEffect(() => {
+    void reloadOfflineQueue().then(async () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine) {
+        const [d, p] = await Promise.all([listOfflineDrafts(), listOfflinePhotos()])
+        const hasPending =
+          d.some((x) => x.status === 'pending') || p.some((x) => x.status === 'pending')
+        if (hasPending) {
+          void runSync({ includeErrors: false, silent: true })
+        }
+      }
+    })
+  }, [reloadOfflineQueue, runSync])
+
+  useEffect(() => {
+    const onOnline = () => {
+      setIsOnline(true)
+      setSyncNotice('网络已恢复，正在自动同步本地离线草稿与照片...')
+      void runSync({ includeErrors: true, silent: false })
+    }
+    const onOffline = () => {
+      setIsOnline(false)
+      setSyncNotice('已切换为弱网/离线模式：检查项与水印现场照将存入本地 IndexedDB')
+    }
+    window.addEventListener('online', onOnline)
+    window.addEventListener('offline', onOffline)
+    return () => {
+      window.removeEventListener('online', onOnline)
+      window.removeEventListener('offline', onOffline)
+    }
+  }, [runSync])
 
   const { data: listData } = useQuery({ queryKey: ['gov-inspections'], queryFn: () => api.inspections() })
   const { data: locData } = useQuery({ queryKey: ['locations'], queryFn: api.locationsTree })
@@ -46,7 +173,68 @@ export function InspectionsPage({
     queryKey: ['gov-inspection-detail', activeInspectionId],
     queryFn: () => api.inspectionDetail(activeInspectionId),
     enabled: Boolean(activeInspectionId),
+    retry: (failureCount, err) => !isLikelyNetworkError(err) && failureCount < 1,
   })
+
+  // Cache server inspection detail in IndexedDB for complete offline viewing/editing
+  useEffect(() => {
+    if (detail) {
+      void saveCachedInspection(detail)
+      setCachedDetail({ data: detail, cachedAt: Date.now() })
+    }
+  }, [detail])
+
+  useEffect(() => {
+    if (!activeInspectionId) {
+      setCachedDetail(null)
+      return
+    }
+    let cancelled = false
+    void getCachedInspection(activeInspectionId).then((rec) => {
+      if (!cancelled && rec) setCachedDetail({ data: rec.data, cachedAt: rec.cachedAt })
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [activeInspectionId])
+
+  const effectiveDetail: Inspection | undefined = detail ?? cachedDetail?.data
+  const usingOfflineSnapshot = Boolean(!detail && cachedDetail?.data)
+
+  const currentDrafts = useMemo(
+    () => offlineDrafts.filter((d) => d.inspectionId === activeInspectionId),
+    [offlineDrafts, activeInspectionId],
+  )
+  const currentPhotos = useMemo(
+    () => offlinePhotos.filter((p) => p.inspectionId === activeInspectionId),
+    [offlinePhotos, activeInspectionId],
+  )
+  const draftByItem = useMemo(() => new Map(currentDrafts.map((d) => [d.itemId, d])), [currentDrafts])
+  const photosByItem = useMemo(() => {
+    const map = new Map<string, OfflinePhotoRecord[]>()
+    for (const p of currentPhotos) {
+      const arr = map.get(p.itemId) ?? []
+      arr.push(p)
+      map.set(p.itemId, arr)
+    }
+    return map
+  }, [currentPhotos])
+
+  const currentPhotoBytes = useMemo(
+    () => currentPhotos.reduce((sum, p) => sum + (p.sizeBytes || p.blob.size || 0), 0),
+    [currentPhotos],
+  )
+  const totalPhotoBytes = useMemo(
+    () => offlinePhotos.reduce((sum, p) => sum + (p.sizeBytes || p.blob.size || 0), 0),
+    [offlinePhotos],
+  )
+  const currentConflicts = useMemo(
+    () => [
+      ...currentDrafts.filter((d) => d.status === 'conflict'),
+      ...currentPhotos.filter((p) => p.status === 'conflict'),
+    ],
+    [currentDrafts, currentPhotos],
+  )
 
   // Create new task form
   const [newLoc, setNewLoc] = useState('')
@@ -55,9 +243,6 @@ export function InspectionsPage({
 
   // Built-in Access Control Badge vs Departed Staff Audit Tool
   const [showAccessTool, setShowAccessTool] = useState(false)
-  const [badgeText, setBadgeText] = useState('张三, 研发部\n李四, 运维部\n王五, 外包测试')
-  const [departedText, setDepartedText] = useState('李四\n赵六')
-  const [auditRes, setAuditRes] = useState<AccessAuditResult | null>(null)
 
   const createMut = useMutation({
     mutationFn: () =>
@@ -74,25 +259,71 @@ export function InspectionsPage({
   })
 
   const itemMut = useMutation({
-    mutationFn: (args: { itemId: string; title?: string; body: { result?: string; measured_value?: string; scanned_code?: string; notes?: string; photo_urls?: string[] } }) =>
-      api.updateInspectionItem(activeInspectionId, args.itemId, args.body),
-    onSuccess: () => {
+    mutationFn: (args: {
+      itemId: string
+      title: string
+      baseSnapshot: OfflineBaseSnapshot
+      body: OfflineItemPatch & { photo_urls?: string[] }
+    }) => api.updateInspectionItem(activeInspectionId, args.itemId, args.body),
+    onSuccess: async (_res, vars) => {
       setInspErr('')
+      const key = makeDraftKey(activeInspectionId, vars.itemId)
+      if (draftByItem.has(vars.itemId)) {
+        await deleteOfflineDraft(key)
+        await reloadOfflineQueue()
+      }
       void qc.invalidateQueries({ queryKey: ['gov-inspection-detail', activeInspectionId] })
     },
-    onError: (err: Error, vars) => {
-      setInspErr(err.message)
-      if (!navigator.onLine || /failed to fetch|network/i.test(err.message)) {
-        saveOfflineQueue([
-          ...offlineQueue.filter((q) => !(q.inspectionId === activeInspectionId && q.itemId === vars.itemId)),
-          { inspectionId: activeInspectionId, itemId: vars.itemId, body: vars.body, title: vars.title || '检查项草稿' },
-        ])
+    onError: async (err: Error, vars) => {
+      if (isLikelyNetworkError(err)) {
+        await upsertOfflineDraft({
+          inspectionId: activeInspectionId,
+          itemId: vars.itemId,
+          title: vars.title,
+          patch: {
+            result: vars.body.result,
+            measured_value: vars.body.measured_value,
+            scanned_code: vars.body.scanned_code,
+            notes: vars.body.notes,
+          },
+          baseSnapshot: vars.baseSnapshot,
+          lastError: '等待网络恢复后自动同步',
+        })
+        await reloadOfflineQueue()
+        setInspErr('')
+        setSyncNotice(`弱网/离线暂存：「${vars.title}」已保存到 IndexedDB，恢复联网后将自动上传`)
+      } else {
+        setInspErr(err.message)
       }
     },
   })
 
+  const saveItemChange = async (it: InspectionItem, patch: OfflineItemPatch) => {
+    const baseSnapshot = toBaseSnapshot(it)
+    if (!isOnline) {
+      await upsertOfflineDraft({
+        inspectionId: activeInspectionId,
+        itemId: it.id,
+        title: it.title,
+        patch,
+        baseSnapshot,
+        lastError: '离线暂存，等待联网自动同步',
+      })
+      await reloadOfflineQueue()
+      setInspErr('')
+      setSyncNotice(`离线暂存：「${it.title}」已保存到本地 IndexedDB`)
+      return
+    }
+    itemMut.mutate({
+      itemId: it.id,
+      title: it.title,
+      baseSnapshot,
+      body: patch,
+    })
+  }
+
   const completeMut = useMutation({
-    mutationFn: () => api.completeInspection(activeInspectionId, detail?.summary || '现场检查完成'),
+    mutationFn: () => api.completeInspection(activeInspectionId, effectiveDetail?.summary || '现场检查完成'),
     onSuccess: () => {
       setInspErr('')
       void qc.invalidateQueries({ queryKey: ['gov-inspection-detail', activeInspectionId] })
@@ -106,8 +337,8 @@ export function InspectionsPage({
   const toRectMut = useMutation({
     mutationFn: (it: InspectionItem) =>
       api.createRectification({
-        location_id: detail!.location_id,
-        inspection_id: detail!.id,
+        location_id: effectiveDetail!.location_id,
+        inspection_id: effectiveDetail!.id,
         title: `[飞检不合格] ${it.title}`,
         description: `实测结果: ${it.measured_value || '不合格'}；备注: ${it.notes || '现场核验未通过'}`,
         impact_scope: it.target,
@@ -137,7 +368,7 @@ export function InspectionsPage({
       const ctx = canvas.getContext('2d')
       if (!ctx) return file
       ctx.drawImage(bitmap, 0, 0, w, h)
-      // Tamper-resistant evidence watermark strip
+      // Tamper-resistant evidence watermark strip (stamped at capture time even while offline)
       const barH = Math.max(28, Math.round(h * 0.045))
       ctx.fillStyle = 'rgba(9, 11, 15, 0.72)'
       ctx.fillRect(0, h - barH, w, barH)
@@ -152,89 +383,310 @@ export function InspectionsPage({
     }
   }
 
-  const handlePhotoUpload = async (it: InspectionItem, file: File | undefined) => {
-    if (!file) return
-    const ts = new Date().toLocaleString('zh-CN', { hour12: false })
-    const wm = `SiteWard · ${ts} · ${detail?.location_name || ''} · ${detail?.code || ''}`
-    const processed = await compressAndWatermarkPhoto(file, wm)
-    try {
-      const uploaded = await api.uploadAttachment(processed, {
-        location_id: detail?.location_id,
-        entity_type: 'inspection',
-        entity_id: detail?.id,
-      })
-      const nextPhotos = [...(it.photo_urls || []), uploaded.url]
-      itemMut.mutate({ itemId: it.id, title: it.title, body: { photo_urls: nextPhotos } })
-    } catch (e) {
-      setInspErr((e as Error).message)
+  const handlePhotosUpload = async (it: InspectionItem, fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0 || !effectiveDetail) return
+    const files = Array.from(fileList)
+    const uploadedEntries: Array<{ file: File; url: string }> = []
+    let queuedCount = 0
+
+    for (const file of files) {
+      const ts = new Date().toLocaleString('zh-CN', { hour12: false })
+      const wm = `SiteWard · ${ts} · ${effectiveDetail.location_name || ''} · ${effectiveDetail.code || ''}`
+      const processed = await compressAndWatermarkPhoto(file, wm)
+
+      if (!isOnline) {
+        await enqueueOfflinePhoto({
+          inspectionId: effectiveDetail.id,
+          itemId: it.id,
+          title: it.title,
+          locationId: effectiveDetail.location_id,
+          file: processed,
+          lastError: '离线暂存，等待联网自动上传',
+        })
+        queuedCount++
+        continue
+      }
+
+      try {
+        const uploaded = await api.uploadAttachment(processed, {
+          location_id: effectiveDetail.location_id,
+          entity_type: 'inspection',
+          entity_id: effectiveDetail.id,
+        })
+        uploadedEntries.push({ file: processed, url: uploaded.url })
+      } catch (e) {
+        if (isLikelyNetworkError(e)) {
+          await enqueueOfflinePhoto({
+            inspectionId: effectiveDetail.id,
+            itemId: it.id,
+            title: it.title,
+            locationId: effectiveDetail.location_id,
+            file: processed,
+            lastError: '网络波动，已暂存本地等待自动续传',
+          })
+          queuedCount++
+        } else {
+          setInspErr((e as Error).message)
+        }
+      }
+    }
+
+    if (uploadedEntries.length > 0) {
+      const nextPhotos = Array.from(new Set([...(it.photo_urls || []), ...uploadedEntries.map((x) => x.url)]))
+      try {
+        await api.updateInspectionItem(effectiveDetail.id, it.id, { photo_urls: nextPhotos })
+        setInspErr('')
+        void qc.invalidateQueries({ queryKey: ['gov-inspection-detail', activeInspectionId] })
+      } catch (e) {
+        if (isLikelyNetworkError(e)) {
+          // Already uploaded to server; cache with uploadedUrl so sync attaches URL without re-uploading blob
+          for (const entry of uploadedEntries) {
+            await enqueueOfflinePhoto({
+              inspectionId: effectiveDetail.id,
+              itemId: it.id,
+              title: it.title,
+              locationId: effectiveDetail.location_id,
+              file: entry.file,
+              uploadedUrl: entry.url,
+              lastError: '照片已上传，待联网写入检查项关联',
+            })
+            queuedCount++
+          }
+        } else {
+          setInspErr((e as Error).message)
+        }
+      }
+    }
+
+    if (queuedCount > 0) {
+      await reloadOfflineQueue()
+      setInspErr('')
+      setSyncNotice(`已将 ${queuedCount} 张水印现场照存入本地 IndexedDB，恢复联网后将自动续传`)
     }
   }
 
-  const flushOfflineQueue = async () => {
-    const remaining: typeof offlineQueue = []
-    for (const q of offlineQueue) {
-      try {
-        await api.updateInspectionItem(q.inspectionId, q.itemId, q.body)
-      } catch {
-        remaining.push(q)
-      }
-    }
-    saveOfflineQueue(remaining)
+  const handleDiscardDraft = async (key: string) => {
+    await deleteOfflineDraft(key)
+    await reloadOfflineQueue()
     void qc.invalidateQueries({ queryKey: ['gov-inspection-detail', activeInspectionId] })
   }
 
+  const handleDiscardPhoto = async (photoId: string) => {
+    await deleteOfflinePhoto(photoId)
+    await reloadOfflineQueue()
+  }
+
   // Mobile-optimized field execution view
-  if (activeInspectionId && detail) {
+  if (activeInspectionId && effectiveDetail) {
+    const mergedItems = (effectiveDetail.items ?? []).map((it) => {
+      const draft = draftByItem.get(it.id)
+      const pendingPhotos = photosByItem.get(it.id) ?? []
+      return {
+        raw: it,
+        draft,
+        pendingPhotos,
+        effectiveResult: draft?.patch.result ?? it.result,
+        effectiveMeasured: draft?.patch.measured_value ?? it.measured_value,
+        effectiveScanned: draft?.patch.scanned_code ?? it.scanned_code,
+        effectiveNotes: draft?.patch.notes ?? it.notes,
+      }
+    })
+
+    const hasUnsyncedCurrent = currentDrafts.length > 0 || currentPhotos.length > 0
+    const passCount = mergedItems.filter((x) => x.effectiveResult === 'pass').length
+    const failCount = mergedItems.filter((x) => x.effectiveResult === 'fail').length
+
     return (
       <div className={`space-y-4 ${mobileMode ? 'max-w-xl mx-auto' : ''}`}>
-        {offlineQueue.length > 0 && (
-          <div className="dcim-card p-3 border-amber-500/60 flex items-center justify-between gap-2 text-xs">
-            <span className="text-amber-400 font-mono">
-              弱网/离线草稿待同步：{offlineQueue.length} 项
-            </span>
-            <button type="button" onClick={() => void flushOfflineQueue()} className="sw-btn py-1 px-2.5">
-              立即重试上传
+        {/* Online/Offline + IndexedDB Sync Status Strip */}
+        <div
+          className={`dcim-card p-3 flex flex-wrap items-center justify-between gap-2 text-xs ${
+            !isOnline || hasUnsyncedCurrent ? 'border-amber-500/60' : ''
+          }`}
+        >
+          <div className="flex items-center gap-2 flex-wrap min-w-0">
+            {isOnline ? (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 border border-emerald-500/35 bg-emerald-500/12 text-emerald-400 font-mono text-[11px]">
+                <Wifi size={12} />
+                在线
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 border border-amber-500/45 bg-amber-500/15 text-amber-400 font-mono text-[11px]">
+                <WifiOff size={12} />
+                离线模式（IndexedDB）
+              </span>
+            )}
+            {usingOfflineSnapshot && (
+              <span className="text-[11px] font-mono text-amber-400">使用本地缓存快照</span>
+            )}
+            {hasUnsyncedCurrent ? (
+              <span className="text-amber-400 font-mono">
+                待同步：{currentDrafts.length} 项草稿 · {currentPhotos.length} 张照片
+                {currentPhotoBytes > 0 ? ` (${formatBytes(currentPhotoBytes)})` : ''}
+              </span>
+            ) : (
+              <span className="font-mono text-[11px]" style={{ color: 'var(--text-3)' }}>
+                本地离线队列已清空 · 支持断网连拍水印照
+              </span>
+            )}
+          </div>
+          {hasUnsyncedCurrent && (
+            <button
+              type="button"
+              disabled={isSyncing || !isOnline}
+              onClick={() => void runSync({ inspectionId: activeInspectionId, includeErrors: true })}
+              className="sw-btn py-1 px-2.5 inline-flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <CloudUpload size={13} />
+              <span>{isSyncing ? '同步中...' : '立即同步'}</span>
+            </button>
+          )}
+        </div>
+
+        {/* Conflict Resolution Panel */}
+        {currentConflicts.length > 0 && (
+          <div className="dcim-card p-3.5 border-rose-500/60 space-y-2.5 text-xs">
+            <div className="flex items-center gap-1.5 font-semibold text-rose-400">
+              <AlertTriangle size={14} />
+              <span>检测到 {currentConflicts.length} 项离线同步冲突，请确认处理</span>
+            </div>
+            <div className="space-y-2">
+              {currentDrafts
+                .filter((d) => d.status === 'conflict')
+                .map((d) => (
+                  <div key={d.key} className="dcim-subcard p-2.5 space-y-1.5">
+                    <div className="font-medium">{d.title}（检查项草稿）</div>
+                    <div className="text-[11px] font-mono text-rose-400">{d.conflictReason || d.lastError}</div>
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      {!d.serverLocked && (
+                        <button
+                          type="button"
+                          disabled={isSyncing || !isOnline}
+                          onClick={() =>
+                            void runSync({
+                              inspectionId: activeInspectionId,
+                              forceOverwriteDraftKey: d.key,
+                              includeErrors: true,
+                            })
+                          }
+                          className="sw-btn py-1 px-2.5 border-amber-500/45 text-amber-400"
+                        >
+                          用本地草稿覆盖
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void handleDiscardDraft(d.key)}
+                        className="sw-btn-ghost py-1 px-2.5 text-rose-400"
+                      >
+                        放弃本地草稿（保留服务器）
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              {currentPhotos
+                .filter((p) => p.status === 'conflict')
+                .map((p) => (
+                  <div key={p.id} className="dcim-subcard p-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="font-medium">{p.title} · {p.filename}</div>
+                      <div className="text-[11px] font-mono text-rose-400">{p.lastError}</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleDiscardPhoto(p.id)}
+                      className="sw-btn-ghost py-1 px-2.5 text-rose-400"
+                    >
+                      移除离线照片
+                    </button>
+                  </div>
+                ))}
+            </div>
+          </div>
+        )}
+
+        {syncNotice && (
+          <div className="dcim-card p-3 border-sky-500/45 text-xs text-sky-400 font-mono flex items-center justify-between gap-2">
+            <span>{syncNotice}</span>
+            <button type="button" onClick={() => setSyncNotice('')} className="text-[11px] underline cursor-pointer shrink-0">
+              关闭
             </button>
           </div>
         )}
+
         {inspErr && (
           <div className="dcim-card p-3 border-rose-500/60 text-xs text-rose-400 font-mono">
             {inspErr}
           </div>
         )}
+
         <div className="dcim-card p-3.5 sm:p-4 flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <button onClick={onBackToList} className="sw-btn-ghost py-1 px-2">
                 ← 返回列表
               </button>
-              <span className="font-mono text-xs" style={{ color: 'var(--text-2)' }}>{detail.code}</span>
-              <StatusBadge status={detail.status === 'completed' ? 'online' : 'warning'} label={detail.status === 'completed' ? '已完成' : '进行中'} />
+              <span className="font-mono text-xs" style={{ color: 'var(--text-2)' }}>{effectiveDetail.code}</span>
+              <StatusBadge
+                status={effectiveDetail.status === 'completed' ? 'online' : 'warning'}
+                label={effectiveDetail.status === 'completed' ? '已完成' : '进行中'}
+              />
             </div>
             <h2 className="text-sm font-semibold mt-1.5">
-              {detail.location_name} · {detail.template_name}
+              {effectiveDetail.location_name} · {effectiveDetail.template_name}
             </h2>
             <p className="text-xs font-mono mt-0.5" style={{ color: 'var(--text-3)' }}>
-              通过 {detail.pass_count ?? 0} / 不通过 {detail.fail_count ?? 0} / 共 {detail.total_count ?? 0} 项
-              {detail.score_pct !== undefined ? ` · 得分 ${detail.score_pct.toFixed(1)}%` : ''}
+              通过 {passCount} / 不通过 {failCount} / 共 {mergedItems.length} 项
+              {effectiveDetail.score_pct !== undefined ? ` · 得分 ${effectiveDetail.score_pct.toFixed(1)}%` : ''}
             </p>
           </div>
-          {canWrite && detail.status !== 'completed' && (
-            <button disabled={completeMut.isPending} onClick={() => completeMut.mutate()} className="sw-btn border-emerald-500/45 text-emerald-400 w-full sm:w-auto">
+          {canWrite && effectiveDetail.status !== 'completed' && (
+            <button
+              disabled={completeMut.isPending || hasUnsyncedCurrent || !isOnline}
+              title={
+                hasUnsyncedCurrent
+                  ? '请先联网同步本单离线草稿与照片后再归档'
+                  : !isOnline
+                    ? '离线状态下无法归档飞检单'
+                    : undefined
+              }
+              onClick={() => completeMut.mutate()}
+              className="sw-btn border-emerald-500/45 text-emerald-400 w-full sm:w-auto disabled:opacity-45"
+            >
               <CheckCircle2 size={15} />
-              <span>完成并归档</span>
+              <span>{hasUnsyncedCurrent ? '请先同步离线记录再归档' : '完成并归档'}</span>
             </button>
           )}
         </div>
 
         {/* Checklist Items Execution Cards (Large touch targets for mobile field work!) */}
         <div className="space-y-3">
-          {(detail.items ?? []).map((it) => (
-            <div key={it.id} className="dcim-card p-4 space-y-3 text-xs">
+          {mergedItems.map(({ raw: it, draft, pendingPhotos, effectiveResult, effectiveMeasured, effectiveScanned, effectiveNotes }) => (
+            <div
+              key={it.id}
+              className={`dcim-card p-4 space-y-3 text-xs ${
+                draft?.status === 'conflict'
+                  ? 'border-rose-500/55'
+                  : draft || pendingPhotos.length > 0
+                    ? 'border-amber-500/45'
+                    : ''
+              }`}
+            >
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <span className="font-mono text-[11px] text-indigo-400 mr-1.5">{it.item_key}</span>
                   <span className="font-semibold text-sm">{it.title}</span>
+                  {draft && (
+                    <span
+                      className={`ml-2 px-1.5 py-0.5 text-[10px] font-mono border ${
+                        draft.status === 'conflict'
+                          ? 'border-rose-500/45 bg-rose-500/15 text-rose-400'
+                          : 'border-amber-500/45 bg-amber-500/12 text-amber-400'
+                      }`}
+                    >
+                      {draft.status === 'conflict' ? '同步冲突' : '本地草稿待同步'}
+                    </span>
+                  )}
                   <div className="mt-1" style={{ color: 'var(--text-3)' }}>
                     方法：{it.method} | 标准：<span className="text-emerald-500">{it.pass_criteria}</span>
                   </div>
@@ -251,12 +703,12 @@ export function InspectionsPage({
                     ['na', '— 不适用', '#64748b'],
                   ] as const
                 ).map(([val, label, col]) => {
-                  const active = it.result === val
+                  const active = effectiveResult === val
                   return (
                     <button
                       key={val}
-                      disabled={!canWrite}
-                      onClick={() => itemMut.mutate({ itemId: it.id, body: { result: val } })}
+                      disabled={!canWrite || effectiveDetail.status === 'completed'}
+                      onClick={() => void saveItemChange(it, { result: val })}
                       className="py-2.5 px-1 font-medium border cursor-pointer transition disabled:opacity-50 text-xs sm:text-[13px] truncate"
                       style={{
                         background: active ? 'var(--surface)' : 'var(--surface-2)',
@@ -270,44 +722,66 @@ export function InspectionsPage({
                 })}
               </div>
 
-              {/* Measured Value + Asset/Cable Barcode + Photo Upload */}
+              {/* Measured Value + Asset/Cable Barcode + Notes */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <input
-                  defaultValue={it.measured_value}
+                  key={`mv:${it.id}:${effectiveMeasured}`}
+                  defaultValue={effectiveMeasured}
+                  disabled={!canWrite || effectiveDetail.status === 'completed'}
                   onBlur={(e) => {
-                    if (e.target.value !== it.measured_value) {
-                      itemMut.mutate({ itemId: it.id, body: { measured_value: e.target.value } })
+                    if (e.target.value !== effectiveMeasured) {
+                      void saveItemChange(it, { measured_value: e.target.value })
                     }
                   }}
                   placeholder="实测数值（如 1.8 秒 / 负载 42% / 0 人）"
-                  className="w-full min-w-0 dcim-subcard px-3 py-2 font-mono"
+                  className="w-full min-w-0 dcim-subcard px-3 py-2 font-mono disabled:opacity-60"
                   style={{ color: 'var(--text)' }}
                 />
                 <input
-                  defaultValue={it.scanned_code}
+                  key={`sc:${it.id}:${effectiveScanned}`}
+                  defaultValue={effectiveScanned}
+                  disabled={!canWrite || effectiveDetail.status === 'completed'}
                   onBlur={(e) => {
-                    if (e.target.value !== it.scanned_code) {
-                      itemMut.mutate({ itemId: it.id, body: { scanned_code: e.target.value } })
+                    if (e.target.value !== effectiveScanned) {
+                      void saveItemChange(it, { scanned_code: e.target.value })
                     }
                   }}
                   placeholder="扫码/核对资产码或线缆标签码"
-                  className="w-full min-w-0 dcim-subcard px-3 py-2 font-mono"
+                  className="w-full min-w-0 dcim-subcard px-3 py-2 font-mono disabled:opacity-60"
                   style={{ color: 'var(--text)' }}
                 />
               </div>
 
+              <input
+                key={`nt:${it.id}:${effectiveNotes}`}
+                defaultValue={effectiveNotes}
+                disabled={!canWrite || effectiveDetail.status === 'completed'}
+                onBlur={(e) => {
+                  if (e.target.value !== effectiveNotes) {
+                    void saveItemChange(it, { notes: e.target.value })
+                  }
+                }}
+                placeholder="现场备注（选填，弱网/离线时自动暂存本地）"
+                className="w-full min-w-0 dcim-subcard px-3 py-1.5 disabled:opacity-60"
+                style={{ color: 'var(--text)' }}
+              />
+
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <div className="flex items-center gap-2 flex-wrap">
-                  {canWrite && (
+                  {canWrite && effectiveDetail.status !== 'completed' && (
                     <label className="sw-btn-ghost cursor-pointer">
                       <Camera size={14} />
-                      <span>现场拍照 / 上传证据</span>
+                      <span>{isOnline ? '现场拍照 / 上传证据' : '离线拍照暂存'}</span>
                       <input
                         type="file"
                         accept="image/*"
+                        multiple
                         capture="environment"
                         className="hidden"
-                        onChange={(e) => void handlePhotoUpload(it, e.target.files?.[0])}
+                        onChange={(e) => {
+                          void handlePhotosUpload(it, e.target.files)
+                          e.target.value = ''
+                        }}
                       />
                     </label>
                   )}
@@ -324,7 +798,7 @@ export function InspectionsPage({
                   ))}
                 </div>
 
-                {canWrite && it.result === 'fail' && (
+                {canWrite && effectiveResult === 'fail' && isOnline && (
                   <button
                     disabled={toRectMut.isPending}
                     onClick={() => toRectMut.mutate(it)}
@@ -335,6 +809,49 @@ export function InspectionsPage({
                   </button>
                 )}
               </div>
+
+              {/* Local IndexedDB Pending Photo Thumbnails */}
+              {pendingPhotos.length > 0 && (
+                <div className="pt-2 border-t flex flex-wrap gap-2" style={{ borderColor: 'var(--border)' }}>
+                  {pendingPhotos.map((p) => (
+                    <div
+                      key={p.id}
+                      className="dcim-subcard p-1.5 flex items-center gap-2 max-w-full border-amber-500/40"
+                    >
+                      {photoPreviewUrls[p.id] && (
+                        <img
+                          src={photoPreviewUrls[p.id]}
+                          alt={p.filename}
+                          className="w-10 h-10 object-cover border shrink-0"
+                          style={{ borderColor: 'var(--border)' }}
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <div className="font-mono text-[11px] text-amber-400 truncate max-w-[140px]">
+                          {p.status === 'syncing'
+                            ? '上传中...'
+                            : p.status === 'conflict'
+                              ? '同步冲突'
+                              : p.status === 'error'
+                                ? '上传失败'
+                                : '待同步水印照'}
+                        </div>
+                        <div className="font-mono text-[10px]" style={{ color: 'var(--text-3)' }}>
+                          {formatBytes(p.sizeBytes)}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleDiscardPhoto(p.id)}
+                        aria-label="删除暂存照片"
+                        className="p-1 text-rose-400 hover:opacity-80 cursor-pointer shrink-0"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -342,8 +859,44 @@ export function InspectionsPage({
     )
   }
 
+  const totalPendingCount = offlineDrafts.length + offlinePhotos.length
+
   return (
     <div className="space-y-5">
+      {/* Global IndexedDB Offline Queue Summary Banner on List View */}
+      {(totalPendingCount > 0 || !isOnline) && (
+        <div className="dcim-card p-3.5 border-amber-500/55 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+          <div className="flex items-center gap-2 flex-wrap">
+            {isOnline ? <CloudOff size={15} className="text-amber-400 shrink-0" /> : <WifiOff size={15} className="text-amber-400 shrink-0" />}
+            <span className="font-mono text-amber-400">
+              {!isOnline ? '当前处于离线状态 · ' : ''}
+              本地 IndexedDB 待同步：{offlineDrafts.length} 项检查草稿，{offlinePhotos.length} 张水印现场照
+              {totalPhotoBytes > 0 ? `（共 ${formatBytes(totalPhotoBytes)}）` : ''}
+            </span>
+          </div>
+          {totalPendingCount > 0 && (
+            <button
+              type="button"
+              disabled={isSyncing || !isOnline}
+              onClick={() => void runSync({ includeErrors: true })}
+              className="sw-btn py-1 px-2.5 inline-flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <RefreshCw size={12} className={isSyncing ? 'animate-spin' : ''} />
+              <span>{isSyncing ? '同步中...' : '立即全部同步'}</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {syncNotice && (
+        <div className="dcim-card p-3 border-sky-500/45 text-xs text-sky-400 font-mono flex items-center justify-between gap-2">
+          <span>{syncNotice}</span>
+          <button type="button" onClick={() => setSyncNotice('')} className="text-[11px] underline cursor-pointer shrink-0">
+            关闭
+          </button>
+        </div>
+      )}
+
       {/* Create Inspection Bar + Access Audit Helper Toggle */}
       <div className="dcim-card p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -389,7 +942,7 @@ export function InspectionsPage({
               <option value="acceptance">新职场现场验收</option>
               <option value="recheck">整改复验</option>
             </select>
-            <button disabled={createMut.isPending} onClick={() => createMut.mutate()} className="sw-btn py-2">
+            <button disabled={createMut.isPending || !isOnline} onClick={() => createMut.mutate()} className="sw-btn py-2 disabled:opacity-50">
               + 发起任务并进入现场打卡
             </button>
           </div>
@@ -398,127 +951,43 @@ export function InspectionsPage({
 
       {/* Door Access Audit Utility */}
       {showAccessTool && (
-        <div className="dcim-card p-5 space-y-3 text-xs">
-          <div className="font-semibold">门禁权限与离职名单交叉核对</div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <label className="space-y-1">
-              <div className="flex items-center justify-between">
-                <span style={{ color: 'var(--text-3)' }}>门禁导出名单（每行：姓名, 部门）</span>
-                <label className="text-[11px] cursor-pointer hover:underline" style={{ color: 'var(--accent-2)' }}>
-                  导入 CSV
-                  <input
-                    type="file"
-                    accept=".csv,.txt"
-                    className="hidden"
-                    onChange={async (e) => {
-                      const f = e.target.files?.[0]
-                      if (f) setBadgeText(await f.text())
-                    }}
-                  />
-                </label>
-              </div>
-              <textarea
-                rows={4}
-                value={badgeText}
-                onChange={(e) => setBadgeText(e.target.value)}
-                className="w-full dcim-subcard p-2.5 font-mono"
-                style={{ color: 'var(--text)' }}
-              />
-            </label>
-            <label className="space-y-1">
-              <div className="flex items-center justify-between">
-                <span style={{ color: 'var(--text-3)' }}>离职 / 转岗名单（每行一人）</span>
-                <label className="text-[11px] cursor-pointer hover:underline" style={{ color: 'var(--accent-2)' }}>
-                  导入 CSV
-                  <input
-                    type="file"
-                    accept=".csv,.txt"
-                    className="hidden"
-                    onChange={async (e) => {
-                      const f = e.target.files?.[0]
-                      if (f) setDepartedText(await f.text())
-                    }}
-                  />
-                </label>
-              </div>
-              <textarea
-                rows={4}
-                value={departedText}
-                onChange={(e) => setDepartedText(e.target.value)}
-                className="w-full dcim-subcard p-2.5 font-mono"
-                style={{ color: 'var(--text)' }}
-              />
-            </label>
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <button onClick={async () => setAuditRes(await api.accessAudit(badgeText, departedText))} className="sw-btn">
-              交叉比对
-            </button>
-            {auditRes && (
-              <span className={`font-mono ${auditRes.violation_count > 0 ? 'text-rose-500 font-semibold' : 'text-emerald-500'}`}>
-                核对 {auditRes.total_badge_holders} 人 · 异常 {auditRes.violation_count} 人
-              </span>
-            )}
-          </div>
-          {auditRes && auditRes.violations.length > 0 && (
-            <div className="space-y-1.5">
-              {auditRes.violations.map((v, idx) => (
-                <div key={idx} className="px-3 py-2 border border-rose-500/40 bg-rose-500/12 text-rose-400 flex justify-between font-mono">
-                  <span>
-                    ◆ {v.badge_holder} ({v.department || '未知部门'})
-                  </span>
-                  <span>{v.reason}</span>
-                </div>
-              ))}
-              {canWrite && (
-                <button
-                  onClick={async () => {
-                    const roomId = newLoc || locData?.rooms[0]?.id || ''
-                    if (!roomId) return
-                    await api.createRectification({
-                      location_id: roomId,
-                      title: `门禁权限未及时回收（${auditRes.violations.length} 人）`,
-                      description: auditRes.violations.map((v) => `${v.badge_holder}(${v.department})`).join('、'),
-                      impact_scope: '弱电间物理门禁安全',
-                      risk_level: 'high',
-                      owner_name: '行政/安防负责人',
-                      due_date: new Date(Date.now() + 3 * 86400_000).toISOString().slice(0, 10),
-                      verify_criteria: '删除异常人员门禁卡权限并导出新名单复核',
-                    })
-                    void qc.invalidateQueries({ queryKey: ['gov-rectifications'] })
-                    onOpenRectifications()
-                  }}
-                  className="sw-btn border-rose-500/45 text-rose-400"
-                >
-                  生成门禁清理整改单 →
-                </button>
-              )}
-            </div>
-          )}
-        </div>
+        <DoorAccessAuditPanel
+          canWrite={canWrite}
+          targetRoomId={newLoc || locData?.rooms[0]?.id || ""}
+          onOpenRectifications={onOpenRectifications}
+        />
       )}
 
       {/* Inspection Tasks List */}
       <div className="dcim-card p-5 divide-y text-xs" style={{ borderColor: 'var(--border)' }}>
-        {(listData?.items ?? []).map((ins) => (
-          <div key={ins.id} className="py-3.5 flex flex-wrap items-center justify-between gap-3" style={{ borderColor: 'var(--border)' }}>
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="font-mono" style={{ color: 'var(--text-2)' }}>{ins.code}</span>
-                <span className="font-semibold text-sm">{ins.location_name}</span>
-                <StatusBadge status={ins.status === 'completed' ? 'online' : 'warning'} label={ins.status === 'completed' ? '已完成' : '进行中'} />
-                {ins.score_pct !== undefined && <span className="font-mono text-emerald-500">{ins.score_pct.toFixed(1)}%</span>}
+        {(listData?.items ?? []).map((ins) => {
+          const insDraftCnt = offlineDrafts.filter((d) => d.inspectionId === ins.id).length
+          const insPhotoCnt = offlinePhotos.filter((p) => p.inspectionId === ins.id).length
+          return (
+            <div key={ins.id} className="py-3.5 flex flex-wrap items-center justify-between gap-3" style={{ borderColor: 'var(--border)' }}>
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-mono" style={{ color: 'var(--text-2)' }}>{ins.code}</span>
+                  <span className="font-semibold text-sm">{ins.location_name}</span>
+                  <StatusBadge status={ins.status === 'completed' ? 'online' : 'warning'} label={ins.status === 'completed' ? '已完成' : '进行中'} />
+                  {ins.score_pct !== undefined && <span className="font-mono text-emerald-500">{ins.score_pct.toFixed(1)}%</span>}
+                  {(insDraftCnt > 0 || insPhotoCnt > 0) && (
+                    <span className="px-1.5 py-0.5 border border-amber-500/40 bg-amber-500/12 text-amber-400 font-mono text-[10px]">
+                      待同步 {insDraftCnt} 草稿 / {insPhotoCnt} 照
+                    </span>
+                  )}
+                </div>
+                <div className="font-mono text-[11px]" style={{ color: 'var(--text-3)' }}>
+                  模板: {ins.template_name} · 日期: {ins.scheduled_date} · 通过 {ins.pass_count ?? 0} / 不通过 {ins.fail_count ?? 0} / 共 {ins.total_count ?? 0}
+                </div>
               </div>
-              <div className="font-mono text-[11px]" style={{ color: 'var(--text-3)' }}>
-                模板: {ins.template_name} · 日期: {ins.scheduled_date} · 通过 {ins.pass_count ?? 0} / 不通过 {ins.fail_count ?? 0} / 共 {ins.total_count ?? 0}
-              </div>
+              <button onClick={() => onSelectInspection(ins.id, true)} className="sw-btn">
+                <Smartphone size={14} />
+                <span>{ins.status === 'completed' ? '查看明细' : '现场打卡'}</span>
+              </button>
             </div>
-            <button onClick={() => onSelectInspection(ins.id, true)} className="sw-btn">
-              <Smartphone size={14} />
-              <span>{ins.status === 'completed' ? '查看明细' : '现场打卡'}</span>
-            </button>
-          </div>
-        ))}
+          )
+        })}
       </div>
     </div>
   )

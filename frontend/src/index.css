@@ -276,3 +276,26 @@ table tbody > tr:hover {
   padding: 10px 14px;
   vertical-align: middle;
 }
+
+/* Crisp A4 print styling for read-only governance snapshots & printable views */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+  html,
+  body,
+  #root {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .dcim-card,
+  .dcim-subcard {
+    background: #ffffff !important;
+    border-color: #cbd5e1 !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+  }
+}

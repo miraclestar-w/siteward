@@ -29,6 +29,7 @@ import { useLiveWS } from './api/useLiveWS'
 import { useUrlRouter, type RoutePage } from './app/router'
 import type { AuthUser, Location } from './api/types'
 import { CommandPalette } from './components/command/CommandPalette'
+import { ErrorBoundary } from './components/ui/ErrorBoundary'
 import { SiteWardLogo } from './components/ui/SiteWardLogo'
 
 // Lazy-loaded pages keep entry bundle lightweight (~90KB gzip)
@@ -37,6 +38,9 @@ const WelcomePortalPage = lazy(() =>
 )
 const GovernanceOverviewPage = lazy(() =>
   import('./pages/GovernanceOverviewPage').then((m) => ({ default: m.GovernanceOverviewPage })),
+)
+const SnapshotViewPage = lazy(() =>
+  import('./pages/SnapshotViewPage').then((m) => ({ default: m.SnapshotViewPage })),
 )
 const LedgerPage = lazy(() => import('./pages/LedgerPage').then((m) => ({ default: m.LedgerPage })))
 const ChecklistsPage = lazy(() => import('./pages/ChecklistsPage').then((m) => ({ default: m.ChecklistsPage })))
@@ -60,6 +64,7 @@ interface NavItem {
   key: RoutePage
   label: string
   icon: typeof ShieldAlert
+  requiresTelemetry?: boolean
 }
 
 interface NavGroup {
@@ -68,13 +73,15 @@ interface NavGroup {
   items: NavItem[]
 }
 
+const TELEMETRY_ONLY_PAGES: ReadonlySet<RoutePage> = new Set(['monitoring', 'alarms', 'system'])
+
 const MENU_GROUPS: NavGroup[] = [
   {
     id: 'overview',
     title: '总览',
     items: [
       { key: 'governance', label: '风险总览', icon: ShieldAlert },
-      { key: 'monitoring', label: '监控总览', icon: LayoutDashboard },
+      { key: 'monitoring', label: '监控总览', icon: LayoutDashboard, requiresTelemetry: true },
     ],
   },
   {
@@ -101,8 +108,8 @@ const MENU_GROUPS: NavGroup[] = [
     id: 'ops',
     title: '运维',
     items: [
-      { key: 'alarms', label: '告警', icon: Activity },
-      { key: 'system', label: '节点与采集', icon: ShieldCheck },
+      { key: 'alarms', label: '告警', icon: Activity, requiresTelemetry: true },
+      { key: 'system', label: '节点与采集', icon: ShieldCheck, requiresTelemetry: true },
       { key: 'settings', label: '系统设置', icon: Settings },
     ],
   },
@@ -179,8 +186,13 @@ export function App() {
   })
   const [treeOpen, setTreeOpen] = useState(true)
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false)
+  const [allowArchivedTelemetryView, setAllowArchivedTelemetryView] = useState(false)
   const [roomsExpanded, setRoomsExpanded] = useState(false)
   const [inspectorInitialTab, setInspectorInitialTab] = useState<'ports' | 'overview' | undefined>(undefined)
+
+  useEffect(() => {
+    setAllowArchivedTelemetryView(false)
+  }, [state.page])
   const [expandedLocIds, setExpandedLocIds] = useState<Set<string>>(() => new Set())
   const treeInitedRef = useRef(false)
   const [cmdOpen, setCmdOpen] = useState(false)
@@ -253,6 +265,30 @@ export function App() {
   // Only open live WS when authenticated & telemetry plugin is enabled
   useLiveWS(isAuthenticated && telemetryEnabled, state.page === 'room' ? state.roomId : undefined)
 
+  // TV Kiosk Esc exit shortcut
+  useEffect(() => {
+    if (!state.kiosk) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') navigate({ kiosk: false, playlistSec: 0 }, true)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [state.kiosk, navigate])
+
+  // Grafana-style Playlist rotation across governance views when playlistSec > 0
+  useEffect(() => {
+    if (!isAuthenticated || state.playlistSec <= 0) return
+    const seq: RoutePage[] = telemetryEnabled
+      ? ['governance', 'rectifications', 'incidents', 'monitoring']
+      : ['governance', 'rectifications', 'incidents']
+    const timer = setInterval(() => {
+      const idx = seq.indexOf(state.page)
+      const nextPage = seq[(idx + 1 + seq.length) % seq.length]
+      navigate({ page: nextPage, inspectionId: '' }, true)
+    }, state.playlistSec * 1000)
+    return () => clearInterval(timer)
+  }, [isAuthenticated, state.playlistSec, state.page, telemetryEnabled, navigate])
+
   const { data: govOv } = useQuery({
     queryKey: ['gov-overview'],
     queryFn: api.govOverview,
@@ -319,6 +355,23 @@ export function App() {
     await api.logout()
     qc.clear()
     await refetchSession()
+  }
+
+  if (state.page === 'snapshot' && state.snapshotToken) {
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen flex items-center justify-center text-xs font-mono" style={{ color: 'var(--text-3)' }}>
+            加载只读治理快照...
+          </div>
+        }
+      >
+        <SnapshotViewPage
+          token={state.snapshotToken}
+          onBackHome={() => navigate({ page: 'governance', snapshotToken: '', kiosk: false, playlistSec: 0 })}
+        />
+      </Suspense>
+    )
   }
 
   if (state.page === 'welcome') {
@@ -419,7 +472,7 @@ export function App() {
   const canWrite = user.role === 'admin' || user.role === 'reviewer' || user.role === 'site_owner'
   const canApprove = user.role === 'admin' || user.role === 'reviewer'
   const overdueCnt = govOv?.overdue_rectifications ?? 0
-  const visibleGroups =
+  const baseGroups =
     user.role === 'vendor'
       ? MENU_GROUPS.filter((g) => g.id === 'workflow' || g.id === 'ops')
           .map((g) => ({
@@ -430,6 +483,14 @@ export function App() {
           }))
           .filter((g) => g.items.length > 0)
       : MENU_GROUPS
+  // Pure governance mode (ENABLE_TELEMETRY=false) converges sidebar by hiding optional real-time telemetry menus
+  const visibleGroups = baseGroups
+    .map((g) => ({
+      ...g,
+      items: g.items.filter((i) => telemetryEnabled || !i.requiresTelemetry),
+    }))
+    .filter((g) => g.items.length > 0)
+  const isGatedTelemetryPage = !telemetryEnabled && TELEMETRY_ONLY_PAGES.has(state.page) && !allowArchivedTelemetryView
   const currentNav = ALL_NAV_ITEMS.find((n) => n.key === state.page)
   const currentTitle =
     state.page === 'mobile_inspect' ? '现场飞检' : currentNav?.label || '风险总览'
@@ -525,6 +586,8 @@ export function App() {
   return (
     <div className="h-screen flex flex-col overflow-hidden w-full max-w-full">
       {/* 48px Global Topbar */}
+      {/* Top Bar (hidden in TV Kiosk mode) */}
+      {!state.kiosk && (
       <header
         className="h-12 border-b px-3 sm:px-4 flex items-center justify-between gap-2 sm:gap-3 shrink-0 sticky top-0 z-30 backdrop-blur-md w-full min-w-0"
         style={{ background: 'var(--rail)', borderColor: 'var(--border)' }}
@@ -642,6 +705,22 @@ export function App() {
           </div>
         </div>
       </header>
+      )}
+
+      {/* Kiosk Floating Minimal Exit Pill */}
+      {state.kiosk && (
+        <div className="fixed bottom-4 right-4 z-40 flex items-center gap-2 px-3 py-1.5 dcim-card text-[11px] font-mono opacity-75 hover:opacity-100 transition">
+          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+          <span>大屏模式{state.playlistSec > 0 ? ` · 轮播 ${state.playlistSec}s` : ''}</span>
+          <button
+            type="button"
+            onClick={() => navigate({ kiosk: false, playlistSec: 0 }, true)}
+            className="sw-btn-ghost py-0.5 px-2 text-[11px]"
+          >
+            退出 (Esc)
+          </button>
+        </div>
+      )}
 
       {/* Mobile Slide-Over Navigation Drawer */}
       {mobileDrawerOpen && state.page !== 'mobile_inspect' && (
@@ -671,6 +750,17 @@ export function App() {
             </div>
             <div className="flex-1 overflow-y-auto px-3 py-3.5 space-y-4">
               {renderNavGroups(true, true)}
+              {!telemetryEnabled && (
+                <button
+                  type="button"
+                  onClick={() => handleNavPick('settings')}
+                  className="w-full text-left px-2.5 py-2 border text-[11px] font-mono cursor-pointer transition hover:opacity-90"
+                  style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-3)' }}
+                >
+                  <div className="text-emerald-400 font-semibold">纯治理轻量模式</div>
+                  <div className="mt-0.5 text-[10px]">已隐藏监控/告警/采集节点入口</div>
+                </button>
+              )}
             </div>
             <div className="p-3 border-t space-y-2 text-xs shrink-0" style={{ borderColor: 'var(--border)' }}>
               <div className="flex items-center justify-between gap-2">
@@ -713,36 +803,60 @@ export function App() {
 
       {/* Main Body */}
       <div className="flex-1 flex min-h-0 min-w-0">
-        {state.page !== 'mobile_inspect' && (
+        {state.page !== 'mobile_inspect' && !state.kiosk && (
           <aside
             className={`hidden md:flex ${
               treeOpen ? 'w-56 px-2.5' : 'w-14 px-1.5 items-center'
             } shrink-0 border-r py-3.5 flex-col gap-4 transition-all duration-150 overflow-y-auto`}
             style={{ background: 'var(--rail)', borderColor: 'var(--border)' }}
           >
-            {renderNavGroups(treeOpen, false)}
+            <div className="flex-1 flex flex-col gap-4 w-full">{renderNavGroups(treeOpen, false)}</div>
+            {treeOpen && !telemetryEnabled && (
+              <button
+                type="button"
+                onClick={() => handleNavPick('settings')}
+                title="点击查看运行模式与系统配置"
+                className="w-full text-left px-2.5 py-2 border text-[11px] font-mono cursor-pointer transition hover:border-[#4a4c52]"
+                style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-3)' }}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-emerald-400 font-semibold">纯治理模式</span>
+                  <span className="text-[10px]">轻量</span>
+                </div>
+                <div className="mt-0.5 text-[10px] truncate">已收敛实时采集菜单</div>
+              </button>
+            )}
           </aside>
         )}
 
         {/* Primary View Area (min-w-0 prevents wide tables/charts from blowing out mobile viewport) */}
         <main key={state.page} className="flex-1 min-w-0 px-3 py-3.5 sm:p-6 max-w-[1440px] w-full mx-auto overflow-y-auto overflow-x-hidden page-enter">
-          <Suspense
-            fallback={
-              <div className="dcim-card p-8 text-center text-xs font-mono" style={{ color: 'var(--text-3)' }}>
-                加载模块中...
-              </div>
-            }
-          >
+          <ErrorBoundary resetKey={`${state.page}:${state.roomId}:${state.inspectionId}`}>
+            <Suspense
+              fallback={
+                <div className="dcim-card p-8 text-center text-xs font-mono" style={{ color: 'var(--text-3)' }}>
+                  加载模块中...
+                </div>
+              }
+            >
             {state.page === 'governance' && (
               <GovernanceOverviewPage
                 canWrite={canWrite}
                 refreshSec={refreshSec}
+                telemetryEnabled={telemetryEnabled}
+                cityFilter={state.city}
+                riskFilter={state.riskFilter}
+                windowDays={state.windowDays}
+                kiosk={state.kiosk}
+                playlistSec={state.playlistSec}
+                onChangeFilters={(patch) => navigate(patch, true)}
                 onOpenRoom={(rid) => navigate({ page: 'room', roomId: rid, rackId: '' })}
                 onOpenDevice={(did) => navigate({ deviceId: did, portId: '' })}
                 onStartMobileInspect={(insId) => navigate({ page: 'mobile_inspect', inspectionId: insId })}
                 onOpenRectifications={() => navigate({ page: 'rectifications' })}
                 onOpenMonitoring={() => navigate({ page: 'monitoring' })}
                 onOpenSettings={() => navigate({ page: 'settings' })}
+                onOpenSnapshot={(tok) => navigate({ page: 'snapshot', snapshotToken: tok })}
               />
             )}
             {state.page === 'ledger' && (
@@ -774,7 +888,47 @@ export function App() {
             {state.page === 'wiki' && (
               <WikiPage canWrite={canWrite} canApprove={canApprove} isAdmin={user.role === 'admin'} />
             )}
-            {state.page === 'monitoring' && (
+            {isGatedTelemetryPage && (
+              <div className="dcim-card p-6 max-w-2xl mx-auto space-y-4">
+                <div className="space-y-1.5">
+                  <div className="inline-flex items-center gap-1.5 px-2 py-0.5 border border-emerald-500/35 bg-emerald-500/12 text-emerald-400 font-mono text-[11px]">
+                    纯治理轻量模式（ENABLE_TELEMETRY=false）
+                  </div>
+                  <h2 className="text-base font-semibold">实时采集插件未启用，「{currentTitle}」已自动收敛</h2>
+                  <p className="text-xs leading-relaxed" style={{ color: 'var(--text-2)' }}>
+                    当前实例聚焦多职场飞检、整改闭环、资产台账、故障复盘与知识库治理，未开启 SNMP/Ping 实时轮询。
+                    钉钉机器人通知、运维静默期等治理能力已内置在「系统设置」中；如需恢复完整监控总览、实时告警与节点采集，请在服务端配置
+                    <code className="mx-1 px-1.5 py-0.5 dcim-subcard font-mono">ENABLE_TELEMETRY=true</code>
+                    并重启服务。
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => navigate({ page: 'governance', inspectionId: '' })}
+                    className="sw-btn"
+                  >
+                    返回风险总览
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate({ page: 'settings', inspectionId: '' })}
+                    className="sw-btn-ghost"
+                  >
+                    前往系统设置
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAllowArchivedTelemetryView(true)}
+                    className="text-xs font-mono cursor-pointer hover:underline ml-auto"
+                    style={{ color: 'var(--text-3)' }}
+                  >
+                    仍要查看历史归档页面 →
+                  </button>
+                </div>
+              </div>
+            )}
+            {!isGatedTelemetryPage && state.page === 'monitoring' && (
               <DashboardPage
                 isDark={isDark}
                 telemetryEnabled={telemetryEnabled}
@@ -803,11 +957,13 @@ export function App() {
                 }}
               />
             )}
-            {state.page === 'alarms' && (
+            {!isGatedTelemetryPage && state.page === 'alarms' && (
               <EventsPage canEdit={canWrite} onOpenDevice={(did) => navigate({ deviceId: did, portId: '' })} />
             )}
             {state.page === 'catalog' && <CatalogPage isAdmin={user.role === 'admin'} />}
-            {state.page === 'system' && <ClusterPage isAdmin={user.role === 'admin'} simulatorEnabled={simulatorEnabled} />}
+            {!isGatedTelemetryPage && state.page === 'system' && (
+              <ClusterPage isAdmin={user.role === 'admin'} simulatorEnabled={simulatorEnabled} />
+            )}
             {state.page === 'settings' && (
               <SettingsPage
                 user={user}
@@ -821,31 +977,34 @@ export function App() {
               />
             )}
           </Suspense>
+          </ErrorBoundary>
         </main>
       </div>
 
       {/* Global Right-Hand Device Inspector Drawer */}
       {state.deviceId && (
-        <Suspense fallback={null}>
-          <DeviceInspectorDrawer
-            deviceId={state.deviceId}
-            selectedPortId={state.portId}
-            initialTab={inspectorInitialTab}
-            isDark={isDark}
-            canEdit={canWrite}
-            telemetryEnabled={telemetryEnabled}
-            onSelectDevice={(did, pid) => {
-              setInspectorInitialTab(undefined)
-              navigate({ deviceId: did, portId: pid || '' })
-            }}
-            onSelectPort={(pid) => navigate({ portId: pid }, true)}
-            onClose={() => {
-              setInspectorInitialTab(undefined)
-              navigate({ deviceId: '', portId: '' })
-            }}
-            onLocateRoom={(rid, rkId) => navigate({ page: 'room', roomId: rid, rackId: rkId || '' })}
-          />
-        </Suspense>
+        <ErrorBoundary resetKey={state.deviceId} title="设备检查抽屉加载异常">
+          <Suspense fallback={null}>
+            <DeviceInspectorDrawer
+              deviceId={state.deviceId}
+              selectedPortId={state.portId}
+              initialTab={inspectorInitialTab}
+              isDark={isDark}
+              canEdit={canWrite}
+              telemetryEnabled={telemetryEnabled}
+              onSelectDevice={(did, pid) => {
+                setInspectorInitialTab(undefined)
+                navigate({ deviceId: did, portId: pid || '' })
+              }}
+              onSelectPort={(pid) => navigate({ portId: pid }, true)}
+              onClose={() => {
+                setInspectorInitialTab(undefined)
+                navigate({ deviceId: '', portId: '' })
+              }}
+              onLocateRoom={(rid, rkId) => navigate({ page: 'room', roomId: rid, rackId: rkId || '' })}
+            />
+          </Suspense>
+        </ErrorBoundary>
       )}
 
       {/* Global ⌘K Command Palette */}

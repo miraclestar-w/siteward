@@ -4,6 +4,7 @@ import { ArrowRight, Check, ChevronLeft, ChevronRight, Copy, Layers, MapPin, Net
 import { api, formatBps } from '../../api/client'
 import type { InterfaceItem, JSONMap } from '../../api/types'
 import { DeviceCategoryIcon, categoryMeta } from '../rack/DeviceCategoryIcon'
+import { DeviceConfigTab, DeviceEventsTab } from './DeviceInspectorAuxTabs'
 import { InteractiveSwitchFaceplate, isStackInterface } from './InteractiveSwitchFaceplate'
 import { EChartsAreaChart } from '../telemetry/EChartsAreaChart'
 import { StatusBadge } from '../ui/StatusBadge'
@@ -1335,7 +1336,7 @@ export function DeviceInspectorDrawer({
                               <div className={`px-2.5 py-2 border text-[11px] font-mono flex items-center justify-between gap-2 ${
                                 isStackInterface(activeIf) ? 'border-violet-500/40 bg-violet-500/10' : 'border-sky-500/35 bg-sky-500/10'
                               }`}>
-                                <span className="truncate text-slate-200">{activeIf.name.replace(/.*[/\-]/, '')}</span>
+                                <span className="truncate text-slate-200">{activeIf.name.replace(/.*[/-]/, '')}</span>
                                 <span className={`${isStackInterface(activeIf) ? 'text-violet-300' : 'text-sky-400'} shrink-0`}>
                                   ◀━━ {activeIf.speed_mbps >= 1000 ? `${activeIf.speed_mbps / 1000}G` : `${activeIf.speed_mbps}M`} ━━▶
                                 </span>
@@ -1378,143 +1379,42 @@ export function DeviceInspectorDrawer({
           )}
 
           {tab === 'events' && (
-            <div className="space-y-2.5 text-xs">
-              {events.length === 0 ? (
-                <div className="dcim-subcard p-5 text-center" style={{ color: 'var(--text-3)' }}>
-                  近期无异常波动或告警事件。
-                </div>
-              ) : (
-                events.map((ev) => (
-                  <div key={ev.id} className="dcim-subcard p-3 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <StatusBadge
-                          status={ev.resolved_at ? 'online' : ev.severity === 'critical' ? 'critical' : 'warning'}
-                          label={ev.event_type}
-                        />
-                        {ev.if_name && <span className="font-mono text-[11px]" style={{ color: 'var(--text-3)' }}>{ev.if_name}</span>}
-                      </div>
-                      <span className="font-mono text-[11px]" style={{ color: 'var(--text-3)' }}>
-                        {new Date(ev.occurred_at).toLocaleString()}
-                      </span>
-                    </div>
-                    <div>{ev.summary}</div>
-                    {canEdit && !ev.resolved_at && (
-                      <div className="flex items-center justify-end gap-2 pt-1">
-                        {!ev.acked_by && (
-                          <button onClick={() => ackEvMut.mutate(ev.id)} className="sw-btn-ghost py-1 px-2">
-                            确认告警
-                          </button>
-                        )}
-                        <button onClick={() => resolveEvMut.mutate(ev.id)} className="sw-btn py-1 px-2">
-                          标为已恢复
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
+            <DeviceEventsTab
+              events={events}
+              canEdit={canEdit}
+              onAck={(id) => ackEvMut.mutate(id)}
+              onResolve={(id) => resolveEvMut.mutate(id)}
+            />
           )}
 
           {tab === 'config' && (
-            <div className="space-y-3 text-xs">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1">
-                  <button
-                    onClick={() => setCfgSubTab('diff')}
-                    className={`sw-tab py-1 px-2.5 ${cfgSubTab === 'diff' ? 'sw-tab-active' : ''}`}
-                  >
-                    配置版本对比
-                  </button>
-                  {canEdit && (
-                    <button
-                      onClick={() => setCfgSubTab('telegraf')}
-                      className={`sw-tab py-1 px-2.5 ${cfgSubTab === 'telegraf' ? 'sw-tab-active' : ''}`}
-                    >
-                      采集模板
-                    </button>
-                  )}
-                </div>
-                <div className="flex items-center gap-1.5">
-                  {canEdit && dev?.mgmt_ip && (
-                    <button
-                      disabled={collectBusy}
-                      onClick={async () => {
-                        setCollectBusy(true)
-                        setCollectMsg('')
-                        try {
-                          const res = await api.collectDeviceConfig(deviceId)
-                          setCollectMsg(res.changed ? '已采集并保存新版本快照' : '配置无变更（仅核对校验和）')
-                          void qc.invalidateQueries({ queryKey: ['device-view', deviceId] })
-                        } catch (err) {
-                          setCollectMsg(err instanceof Error ? err.message : 'SSH 只读采集失败')
-                        } finally {
-                          setCollectBusy(false)
-                        }
-                      }}
-                      className="sw-btn-ghost py-1 px-2"
-                    >
-                      {collectBusy ? '采集中...' : 'SSH 只读抓配置'}
-                    </button>
-                  )}
-                  {cfgSubTab === 'telegraf' && telegrafData?.telegraf_toml && (
-                    <button
-                      onClick={() => copyText('toml', telegrafData.telegraf_toml)}
-                      className="sw-btn-ghost py-1 px-2 inline-flex items-center gap-1"
-                    >
-                      {copiedKey === 'toml' ? <Check size={11} className="text-emerald-400" /> : <Copy size={11} />}
-                      <span>复制配置</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-              {collectMsg && (
-                <div className="dcim-subcard px-3 py-1.5 font-mono text-[11px]" style={{ color: 'var(--text-2)' }}>
-                  {collectMsg}
-                </div>
-              )}
-
-              {cfgSubTab === 'diff' && (
-                latestCfg ? (
-                  <>
-                    <div className="flex items-center justify-between font-mono text-[11px]" style={{ color: 'var(--text-2)' }}>
-                      <span>
-                        {prevCfg ? `${prevCfg.version_ref} → ` : ''}
-                        {latestCfg.version_ref}
-                      </span>
-                      <span className="text-amber-500">只读审计快照</span>
-                    </div>
-                    <pre className="dcim-subcard p-3.5 text-[11px] font-mono leading-relaxed overflow-x-auto m-0">
-                      {diffLines.map((l, idx) => (
-                        <div
-                          key={idx}
-                          className={
-                            l.sign === '+'
-                              ? 'bg-emerald-500/12 text-emerald-400 px-1'
-                              : l.sign === '-'
-                                ? 'bg-rose-500/12 text-rose-400 px-1'
-                                : ''
-                          }
-                        >
-                          {l.sign} {l.text}
-                        </div>
-                      ))}
-                    </pre>
-                  </>
-                ) : (
-                  <div className="dcim-subcard p-5 text-center" style={{ color: 'var(--text-3)' }}>
-                    暂无配置备份快照（选择核心/汇聚交换机可查看真实配置变更 Diff）。
-                  </div>
-                )
-              )}
-
-              {cfgSubTab === 'telegraf' && (
-                <pre className="dcim-subcard p-3.5 text-[11px] font-mono leading-relaxed overflow-x-auto m-0">
-                  {telegrafData?.telegraf_toml ?? '# 编译采集模板中...'}
-                </pre>
-              )}
-            </div>
+            <DeviceConfigTab
+              canEdit={canEdit}
+              hasMgmtIp={Boolean(dev?.mgmt_ip)}
+              cfgSubTab={cfgSubTab}
+              collectBusy={collectBusy}
+              collectMsg={collectMsg}
+              copiedKey={copiedKey}
+              latestCfg={latestCfg}
+              prevCfg={prevCfg}
+              diffLines={diffLines}
+              telegrafToml={telegrafData?.telegraf_toml}
+              onChangeSubTab={setCfgSubTab}
+              onCollectConfig={async () => {
+                setCollectBusy(true)
+                setCollectMsg('')
+                try {
+                  const res = await api.collectDeviceConfig(deviceId)
+                  setCollectMsg(res.changed ? '已采集并保存新版本快照' : '配置无变更（仅核对校验和）')
+                  void qc.invalidateQueries({ queryKey: ['device-view', deviceId] })
+                } catch (err) {
+                  setCollectMsg(err instanceof Error ? err.message : 'SSH 只读采集失败')
+                } finally {
+                  setCollectBusy(false)
+                }
+              }}
+              onCopyText={copyText}
+            />
           )}
         </div>
       </div>

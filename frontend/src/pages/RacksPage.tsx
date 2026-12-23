@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, ChevronRight, Layers, PencilRuler, Plus, SlidersHorizontal } from 'lucide-react'
 import { api } from '../api/client'
@@ -148,9 +148,9 @@ export function RacksPage({
   const [dvAsset, setDvAsset] = useState('')
   const [dvIP, setDvIP] = useState('')
 
-  const racks = roomView?.racks ?? []
+  const racks = useMemo(() => roomView?.racks ?? [], [roomView?.racks])
   const sensors = roomView?.sensors ?? []
-  const unracked = roomView?.unracked ?? []
+  const unracked = useMemo(() => roomView?.unracked ?? [], [roomView?.unracked])
   const powerFeeds = roomView?.power_feeds ?? []
   const tempByDev = roomView?.temp_by_dev ?? {}
   const leakByDev = roomView?.leak_by_dev ?? {}

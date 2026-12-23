@@ -19,6 +19,7 @@ import {
   Wifi,
 } from 'lucide-react'
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function categoryMeta(category?: string): {
   label: string
   color: string

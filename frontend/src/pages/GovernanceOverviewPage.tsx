@@ -1,43 +1,119 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity, ArrowRight, CalendarCheck, RefreshCw, Settings2, X } from 'lucide-react'
+import {
+  Activity,
+  ArrowRight,
+  CalendarCheck,
+  Camera,
+  Maximize2,
+  Minimize2,
+  Play,
+  RefreshCw,
+  Settings2,
+  ShieldAlert,
+  Sparkles,
+  Square,
+} from 'lucide-react'
 import { api } from '../api/client'
+import type { GovernanceAnnotation, GovernanceSnapshot } from '../api/types'
+import type { RiskFilterMode } from '../app/router'
+import {
+  GovernancePlanModal,
+  GovernancePulseModal,
+  GovernanceSnapshotModal,
+  type PulseModalPayload,
+} from '../components/governance/GovernanceOverviewModals'
 import { StatusBadge } from '../components/ui/StatusBadge'
-import { HorizontalBarChart } from '../components/telemetry/GovernanceCharts'
+import {
+  ComplianceThresholdGauge,
+  DonutBreakdownChart,
+  GovernanceTrendAnnotatedChart,
+  HorizontalBarChart,
+  StatSparklineCard,
+} from '../components/telemetry/GovernanceCharts'
 
 interface Props {
   canWrite: boolean
   refreshSec: number
+  telemetryEnabled: boolean
+  cityFilter: string
+  riskFilter: RiskFilterMode
+  windowDays: number
+  kiosk: boolean
+  playlistSec: number
+  onChangeFilters: (patch: {
+    city?: string
+    riskFilter?: RiskFilterMode
+    windowDays?: number
+    kiosk?: boolean
+    playlistSec?: number
+  }) => void
   onOpenRoom: (roomId: string) => void
   onOpenDevice: (deviceId: string) => void
   onStartMobileInspect: (inspectionId: string) => void
   onOpenRectifications: () => void
   onOpenMonitoring: () => void
   onOpenSettings: () => void
+  onOpenSnapshot: (token: string) => void
 }
+
+const WINDOW_OPTIONS = [
+  { days: 7, label: '近 7 天' },
+  { days: 30, label: '近 30 天' },
+  { days: 90, label: '近 90 天' },
+  { days: 180, label: '近 180 天' },
+]
+
+const ANN_TOGGLES: Array<{ key: GovernanceAnnotation['category']; label: string; dot: string }> = [
+  { key: 'inspection', label: '专项飞检', dot: '#38bdf8' },
+  { key: 'rectification', label: '整改闭环', dot: '#10b981' },
+  { key: 'incident', label: '故障事件', dot: '#f43f5e' },
+  { key: 'maintenance', label: '维护静默', dot: '#a855f7' },
+]
 
 export function GovernanceOverviewPage({
   canWrite,
   refreshSec,
+  telemetryEnabled,
+  cityFilter,
+  riskFilter,
+  windowDays,
+  kiosk,
+  playlistSec,
+  onChangeFilters,
   onOpenRoom,
   onOpenDevice,
   onStartMobileInspect,
   onOpenRectifications,
   onOpenMonitoring,
   onOpenSettings,
+  onOpenSnapshot,
 }: Props) {
   const qc = useQueryClient()
   const [showAllWorkplaces, setShowAllWorkplaces] = useState(false)
-  const [cityFilter, setCityFilter] = useState('all')
-  const [riskFilter, setRiskFilter] = useState<'all' | 'priority'>('all')
   const [tickerIdx, setTickerIdx] = useState(0)
   const [showPlanModal, setShowPlanModal] = useState(false)
-  const [pulseModal, setPulseModal] = useState<{ title: string; badge: string; detail: string; locationId?: string; deviceId?: string } | null>(null)
+  const [showSnapshotModal, setShowSnapshotModal] = useState(false)
+  const [snapshotTitle, setSnapshotTitle] = useState('')
+  const [snapshotExpireDays, setSnapshotExpireDays] = useState(30)
+  const [copiedId, setCopiedId] = useState('')
+  const [enabledAnns, setEnabledAnns] = useState<Record<string, boolean>>({
+    inspection: true,
+    rectification: true,
+    incident: true,
+    maintenance: true,
+  })
+  const [pulseModal, setPulseModal] = useState<PulseModalPayload | null>(null)
   const refetchMs = refreshSec > 0 ? refreshSec * 1000 : false
 
   const { data: ov, isLoading, dataUpdatedAt, refetch: refetchOv } = useQuery({
     queryKey: ['gov-overview'],
     queryFn: api.govOverview,
+    refetchInterval: refetchMs,
+  })
+  const { data: analytics, refetch: refetchAnalytics } = useQuery({
+    queryKey: ['gov-analytics', cityFilter, windowDays],
+    queryFn: () => api.governanceAnalytics({ city: cityFilter, days: windowDays }),
     refetchInterval: refetchMs,
   })
   const { data: checklistsData } = useQuery({
@@ -63,8 +139,13 @@ export function GovernanceOverviewPage({
     queryKey: ['gov-plans'],
     queryFn: api.inspectionPlans,
   })
+  const { data: snapshotsData } = useQuery({
+    queryKey: ['gov-snapshots'],
+    queryFn: api.governanceSnapshots,
+    enabled: showSnapshotModal,
+  })
 
-  // Dynamic Rotating Live Card Strip (restored per user request)
+  // Dynamic Rotating Live Card Strip
   const pulseItems = useMemo(() => {
     const out: { id: string; badge: string; isCrit: boolean; title: string; meta: string; locationId?: string; deviceId?: string }[] = []
     if (ov) {
@@ -142,11 +223,32 @@ export function GovernanceOverviewPage({
     },
   })
 
+  const createSnapMut = useMutation({
+    mutationFn: () =>
+      api.createGovernanceSnapshot({
+        title: snapshotTitle.trim() || `${cityFilter === 'all' ? '全国' : cityFilter}弱电间治理快照 (${new Date().toISOString().slice(0, 10)})`,
+        city: cityFilter === 'all' ? '' : cityFilter,
+        window_days: windowDays,
+        expire_days: snapshotExpireDays,
+      }),
+    onSuccess: () => {
+      setSnapshotTitle('')
+      void qc.invalidateQueries({ queryKey: ['gov-snapshots'] })
+    },
+  })
+
+  const deleteSnapMut = useMutation({
+    mutationFn: (id: string) => api.deleteGovernanceSnapshot(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['gov-snapshots'] })
+    },
+  })
+
   if (isLoading || !ov) {
     return (
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
         {[1, 2, 3, 4].map((n) => (
-          <div key={n} className="dcim-card p-5 h-28 animate-pulse" />
+          <div key={n} className="dcim-card p-5 h-32 animate-pulse" />
         ))}
       </div>
     )
@@ -170,8 +272,11 @@ export function GovernanceOverviewPage({
     detail: `逾期 ${w.overdue_count} · 90天故障 ${w.incidents_90d} · ${w.has_dual_circuits ? '双线' : '单线'}`,
   }))
 
-  const dualCount = ov.workplaces.filter((w) => w.has_dual_circuits).length
-  const dualPct = ov.workplaces.length > 0 ? (dualCount / ov.workplaces.length) * 100 : 0
+  const dualCount = filteredWorkplaces.filter((w) => w.has_dual_circuits).length
+  const dualPct = filteredWorkplaces.length > 0 ? (dualCount / filteredWorkplaces.length) * 100 : 0
+  const highRiskCount = filteredWorkplaces.filter((w) => w.risk_tier === 'critical' || w.risk_tier === 'high').length
+  const openRectSum = filteredWorkplaces.reduce((acc, w) => acc + w.open_rectifications, 0)
+  const overdueSum = filteredWorkplaces.reduce((acc, w) => acc + w.overdue_count, 0)
   const currentPulse = pulseItems[tickerIdx % Math.max(1, pulseItems.length)]
   const latestPlan = plansData?.items?.[0]
 
@@ -183,10 +288,146 @@ export function GovernanceOverviewPage({
     detail: `${d.event_count} 次 · 最长 ${d.max_single_minutes} 分钟`,
   }))
 
+  const riskDist = analytics?.risk_distribution ?? {
+    critical: filteredWorkplaces.filter((w) => w.risk_tier === 'critical').length,
+    high: filteredWorkplaces.filter((w) => w.risk_tier === 'high').length,
+    medium: filteredWorkplaces.filter((w) => w.risk_tier === 'medium').length,
+    low: filteredWorkplaces.filter((w) => w.risk_tier === 'low').length,
+  }
+  const riskDonutSlices = [
+    { name: '极高危', value: riskDist.critical ?? 0, color: '#f43f5e' },
+    { name: '高风险', value: riskDist.high ?? 0, color: '#f59e0b' },
+    { name: '中风险', value: riskDist.medium ?? 0, color: '#38bdf8' },
+    { name: '健康', value: riskDist.low ?? 0, color: '#10b981' },
+  ]
+
+  const esc = analytics?.escalation_summary
+  const avgRiskLatest =
+    analytics?.risk_score_spark && analytics.risk_score_spark.length > 0
+      ? analytics.risk_score_spark[analytics.risk_score_spark.length - 1]
+      : filteredWorkplaces.length > 0
+        ? filteredWorkplaces.reduce((s, w) => s + w.risk_score, 0) / filteredWorkplaces.length
+        : 0
+
+  const copyShareUrl = (snap: GovernanceSnapshot) => {
+    const url = `${window.location.origin}/snapshot/${encodeURIComponent(snap.share_token)}`
+    void navigator.clipboard?.writeText(url)
+    setCopiedId(snap.id)
+    setTimeout(() => setCopiedId(''), 1800)
+  }
+
   return (
     <div className="space-y-5">
+      {/* Grafana-style Global Variable & Kiosk Control Bar */}
+      <div className="dcim-card px-3.5 py-2.5 sm:px-4 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2.5 text-xs">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <span className="inline-flex items-center gap-1.5 font-mono text-[11px] px-2 py-0.5 border border-sky-500/30 bg-sky-500/10 text-sky-400">
+            <Sparkles size={11} />
+            <span>治理变量</span>
+          </span>
+          {/* City Variable */}
+          <label className="inline-flex items-center gap-1.5 dcim-subcard px-2 py-1 text-[11px]">
+            <span className="font-mono" style={{ color: 'var(--text-3)' }}>city=</span>
+            <select
+              value={cityFilter}
+              onChange={(e) => onChangeFilters({ city: e.target.value })}
+              className="bg-transparent outline-none font-medium"
+              style={{ color: 'var(--text-1)' }}
+            >
+              <option value="all">全部城市</option>
+              {cities.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </label>
+          {/* Risk Variable */}
+          <button
+            type="button"
+            onClick={() => onChangeFilters({ riskFilter: riskFilter === 'all' ? 'priority' : 'all' })}
+            className={`sw-tab py-1 px-2 text-[11px] font-mono ${riskFilter === 'priority' ? 'sw-tab-active' : ''}`}
+          >
+            risk={riskFilter === 'priority' ? '高危/必检' : '全部'}
+          </button>
+          {/* Time Window Selector */}
+          <div className="inline-flex items-center border" style={{ borderColor: 'var(--border)' }}>
+            {WINDOW_OPTIONS.map((opt) => (
+              <button
+                key={opt.days}
+                type="button"
+                onClick={() => onChangeFilters({ windowDays: opt.days })}
+                className={`px-2 py-1 text-[11px] font-mono transition ${
+                  windowDays === opt.days ? 'bg-sky-500/20 text-sky-400 font-semibold' : 'hover:bg-white/5'
+                }`}
+                style={{ color: windowDays === opt.days ? undefined : 'var(--text-3)' }}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          {esc && (esc.l2_escalate_count > 0 || esc.l1_remind_count > 0 || esc.silenced_count > 0) && (
+            <button
+              type="button"
+              onClick={onOpenRectifications}
+              className="inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-mono border border-rose-500/35 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20"
+            >
+              <ShieldAlert size={12} />
+              <span>
+                L2升级 {esc.l2_escalate_count} · L1催办 {esc.l1_remind_count}
+                {esc.silenced_count > 0 ? ` · 静默 ${esc.silenced_count}` : ''}
+              </span>
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          {canWrite && (
+            <button
+              type="button"
+              onClick={() => setShowSnapshotModal(true)}
+              className="sw-btn-ghost py-1 px-2.5 inline-flex items-center gap-1"
+              title="固化当前视角为只读分享快照（给管理层/外部审计）"
+            >
+              <Camera size={12} />
+              <span>固化快照</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onChangeFilters({ playlistSec: playlistSec > 0 ? 0 : 25 })}
+            className={`py-1 px-2.5 inline-flex items-center gap-1 ${playlistSec > 0 ? 'sw-btn' : 'sw-btn-ghost'}`}
+            title="开启或关闭大屏视图自动轮播"
+          >
+            {playlistSec > 0 ? <Square size={11} /> : <Play size={11} />}
+            <span>{playlistSec > 0 ? `轮播 ${playlistSec}s` : '大屏轮播'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeFilters({ kiosk: !kiosk })}
+            className={`py-1 px-2.5 inline-flex items-center gap-1 ${kiosk ? 'sw-btn' : 'sw-btn-ghost'}`}
+            title="TV / NOC 全屏大屏模式（按 Esc 退出）"
+          >
+            {kiosk ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
+            <span>{kiosk ? '退出大屏' : '大屏模式'}</span>
+          </button>
+          <button
+            onClick={() => {
+              void refetchOv()
+              void refetchAnalytics()
+              void refetchEv()
+              void refetchIsp()
+            }}
+            className="sw-btn-ghost py-1 px-2 inline-flex items-center gap-1"
+            title="立即刷新"
+          >
+            <RefreshCw size={12} />
+          </button>
+        </div>
+      </div>
+
       {/* Live Dynamic Status Card Strip & Rolling Pulse Ticker */}
-      <div className="dcim-card px-3.5 py-3 sm:px-4 sm:py-2.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 text-xs">
+      <div className="dcim-card px-3.5 py-2.5 sm:px-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 text-xs">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
           <span className="inline-flex items-center gap-1.5 font-mono shrink-0 text-emerald-400">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
@@ -222,7 +463,7 @@ export function GovernanceOverviewPage({
                 {currentPulse.title}
               </span>
               <span className="font-mono text-[10px] shrink-0 hidden md:inline" style={{ color: 'var(--text-3)' }}>
-                ({tickerIdx % pulseItems.length + 1}/{pulseItems.length})
+                ({(tickerIdx % pulseItems.length) + 1}/{pulseItems.length})
               </span>
             </button>
           ) : (
@@ -243,96 +484,152 @@ export function GovernanceOverviewPage({
               <span>{latestPlan ? `本月计划 (${latestPlan.code})` : '生成飞检计划'}</span>
             </button>
           )}
-          <button onClick={onOpenMonitoring} className="sw-btn-ghost py-1 px-2.5 inline-flex items-center gap-1">
-            <span>监控总览</span>
-            <ArrowRight size={12} />
-          </button>
-          <button
-            onClick={() => {
-              void refetchOv()
-              void refetchEv()
-              void refetchIsp()
-            }}
-            className="sw-btn-ghost py-1 px-2.5 inline-flex items-center gap-1"
-          >
-            <RefreshCw size={12} />
-            <span>刷新</span>
-          </button>
+          {telemetryEnabled && (
+            <button onClick={onOpenMonitoring} className="sw-btn-ghost py-1 px-2.5 inline-flex items-center gap-1">
+              <span>监控总览</span>
+              <ArrowRight size={12} />
+            </button>
+          )}
           <button onClick={onOpenSettings} className="sw-btn-ghost py-1 px-2.5 inline-flex items-center gap-1">
             <Settings2 size={12} />
-            <span>设置</span>
+            <span>策略与规则包</span>
           </button>
         </div>
       </div>
 
-      {/* Row 1: 4 Non-Overlapping Governance KPIs */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
-        <div className="dcim-card p-5">
-          <div className="text-xs font-medium" style={{ color: 'var(--text-2)' }}>
-            本月必检 / 高危职场
-          </div>
-          <div className="text-2xl font-semibold tabular-nums mt-1.5 text-rose-500">
-            {ov.high_risk_workplaces}
-            <span className="text-sm font-normal ml-1" style={{ color: 'var(--text-3)' }}>
-              / {ov.total_workplaces}
-            </span>
-          </div>
-          <div className="text-[11px] mt-1 font-mono" style={{ color: 'var(--text-3)' }}>
-            近 90 天累计故障 {ov.incidents_90d} 起
-          </div>
-        </div>
+      {/* Row 1: 4 Grafana-Style Stat + Sparkline Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <StatSparklineCard
+          label="高危 / 必检职场"
+          value={highRiskCount}
+          unit={`/ ${filteredWorkplaces.length}`}
+          subtitle={`平均风险分 ${avgRiskLatest.toFixed(1)} · 近 90 天故障 ${ov.incidents_90d} 起`}
+          sparkline={analytics?.risk_score_spark}
+          tone={highRiskCount > 0 ? 'rose' : 'emerald'}
+          deltaText={highRiskCount > 0 ? '需优先飞检' : '全线健康'}
+          onClick={() => onChangeFilters({ riskFilter: riskFilter === 'priority' ? 'all' : 'priority' })}
+        />
 
-        <button
+        <StatSparklineCard
+          label="在途整改 / 逾期闭环"
+          value={openRectSum}
+          unit={overdueSum > 0 ? `(${overdueSum} 逾期)` : '项在途'}
+          subtitle={
+            ov.pending_verify_count > 0
+              ? `${ov.pending_verify_count} 项已提请复验 · 点击进入整改台 →`
+              : '点击进入分级升级与整改闭环台 →'
+          }
+          sparkline={analytics?.overdue_spark}
+          tone={overdueSum > 0 ? 'amber' : 'sky'}
+          deltaText={esc && esc.l2_escalate_count > 0 ? `L2 升级 ${esc.l2_escalate_count}` : undefined}
           onClick={onOpenRectifications}
-          className="dcim-card p-5 text-left cursor-pointer hover:border-[#4a4c52] transition"
-        >
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium" style={{ color: 'var(--text-2)' }}>
-              未闭环整改（含逾期）
-            </span>
-            {ov.pending_verify_count > 0 && (
-              <span className="px-2 py-0.5 border border-sky-500/35 text-[11px] font-mono bg-sky-500/12 text-sky-400">
-                {ov.pending_verify_count} 待复验
-              </span>
-            )}
-          </div>
-          <div className="text-2xl font-semibold tabular-nums mt-1.5">
-            {ov.open_rectifications}
-            {ov.overdue_rectifications > 0 && (
-              <span className="text-sm font-mono text-rose-500 ml-2">{ov.overdue_rectifications} 逾期</span>
-            )}
-          </div>
-          <div className="text-[11px] mt-1 font-mono" style={{ color: 'var(--text-3)' }}>
-            点击进入整改跟踪台 →
-          </div>
-        </button>
+        />
 
-        <div className="dcim-card p-5">
-          <div className="text-xs font-medium" style={{ color: 'var(--text-2)' }}>
-            90 天飞检滚动覆盖
+        <StatSparklineCard
+          label="治理综合合规趋势"
+          value={
+            analytics?.trend && analytics.trend.length > 0
+              ? analytics.trend[analytics.trend.length - 1].compliance_pct.toFixed(1)
+              : ov.rolling_coverage_pct.toFixed(1)
+          }
+          unit="%"
+          subtitle={`90 天滚动飞检覆盖 ${ov.rolling_coverage_pct.toFixed(1)}% · 窗口 ${windowDays}d`}
+          sparkline={analytics?.compliance_spark}
+          tone="emerald"
+          deltaText={`近 ${windowDays} 天`}
+        />
+
+        <StatSparklineCard
+          label="主备双线合规率"
+          value={dualPct.toFixed(1)}
+          unit="%"
+          subtitle={`${dualCount} / ${filteredWorkplaces.length} 职场已接入双运营商专线`}
+          sparkline={analytics?.incidents_spark}
+          tone={dualPct >= 80 ? 'sky' : 'amber'}
+          deltaText={dualPct >= 80 ? '冗余达标' : '存在单线'}
+        />
+      </div>
+
+      {/* Row 2: Grafana-Style Annotated Trend Hero (8 cols) + Gauge & Risk Donut (4 cols) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+        <div className="dcim-card p-4 sm:p-5 xl:col-span-8 space-y-3 min-w-0">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold">治理合规与隐患趋势（事件标注轴 · {windowDays} 天）</h2>
+              <div className="text-[11px] font-mono mt-0.5" style={{ color: 'var(--text-3)' }}>
+                纵轴绿色带为 ≥90% 健康区、红色带为 ≤75% 告警区；点击图钉标注查看对应飞检 / 故障 / 整改闭环详情
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              {ANN_TOGGLES.map((t) => {
+                const active = enabledAnns[t.key] !== false
+                return (
+                  <button
+                    key={t.key}
+                    type="button"
+                    onClick={() => setEnabledAnns((prev) => ({ ...prev, [t.key]: !active }))}
+                    className={`px-2 py-0.5 border font-mono inline-flex items-center gap-1.5 transition ${
+                      active ? 'bg-white/5 border-white/20' : 'opacity-45 border-transparent'
+                    }`}
+                  >
+                    <span className="w-2 h-2 rounded-full" style={{ background: t.dot }} />
+                    <span>{t.label}</span>
+                  </button>
+                )
+              })}
+            </div>
           </div>
-          <div className="text-2xl font-semibold tabular-nums mt-1.5 text-emerald-500">
-            {ov.rolling_coverage_pct.toFixed(1)}%
-          </div>
-          <div className="mt-2 h-1.5 overflow-hidden" style={{ background: 'var(--chart-grid)' }}>
-            <div className="h-full bg-emerald-500 transition-all duration-500" style={{ width: `${Math.min(100, ov.rolling_coverage_pct)}%` }} />
-          </div>
+
+          <GovernanceTrendAnnotatedChart
+            trend={analytics?.trend ?? []}
+            annotations={analytics?.annotations ?? []}
+            enabledCategories={enabledAnns}
+            height={270}
+            onAnnotationClick={(ann) =>
+              setPulseModal({
+                title: ann.title,
+                badge: ANN_TOGGLES.find((x) => x.key === ann.category)?.label || ann.category,
+                detail: `${ann.date} · ${ann.detail}`,
+                locationId: ann.location_id,
+              })
+            }
+          />
         </div>
 
-        <div className="dcim-card p-5">
-          <div className="text-xs font-medium" style={{ color: 'var(--text-2)' }}>
-            主备双线合规率
+        <div className="xl:col-span-4 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 gap-4 min-w-0">
+          <div className="dcim-card p-4">
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-xs font-semibold">90 天飞检覆盖仪表盘</span>
+              <span className="text-[10px] font-mono" style={{ color: 'var(--text-3)' }}>
+                目标 ≥ 85%
+              </span>
+            </div>
+            <ComplianceThresholdGauge
+              value={ov.rolling_coverage_pct}
+              label="滚动覆盖率"
+              sublabel={`覆盖 ${filteredWorkplaces.filter((w) => w.days_since_inspect <= 90 && w.last_inspected_date).length} / ${filteredWorkplaces.length} 职场`}
+              height={155}
+            />
           </div>
-          <div className={`text-2xl font-semibold tabular-nums mt-1.5 ${dualPct >= 80 ? 'text-sky-400' : 'text-amber-400'}`}>
-            {dualPct.toFixed(1)}%
-          </div>
-          <div className="text-[11px] mt-1 font-mono" style={{ color: 'var(--text-3)' }}>
-            {dualCount} / {ov.workplaces.length} 职场已接入双运营商专线
+
+          <div className="dcim-card p-4">
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-xs font-semibold">职场风险等级分布</span>
+              <span className="text-[10px] font-mono" style={{ color: 'var(--text-3)' }}>
+                {cityFilter === 'all' ? '全国' : cityFilter}
+              </span>
+            </div>
+            <DonutBreakdownChart
+              slices={riskDonutSlices}
+              centerValue={filteredWorkplaces.length}
+              centerLabel="职场总数"
+              height={165}
+            />
           </div>
         </div>
       </div>
 
-      {/* Row 2: Core Actionable Workbench (7 cols) + Risk Ranking & Monthly Outage Focus (5 cols) */}
+      {/* Row 3: Core Actionable Workbench (7 cols) + Risk Ranking & Monthly Outage Focus (5 cols) */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
         <div className="dcim-card p-4 sm:p-5 xl:col-span-7 space-y-4 min-w-0">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
@@ -343,26 +640,6 @@ export function GovernanceOverviewPage({
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-1.5 text-[11px] shrink-0">
-              <button
-                type="button"
-                onClick={() => setRiskFilter(riskFilter === 'all' ? 'priority' : 'all')}
-                className={`sw-tab py-1 px-2 ${riskFilter === 'priority' ? 'sw-tab-active' : ''}`}
-              >
-                仅高危/必检
-              </button>
-              <select
-                value={cityFilter}
-                onChange={(e) => setCityFilter(e.target.value)}
-                className="dcim-subcard px-2 py-1 text-[11px]"
-                style={{ color: 'var(--text-2)' }}
-              >
-                <option value="all">全部城市</option>
-                {cities.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
               {filteredWorkplaces.length > 6 && (
                 <button type="button" onClick={() => setShowAllWorkplaces((v) => !v)} className="sw-btn-ghost py-1 px-2">
                   {showAllWorkplaces ? '收起' : `全部 ${filteredWorkplaces.length}`}
@@ -539,89 +816,44 @@ export function GovernanceOverviewPage({
         </div>
       </div>
 
-      {/* In-Page Pulse Item Popover Card */}
       {pulseModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={() => setPulseModal(null)}>
-          <div className="dcim-card p-5 w-full max-w-md space-y-3 text-xs" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between">
-              <span className="px-2 py-0.5 border border-sky-500/40 bg-sky-500/12 text-sky-400 font-mono">{pulseModal.badge}</span>
-              <button onClick={() => setPulseModal(null)} className="sw-btn-ghost p-1"><X size={14} /></button>
-            </div>
-            <div className="text-sm font-semibold">{pulseModal.title}</div>
-            <div className="font-mono" style={{ color: 'var(--text-3)' }}>{pulseModal.detail}</div>
-            <div className="flex justify-end gap-2 pt-2">
-              {pulseModal.deviceId && (
-                <button onClick={() => { setPulseModal(null); onOpenDevice(pulseModal.deviceId!) }} className="sw-btn">
-                  查看关联设备
-                </button>
-              )}
-              {pulseModal.locationId && (
-                <button onClick={() => { setPulseModal(null); onOpenRoom(pulseModal.locationId!) }} className="sw-btn-ghost">
-                  进入机房平面图 →
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
+        <GovernancePulseModal
+          pulse={pulseModal}
+          onClose={() => setPulseModal(null)}
+          onOpenDevice={onOpenDevice}
+          onOpenRoom={onOpenRoom}
+        />
       )}
 
-      {/* Auditable Monthly Spot-Check Plan Modal */}
-      {showPlanModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={() => setShowPlanModal(false)}>
-          <div className="dcim-card p-5 w-full max-w-2xl space-y-4 text-xs max-h-[85vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div>
-                <div className="text-sm font-semibold">月度飞检抽查计划（可审计随机种子）</div>
-                <div className="font-mono text-[11px]" style={{ color: 'var(--text-3)' }}>
-                  先纳入必检（逾期/新改造/近期故障/单线），再从候选池按确定性随机种子抽样补足覆盖率
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                {canWrite && (
-                  <button disabled={genPlanMut.isPending} onClick={() => genPlanMut.mutate()} className="sw-btn py-1 px-2.5">
-                    {genPlanMut.isPending ? '生成中...' : '重新抽签生成'}
-                  </button>
-                )}
-                <button onClick={() => setShowPlanModal(false)} className="sw-btn-ghost p-1"><X size={14} /></button>
-              </div>
-            </div>
+      {showSnapshotModal && (
+        <GovernanceSnapshotModal
+          cityFilter={cityFilter}
+          windowDays={windowDays}
+          snapshotTitle={snapshotTitle}
+          snapshotExpireDays={snapshotExpireDays}
+          copiedId={copiedId}
+          snapshots={snapshotsData?.items ?? []}
+          creating={createSnapMut.isPending}
+          onTitleChange={setSnapshotTitle}
+          onExpireDaysChange={setSnapshotExpireDays}
+          onCreate={() => createSnapMut.mutate()}
+          onCopyUrl={copyShareUrl}
+          onPreview={onOpenSnapshot}
+          onDelete={(id) => deleteSnapMut.mutate(id)}
+          onClose={() => setShowSnapshotModal(false)}
+        />
+      )}
 
-            {latestPlan ? (
-              <div className="space-y-3">
-                <div className="dcim-subcard p-3 font-mono flex flex-wrap gap-4 text-[11px]">
-                  <span>计划单号: {latestPlan.code}</span>
-                  <span>月份: {latestPlan.month}</span>
-                  <span>目标覆盖: {latestPlan.target_coverage_pct}%</span>
-                  <span className="text-sky-400">随机种子: #{latestPlan.random_seed}</span>
-                </div>
-                <div className="space-y-1.5">
-                  {(latestPlan.items ?? []).map((it) => (
-                    <div key={it.id} className="dcim-subcard px-3 py-2 flex items-center justify-between gap-2">
-                      <div>
-                        <span className="font-semibold">{it.site_name}</span>
-                        <span className="ml-2 font-mono text-[11px]" style={{ color: 'var(--text-3)' }}>
-                          风险 {it.risk_score} 分 · 原因: {it.selection_reason}
-                        </span>
-                      </div>
-                      {canWrite && defaultTemplateId && (
-                        <button
-                          onClick={() => { setShowPlanModal(false); quickInspectMut.mutate(it.location_id) }}
-                          className="sw-btn-ghost py-1 px-2"
-                        >
-                          执行飞检
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ) : (
-              <div className="dcim-subcard p-6 text-center" style={{ color: 'var(--text-3)' }}>
-                暂未生成月度抽样计划
-              </div>
-            )}
-          </div>
-        </div>
+      {showPlanModal && (
+        <GovernancePlanModal
+          latestPlan={latestPlan}
+          canWrite={canWrite}
+          defaultTemplateId={defaultTemplateId}
+          generating={genPlanMut.isPending}
+          onGenerate={() => genPlanMut.mutate()}
+          onQuickInspect={(locationId) => quickInspectMut.mutate(locationId)}
+          onClose={() => setShowPlanModal(false)}
+        />
       )}
     </div>
   )

@@ -795,3 +795,108 @@ export interface TelemetryRuntimeStatus {
   } | null
   served_by: string
 }
+
+// --- Grafana-Inspired Analytics, Escalations, Snapshots & Provisioning ---
+
+export interface GovernanceTrendPoint {
+  date: string
+  compliance_pct: number
+  avg_risk_score: number
+  open_rectifications: number
+  overdue_count: number
+  inspections_completed: number
+  incidents_count: number
+}
+
+export interface GovernanceAnnotation {
+  id: string
+  date: string
+  occurred_at: string
+  category: 'inspection' | 'rectification' | 'incident' | 'maintenance'
+  severity: 'info' | 'warning' | 'critical'
+  title: string
+  detail: string
+  location_id?: string
+  location_name?: string
+  entity_id?: string
+}
+
+export interface GovernanceEscalationSummary {
+  policy_enabled: boolean
+  l1_overdue_days: number
+  l2_overdue_days: number
+  active_silence_count: number
+  silenced_count: number
+  l1_remind_count: number
+  l2_escalate_count: number
+}
+
+export interface GovernanceAnalyticsResponse {
+  window_days: number
+  city: string
+  trend: GovernanceTrendPoint[]
+  annotations: GovernanceAnnotation[]
+  compliance_spark: number[]
+  overdue_spark: number[]
+  incidents_spark: number[]
+  risk_score_spark: number[]
+  risk_distribution: Record<string, number>
+  category_breakdown: Record<string, number>
+  escalation_summary: GovernanceEscalationSummary
+  generated_at: string
+}
+
+export interface GovernanceEscalationPolicy {
+  id: string
+  enabled: boolean
+  l1_overdue_days: number
+  l2_overdue_days: number
+  l2_cc_role: string
+  respect_maintenance_silence: boolean
+  updated_by: string
+  updated_at: string
+}
+
+export interface RectificationEscalationItem {
+  rectification_id: string
+  code: string
+  title: string
+  location_id: string
+  location_name: string
+  owner_name: string
+  risk_level: string
+  due_date: string
+  overdue_days: number
+  status: string
+  tier: 'none' | 'L1_remind' | 'L2_escalate' | 'silenced'
+  tier_label: string
+  silence_title?: string
+  silence_until?: string
+}
+
+export interface GovernanceSnapshot {
+  id: string
+  share_token: string
+  title: string
+  scope_city: string
+  window_days: number
+  created_by: string
+  expires_at?: string
+  payload?: {
+    overview?: GovernanceOverview
+    analytics?: GovernanceAnalyticsResponse
+  }
+  created_at: string
+}
+
+export interface ProvisioningBundle {
+  schema_version: string
+  pack_id?: string
+  pack_name: string
+  description: string
+  industry?: string
+  exported_at: string
+  exported_by?: string
+  escalation_policy?: GovernanceEscalationPolicy
+  checklists: ChecklistTemplate[]
+}

@@ -15,7 +15,11 @@ import type {
   DeviceProfile,
   DeviceViewPayload,
   EventItem,
+  GovernanceAnalyticsResponse,
+  GovernanceEscalationPolicy,
+  GovernanceEscalationSummary,
   GovernanceOverview,
+  GovernanceSnapshot,
   ISPMinuteSummary,
   Incident,
   Inspection,
@@ -29,8 +33,10 @@ import type {
   PatchPort,
   PeripheralPrinter,
   PowerRedundancyFinding,
+  ProvisioningBundle,
   Rack,
   Rectification,
+  RectificationEscalationItem,
   RoomViewPayload,
   SyncJobRun,
   TelemetryRuntimeStatus,
@@ -454,6 +460,47 @@ export const api = {
     if (!resp.ok) throw new Error(await resp.text())
     return (await resp.json()) as { applied: number; warnings?: string[] }
   },
+
+  // --- Grafana-Inspired Analytics, Escalations, Snapshots & Provisioning ---
+  governanceAnalytics: (params?: { city?: string; days?: number }) => {
+    const sp = new URLSearchParams()
+    if (params?.city && params.city !== 'all') sp.set('city', params.city)
+    if (params?.days) sp.set('days', String(params.days))
+    const qs = sp.toString()
+    return request<GovernanceAnalyticsResponse>(`/api/v1/governance/analytics${qs ? `?${qs}` : ''}`)
+  },
+  escalationPolicy: () => request<GovernanceEscalationPolicy>('/api/v1/governance/escalation-policy'),
+  saveEscalationPolicy: (body: Partial<GovernanceEscalationPolicy>) =>
+    request<GovernanceEscalationPolicy>('/api/v1/governance/escalation-policy', {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  rectificationEscalations: () =>
+    request<{ summary: GovernanceEscalationSummary; items: RectificationEscalationItem[] }>(
+      '/api/v1/governance/escalations',
+    ),
+  governanceSnapshots: () => request<{ items: GovernanceSnapshot[] }>('/api/v1/governance/snapshots'),
+  createGovernanceSnapshot: (body: { title?: string; city?: string; window_days?: number; expire_days?: number }) =>
+    request<GovernanceSnapshot>('/api/v1/governance/snapshots', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  deleteGovernanceSnapshot: (id: string) =>
+    request<{ deleted: boolean }>(`/api/v1/governance/snapshots/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  publicSnapshot: async (token: string) => {
+    const resp = await fetch(`/api/v1/public/snapshots/${encodeURIComponent(token)}`)
+    if (!resp.ok) throw new Error(await resp.text())
+    return (await resp.json()) as GovernanceSnapshot
+  },
+  provisioningPresets: () => request<{ items: ProvisioningBundle[] }>('/api/v1/governance/provisioning/presets'),
+  exportProvisioning: () => request<ProvisioningBundle>('/api/v1/governance/provisioning/export'),
+  importProvisioning: (body: { preset_id?: string; bundle?: ProvisioningBundle }) =>
+    request<{ ok: boolean; pack_name: string; imported_checklists: number; policy_updated: boolean }>(
+      '/api/v1/governance/provisioning/import',
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
 }
 
 export function formatBps(bps?: number): string {

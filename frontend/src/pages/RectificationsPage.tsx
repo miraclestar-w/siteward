@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { BellOff, ShieldAlert } from 'lucide-react'
 import { api } from '../api/client'
+import type { RectificationEscalationItem } from '../api/types'
 import { StatusBadge } from '../components/ui/StatusBadge'
 import { DonutBreakdownChart, HorizontalBarChart } from '../components/telemetry/GovernanceCharts'
 
@@ -21,6 +23,16 @@ export function RectificationsPage({ role, onOpenDevice }: Props) {
     queryKey: ['gov-rectifications', filter],
     queryFn: () => api.rectifications(filter || undefined),
   })
+  const { data: escData } = useQuery({
+    queryKey: ['gov-escalations'],
+    queryFn: api.rectificationEscalations,
+  })
+
+  const escById = new Map<string, RectificationEscalationItem>()
+  for (const e of escData?.items ?? []) {
+    escById.set(e.rectification_id, e)
+  }
+  const escSum = escData?.summary
 
   const startMut = useMutation({
     mutationFn: (id: string) => api.startRectification(id, '已接单并启动现场整改'),
@@ -79,6 +91,33 @@ export function RectificationsPage({ role, onOpenDevice }: Props) {
 
   return (
     <div className="space-y-5">
+      {/* Grafana-style Escalation & Maintenance Silence Summary Bar */}
+      {escSum && (
+        <div className="dcim-card px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="inline-flex items-center gap-1.5 font-semibold">
+              <ShieldAlert size={14} className="text-rose-400" />
+              <span>分级逾期升级与静默路由</span>
+            </span>
+            <span className="font-mono text-[11px]" style={{ color: 'var(--text-3)' }}>
+              策略: {escSum.policy_enabled ? `L1 ≥ ${escSum.l1_overdue_days}天催办 / L2 ≥ ${escSum.l2_overdue_days}天升级本部` : '已停用'}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+            <span className="px-2 py-0.5 border border-rose-500/40 bg-rose-500/12 text-rose-400">
+              L2 升级: {escSum.l2_escalate_count}
+            </span>
+            <span className="px-2 py-0.5 border border-amber-500/40 bg-amber-500/12 text-amber-400">
+              L1 催办: {escSum.l1_remind_count}
+            </span>
+            <span className="px-2 py-0.5 border border-purple-500/40 bg-purple-500/12 text-purple-300 inline-flex items-center gap-1">
+              <BellOff size={11} />
+              <span>维护静默: {escSum.silenced_count}（生效窗 {escSum.active_silence_count}）</span>
+            </span>
+          </div>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <div className="dcim-card p-5 lg:col-span-5">
           <h3 className="text-sm font-semibold mb-2">整改单闭环状态分布</h3>
@@ -134,6 +173,7 @@ export function RectificationsPage({ role, onOpenDevice }: Props) {
       <div className="space-y-3 text-xs">
         {(data?.items ?? []).map((r) => {
           const riskSt = r.risk_level === 'critical' ? 'critical' : r.risk_level === 'high' ? 'warning' : 'online'
+          const escItem = escById.get(r.id)
           return (
             <div
               key={r.id}
@@ -143,9 +183,25 @@ export function RectificationsPage({ role, onOpenDevice }: Props) {
                 <div className="space-y-1">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="font-mono" style={{ color: 'var(--text-2)' }}>{r.code}</span>
-                    <StatusBadge status={riskSt} label={r.risk_level.toUpperCase()} pulse={r.is_overdue} />
+                    <StatusBadge status={riskSt} label={r.risk_level.toUpperCase()} pulse={r.is_overdue && escItem?.tier !== 'silenced'} />
                     <span className="font-semibold text-sm">{r.title}</span>
                     {r.is_overdue && <span className="px-2 py-0.5 border border-rose-500/40 bg-rose-500/14 text-rose-400 font-mono">已逾期</span>}
+                    {escItem?.tier === 'L2_escalate' && (
+                      <span className="px-2 py-0.5 border border-rose-500/50 bg-rose-500/20 text-rose-300 font-mono">
+                        {escItem.tier_label}（超期 {escItem.overdue_days}d）
+                      </span>
+                    )}
+                    {escItem?.tier === 'L1_remind' && (
+                      <span className="px-2 py-0.5 border border-amber-500/40 bg-amber-500/14 text-amber-300 font-mono">
+                        {escItem.tier_label}（超期 {escItem.overdue_days}d）
+                      </span>
+                    )}
+                    {escItem?.tier === 'silenced' && (
+                      <span className="px-2 py-0.5 border border-purple-500/40 bg-purple-500/15 text-purple-300 font-mono inline-flex items-center gap-1">
+                        <BellOff size={10} />
+                        <span>维护静默：{escItem.silence_title}</span>
+                      </span>
+                    )}
                     {r.escalated_to_hq && <span className="px-2 py-0.5 border border-amber-500/35 bg-amber-500/14 text-amber-400 font-mono">已升级本部</span>}
                   </div>
                   <div style={{ color: 'var(--text-2)' }}>{r.description}</div>

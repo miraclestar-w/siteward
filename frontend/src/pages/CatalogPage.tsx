@@ -28,7 +28,7 @@ const CATEGORY_ORDER = [
 export function CatalogPage({ isAdmin = false }: { isAdmin?: boolean }) {
   const qc = useQueryClient()
   const { data } = useQuery({ queryKey: ['profiles'], queryFn: api.profiles })
-  const items = data?.items ?? []
+  const items = useMemo(() => data?.items ?? [], [data?.items])
 
   const [keyword, setKeyword] = useState('')
   const [catFilter, setCatFilter] = useState('all')
