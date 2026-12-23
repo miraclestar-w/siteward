@@ -225,6 +225,8 @@ export function App() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         setCmdOpen((v) => !v)
+      } else if (e.key === 'Escape') {
+        setMobileDrawerOpen(false)
       }
     }
     window.addEventListener('keydown', onKey)

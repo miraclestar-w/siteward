@@ -558,7 +558,33 @@ export function SettingsPage({
             </div>
           )}
 
-          <div className="overflow-x-auto">
+          {/* Mobile User Cards */}
+          <div className="md:hidden space-y-2">
+            {(usersData?.items ?? []).map((u) => (
+              <div key={u.id} className="dcim-subcard p-3 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <span className="font-mono font-semibold">{u.username}</span>
+                    <span className="ml-2" style={{ color: 'var(--text-2)' }}>{u.display_name}</span>
+                  </div>
+                  <StatusBadge status={u.is_active ? 'online' : 'offline'} label={u.is_active ? '启用' : '停用'} />
+                </div>
+                <div className="flex items-center justify-between gap-2 font-mono text-[11px]" style={{ color: 'var(--text-3)' }}>
+                  <span>角色：{u.role} · 范围：{u.site_scopes?.length || '全局'}</span>
+                  {u.username !== user.username && (
+                    <button
+                      onClick={() => toggleUserActiveMut.mutate({ id: u.id, is_active: !u.is_active })}
+                      className="sw-btn-ghost py-1 px-2"
+                    >
+                      {u.is_active ? '停用' : '启用'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-left">
               <thead>
                 <tr className="border-b font-mono" style={{ borderColor: 'var(--border)', color: 'var(--text-3)' }}>
@@ -754,7 +780,28 @@ export function SettingsPage({
                 刷新日志
               </button>
             </div>
-            <div className="overflow-x-auto max-w-full">
+            {/* Mobile Audit Cards */}
+            <div className="md:hidden space-y-2 font-mono text-[11px]">
+              {(auditData?.items ?? []).map((a) => (
+                <div key={a.id} className="dcim-subcard p-3 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold" style={{ color: 'var(--text)' }}>{a.actor} · {a.action}</span>
+                    <span style={{ color: 'var(--text-3)' }}>{a.entity_type}</span>
+                  </div>
+                  <div style={{ color: 'var(--text-3)' }}>{new Date(a.occurred_at).toLocaleString()}</div>
+                  <div className="break-all line-clamp-2" style={{ color: 'var(--text-2)' }}>
+                    {JSON.stringify(a.diff)}
+                  </div>
+                </div>
+              ))}
+              {(auditData?.items ?? []).length === 0 && (
+                <div className="py-6 text-center" style={{ color: 'var(--text-3)' }}>
+                  暂无变更记录
+                </div>
+              )}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto max-w-full">
               <table className="w-full text-left">
                 <thead>
                   <tr className="border-b font-mono" style={{ borderColor: 'var(--border)', color: 'var(--text-3)' }}>

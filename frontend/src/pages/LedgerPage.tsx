@@ -813,8 +813,31 @@ export function LedgerPage({ canWrite, onOpenRoom, onOpenDevice }: Props) {
           )}
 
           {/* A/B Power Redundancy Audit */}
-          <div className="dcim-card p-5 space-y-3 overflow-x-auto">
+          <div className="dcim-card p-3.5 sm:p-5 space-y-3">
             <h3 className="text-sm font-semibold">A/B 双路供电冗余核查</h3>
+            <div className="md:hidden space-y-2 text-xs">
+              {(powerData?.items ?? []).map((p) => (
+                <div key={p.device_id} className="dcim-subcard p-3 space-y-1.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <button onClick={() => onOpenDevice(p.device_id)} className="text-sky-400 hover:underline font-mono font-semibold cursor-pointer">
+                        {p.device_name}
+                      </button>
+                      <div className="text-[11px]" style={{ color: 'var(--text-3)' }}>{p.location_name}</div>
+                    </div>
+                    <StatusBadge
+                      status={p.status === 'redundant' ? 'online' : p.status === 'pseudo_redundant' ? 'critical' : 'warning'}
+                      label={p.detail}
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 font-mono text-[11px] pt-1 border-t" style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }}>
+                    <span>A路：{p.feed_a_ups || '-'}</span>
+                    <span>B路：{p.feed_b_ups || '-'}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-xs text-left">
               <thead>
                 <tr className="border-b font-mono" style={{ borderColor: 'var(--border)', color: 'var(--text-3)' }}>
@@ -846,12 +869,36 @@ export function LedgerPage({ canWrite, onOpenRoom, onOpenDevice }: Props) {
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
 
           {/* Physical Cables + Patch Panel Mapping */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <div className="dcim-card p-5 lg:col-span-7 overflow-x-auto space-y-3">
+            <div className="dcim-card p-3.5 sm:p-5 lg:col-span-7 space-y-3 min-w-0">
               <h3 className="text-sm font-semibold">跳线与光缆台账</h3>
+              <div className="md:hidden space-y-2 text-xs font-mono">
+                {(cablesData?.items ?? []).map((cb) => (
+                  <div key={cb.id} className="dcim-subcard p-3 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold" style={{ color: 'var(--text)' }}>{cb.label}</span>
+                      <button
+                        disabled={!canWrite}
+                        onClick={() => verifyCableMut.mutate({ id: cb.id, verified: !cb.verified_in_field })}
+                        className={`px-2 py-0.5 text-[11px] cursor-pointer border ${
+                          cb.verified_in_field
+                            ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-400'
+                            : 'border-amber-500/40 bg-amber-500/15 text-amber-400'
+                        }`}
+                      >
+                        {cb.verified_in_field ? '已核对' : '待核对'}
+                      </button>
+                    </div>
+                    <div className="text-[11px]" style={{ color: 'var(--text-2)' }}>A：{cb.a_device_name} · {cb.a_port_name}</div>
+                    <div className="text-[11px]" style={{ color: 'var(--text-2)' }}>B：{cb.b_device_name} · {cb.b_port_name}</div>
+                  </div>
+                ))}
+              </div>
+              <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead>
                   <tr className="border-b font-mono" style={{ borderColor: 'var(--border)', color: 'var(--text-3)' }}>
@@ -888,9 +935,10 @@ export function LedgerPage({ canWrite, onOpenRoom, onOpenDevice }: Props) {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
 
-            <div className="dcim-card p-5 lg:col-span-5 overflow-x-auto space-y-3">
+            <div className="dcim-card p-3.5 sm:p-5 lg:col-span-5 space-y-3 min-w-0">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold">配线架前后端口映射</h3>
                 {canWrite && (
@@ -982,7 +1030,32 @@ export function LedgerPage({ canWrite, onOpenRoom, onOpenDevice }: Props) {
             </div>
           )}
 
-          <div className="dcim-card p-5 overflow-x-auto">
+          <div className="dcim-card p-3.5 sm:p-5">
+            {/* Mobile Printer Cards */}
+            <div className="md:hidden space-y-2 text-xs">
+              {(printersData?.items ?? []).map((pr) => (
+                <div key={pr.id} className="dcim-subcard p-3 space-y-1.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-semibold truncate">{pr.name}</div>
+                      <div className="text-[11px] font-mono truncate" style={{ color: 'var(--text-3)' }}>
+                        {pr.location_name} · {pr.model} · {pr.ip_address}
+                      </div>
+                    </div>
+                    <StatusBadge
+                      status={pr.status === 'online' ? 'online' : pr.status === 'warning' ? 'warning' : 'critical'}
+                      label={pr.status === 'online' ? '正常' : pr.status === 'warning' ? '频繁故障' : '离线'}
+                    />
+                  </div>
+                  <div className="font-mono text-[11px] flex flex-wrap gap-3 pt-1 border-t" style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }}>
+                    <span>30天：{pr.fault_count_30d} 故障 / {pr.jam_count_30d} 卡纸</span>
+                    <span>可用率：{pr.availability_pct.toFixed(1)}%</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-xs text-left">
               <thead>
                 <tr className="border-b font-mono" style={{ borderColor: 'var(--border)', color: 'var(--text-3)' }}>
@@ -1016,6 +1089,7 @@ export function LedgerPage({ canWrite, onOpenRoom, onOpenDevice }: Props) {
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       )}

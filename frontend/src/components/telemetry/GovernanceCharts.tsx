@@ -253,6 +253,7 @@ export function GroupedBarChart({
     const chart = chartRef.current
     const gridColor = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.07)'
     const axisText = isDark ? '#9ca3af' : '#475569'
+    const compact = elRef.current.clientWidth > 0 && elRef.current.clientWidth < 520
 
     chart.setOption({
       animationDuration: 300,
@@ -272,13 +273,20 @@ export function GroupedBarChart({
         itemHeight: 8,
         textStyle: { color: axisText, fontSize: 11 },
       },
-      grid: { top: 32, right: 16, bottom: 28, left: 44 },
+      grid: { top: 32, right: 12, bottom: compact ? 52 : 28, left: 42 },
       xAxis: {
         type: 'category',
         data: categories,
         axisLine: { lineStyle: { color: gridColor } },
         axisTick: { show: false },
-        axisLabel: { color: axisText, fontSize: 11, interval: 0, overflow: 'truncate', width: 88 },
+        axisLabel: {
+          color: axisText,
+          fontSize: compact ? 10 : 11,
+          interval: 0,
+          rotate: compact ? 24 : 0,
+          overflow: 'truncate',
+          width: compact ? 64 : 88,
+        },
       },
       yAxis: {
         type: 'value',
