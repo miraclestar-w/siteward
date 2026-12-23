@@ -1,30 +1,6 @@
-import * as echarts from 'echarts/core'
-import { BarChart, GaugeChart, LineChart, PieChart } from 'echarts/charts'
-import {
-  GridComponent,
-  LegendComponent,
-  MarkAreaComponent,
-  MarkLineComponent,
-  MarkPointComponent,
-  TooltipComponent,
-} from 'echarts/components'
-import { CanvasRenderer } from 'echarts/renderers'
+import { echarts } from '../../lib/echartsCore'
 import type { GovernanceAnnotation, GovernanceTrendPoint } from '../../api/types'
 import { useECharts, useIsDarkMode } from '../../lib/useECharts'
-
-echarts.use([
-  BarChart,
-  LineChart,
-  PieChart,
-  GaugeChart,
-  GridComponent,
-  LegendComponent,
-  TooltipComponent,
-  MarkLineComponent,
-  MarkPointComponent,
-  MarkAreaComponent,
-  CanvasRenderer,
-])
 
 function tooltipStyle(isDark: boolean) {
   return {

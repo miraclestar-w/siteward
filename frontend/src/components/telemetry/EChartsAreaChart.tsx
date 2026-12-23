@@ -1,12 +1,6 @@
-import * as echarts from 'echarts/core'
-import { LineChart } from 'echarts/charts'
-import { GridComponent, MarkLineComponent, MarkPointComponent, TooltipComponent } from 'echarts/components'
-import { CanvasRenderer } from 'echarts/renderers'
+import { echarts } from '../../lib/echartsCore'
 import type { EventItem, TelemetrySeries } from '../../api/types'
 import { useECharts } from '../../lib/useECharts'
-
-// Modular tree-shaken ECharts registration (~65% smaller bundle than full import)
-echarts.use([LineChart, GridComponent, TooltipComponent, MarkPointComponent, MarkLineComponent, CanvasRenderer])
 
 const EVENT_SHORT_LABELS: Record<string, string> = {
   traffic_spike: '流量突发',
