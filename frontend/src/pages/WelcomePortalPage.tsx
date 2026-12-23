@@ -49,10 +49,10 @@ export function WelcomePortalPage({ isAuthenticated, overview, onEnterConsole }:
   }
 
   return (
-    <div className="min-h-screen overflow-x-clip" style={{ background: '#0a0a0c', color: '#faf8f9' }}>
+    <div className="min-h-screen w-full max-w-full overflow-x-hidden" style={{ background: '#0a0a0c', color: '#faf8f9' }}>
       {/* 1. Header */}
-      <header className="sticky top-0 z-40 border-b backdrop-blur-md" style={{ background: 'rgba(10,10,12,0.92)', borderColor: '#222325' }}>
-        <div className="max-w-[1424px] mx-auto px-6 h-[76px] flex items-center justify-between gap-6">
+      <header className="sticky top-0 z-40 border-b backdrop-blur-md w-full" style={{ background: 'rgba(10,10,12,0.92)', borderColor: '#222325' }}>
+        <div className="max-w-[1424px] mx-auto px-4 sm:px-6 h-16 sm:h-[76px] flex items-center justify-between gap-4">
           <a href="#top" className="inline-flex items-center gap-3 text-[17px] font-medium tracking-tight">
             <SiteWardLogo size={24} />
             <span>SiteWard</span>
@@ -123,10 +123,10 @@ export function WelcomePortalPage({ isAuthenticated, overview, onEnterConsole }:
 
       <main id="top">
         {/* 2. Hero: Enterprise Operational Scope + Browser-Framed Live Overview with #c8303a Glow */}
-        <section className="pt-12 pb-16 lg:pt-20 lg:pb-24">
-          <div className="max-w-[1424px] mx-auto px-6 grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-14 items-center">
-            <div className="lg:col-span-6">
-              <h1 className="text-[46px] sm:text-[56px] lg:text-[72px] font-medium leading-[1.03] tracking-[-0.03em]" style={{ color: '#faf8f9' }}>
+        <section className="pt-8 pb-12 sm:pt-12 sm:pb-16 lg:pt-20 lg:pb-24">
+          <div className="max-w-[1424px] mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-center">
+            <div className="lg:col-span-6 min-w-0">
+              <h1 className="text-[36px] sm:text-[56px] lg:text-[72px] font-medium leading-[1.06] tracking-[-0.03em]" style={{ color: '#faf8f9' }}>
                 多城职场基建
                 <br />
                 一屏可知可控
@@ -196,7 +196,7 @@ export function WelcomePortalPage({ isAuthenticated, overview, onEnterConsole }:
             </div>
 
             {/* Browser-framed Console Preview with #c8303a Crimson Glow Behind Frame */}
-            <div className="lg:col-span-6 siteward-glow-stage">
+            <div className="lg:col-span-6 min-w-0 siteward-glow-stage">
               <div className="siteward-browser-frame">
                 <div className="h-9 px-3.5 border-b flex items-center justify-between" style={{ background: '#14151a', borderColor: '#222325' }}>
                   <div className="flex gap-1.5">
@@ -325,10 +325,10 @@ export function WelcomePortalPage({ isAuthenticated, overview, onEnterConsole }:
         </section>
 
         {/* 4. Three Alternating Core Operational Panels */}
-        <section className="pt-24 pb-20 lg:pt-32 lg:pb-24" id="panels">
-          <div className="max-w-[1424px] mx-auto px-6">
-            <div className="max-w-[660px] mx-auto text-center mb-16">
-              <h2 className="text-[32px] lg:text-[42px] font-medium leading-[1.12] tracking-[-0.025em]">
+        <section className="pt-14 pb-16 lg:pt-32 lg:pb-24" id="panels">
+          <div className="max-w-[1424px] mx-auto px-4 sm:px-6">
+            <div className="max-w-[660px] mx-auto text-center mb-10 sm:mb-16">
+              <h2 className="text-[26px] sm:text-[32px] lg:text-[42px] font-medium leading-[1.15] tracking-[-0.025em]">
                 治理为主、监控佐证的一体化控制台
               </h2>
               <p className="mt-4 text-[16px]" style={{ color: '#e5e5e4' }}>
@@ -336,10 +336,10 @@ export function WelcomePortalPage({ isAuthenticated, overview, onEnterConsole }:
               </p>
             </div>
 
-            <div className="grid gap-20 lg:gap-24">
+            <div className="grid gap-14 lg:gap-24">
               {/* Row 1: Field Inspection & Access Audit */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-16 items-center">
-                <div className="lg:col-span-6 siteward-browser-frame">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-16 items-center">
+                <div className="lg:col-span-6 min-w-0 siteward-browser-frame">
                   <div className="h-9 px-3.5 border-b flex items-center justify-between" style={{ background: '#14151a', borderColor: '#222325' }}>
                     <div className="flex gap-1.5">
                       <span className="w-2 h-2 bg-[#34363d] block" />
@@ -389,7 +389,7 @@ export function WelcomePortalPage({ isAuthenticated, overview, onEnterConsole }:
                   </button>
                 </div>
 
-                <div className="lg:col-span-6 order-1 lg:order-2 siteward-browser-frame">
+                <div className="lg:col-span-6 min-w-0 order-1 lg:order-2 siteward-browser-frame">
                   <div className="h-9 px-3.5 border-b flex items-center justify-between" style={{ background: '#14151a', borderColor: '#222325' }}>
                     <div className="flex gap-1.5">
                       <span className="w-2 h-2 bg-[#34363d] block" />
@@ -434,8 +434,8 @@ export function WelcomePortalPage({ isAuthenticated, overview, onEnterConsole }:
               </div>
 
               {/* Row 3: 95th Billing, on_anomaly ISP Evidence & Monthly Report */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-16 items-center">
-                <div className="lg:col-span-6 siteward-browser-frame">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-16 items-center">
+                <div className="lg:col-span-6 min-w-0 siteward-browser-frame">
                   <div className="h-9 px-3.5 border-b flex items-center justify-between" style={{ background: '#14151a', borderColor: '#222325' }}>
                     <div className="flex gap-1.5">
                       <span className="w-2 h-2 bg-[#34363d] block" />

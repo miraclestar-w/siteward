@@ -197,8 +197,8 @@ export function LedgerPage({ canWrite, onOpenRoom, onOpenDevice }: Props) {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1 text-xs">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5">
+        <div className="sw-scroll-tabs text-xs pb-0.5">
           {(
             [
               ['circuits', `专线与95峰值 (${circuitsData?.items.length ?? 0})`],
@@ -488,12 +488,43 @@ export function LedgerPage({ canWrite, onOpenRoom, onOpenDevice }: Props) {
             )
           })()}
 
-          <div className="dcim-card p-5 overflow-x-auto">
-          <table className="w-full text-xs text-left">
-            <thead>
-              <tr className="border-b font-mono" style={{ borderColor: 'var(--border)', color: 'var(--text-3)' }}>
-                <th className="py-2 pr-3">职场</th>
-                <th className="py-2 pr-3">运营商 / 专线号</th>
+          <div className="dcim-card p-3.5 sm:p-5">
+            {/* Mobile Circuit Cards */}
+            <div className="md:hidden space-y-2.5 text-xs">
+              {(circuitsData?.items ?? []).map((c) => (
+                <div key={c.id} className="dcim-subcard p-3 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-semibold truncate">{c.location_name} · {c.carrier}</div>
+                      <div className="font-mono text-[11px]" style={{ color: 'var(--text-3)' }}>
+                        {c.circuit_code} · {c.role.toUpperCase()} · {c.bandwidth_mbps} Mbps
+                      </div>
+                    </div>
+                    <StatusBadge status={c.status === 'active' ? 'online' : 'warning'} label={c.status} />
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5 text-[11px] font-mono pt-1.5 border-t" style={{ borderColor: 'var(--border)' }}>
+                    <div className={c.last_failover_sec && c.last_failover_sec > 0 ? 'text-emerald-500' : 'text-amber-500'}>
+                      切换：{c.last_failover_sec && c.last_failover_sec > 0 ? `${c.last_failover_sec.toFixed(1)} 秒` : '未实测'}
+                    </div>
+                    <div style={{ color: 'var(--text-3)' }}>到期：{c.contract_expire || '-'}</div>
+                    {c.gateway_device_id && (
+                      <div className="col-span-2 truncate">
+                        <button onClick={() => onOpenDevice(c.gateway_device_id!)} className="text-sky-400 hover:underline cursor-pointer">
+                          {c.gateway_device_name} · {c.gateway_interface} →
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead>
+                <tr className="border-b font-mono" style={{ borderColor: 'var(--border)', color: 'var(--text-3)' }}>
+                  <th className="py-2 pr-3">职场</th>
+                  <th className="py-2 pr-3">运营商 / 专线号</th>
                 <th className="py-2 pr-3">主备 / 带宽</th>
                 <th className="py-2 pr-3">接入设备与端口</th>
                 <th className="py-2 pr-3">上次切换耗时</th>
@@ -540,16 +571,38 @@ export function LedgerPage({ canWrite, onOpenRoom, onOpenDevice }: Props) {
             </tbody>
           </table>
           </div>
+          </div>
 
           {/* 95th Percentile Bandwidth Billing Verification */}
           {(peak95Data?.items.length ?? 0) > 0 && (
-            <div className="dcim-card p-5 space-y-3 overflow-x-auto">
+            <div className="dcim-card p-3.5 sm:p-5 space-y-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold">本月 95 消峰计费核算</h3>
                 <span className="text-[11px] font-mono" style={{ color: 'var(--text-3)' }}>
                   {peak95Data?.items[0]?.month}
                 </span>
               </div>
+              <div className="md:hidden space-y-2 text-xs font-mono">
+                {(peak95Data?.items ?? []).map((p) => (
+                  <div key={p.id} className="dcim-subcard p-3 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold" style={{ color: 'var(--text)' }}>{p.circuit_code}</span>
+                      <span className={p.utilization_pct >= 80 ? 'text-rose-500 font-semibold' : 'text-emerald-500'}>
+                        {p.utilization_pct.toFixed(1)}%
+                      </span>
+                    </div>
+                    <div className="font-sans text-[11px]" style={{ color: 'var(--text-3)' }}>
+                      {p.location_name} · {p.carrier}
+                    </div>
+                    <div className="flex flex-wrap gap-3 text-[11px]">
+                      <span>签约 {p.committed_mbps}M</span>
+                      <span>峰值 {p.raw_peak_mbps.toFixed(1)}M</span>
+                      <span className="font-semibold">95值 {p.peak95_mbps.toFixed(1)}M</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead>
                   <tr className="border-b font-mono" style={{ borderColor: 'var(--border)', color: 'var(--text-3)' }}>
@@ -580,6 +633,7 @@ export function LedgerPage({ canWrite, onOpenRoom, onOpenDevice }: Props) {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </div>
@@ -630,8 +684,31 @@ export function LedgerPage({ canWrite, onOpenRoom, onOpenDevice }: Props) {
             )
           })()}
 
-          <div className="dcim-card p-5 overflow-x-auto">
-          <table className="w-full text-xs text-left">
+          <div className="dcim-card p-3.5 sm:p-5">
+            <div className="md:hidden space-y-2 text-xs">
+              {(zonesData?.items ?? []).map((z) => {
+                const ok = z.actual_runtime_min === undefined || z.actual_runtime_min >= z.target_runtime_min
+                return (
+                  <div key={z.id} className="dcim-subcard p-3 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold">{z.location_name} · {z.name}</span>
+                      <StatusBadge status={ok ? 'online' : 'critical'} label={ok ? '达标' : '续航不足'} />
+                    </div>
+                    <div className="font-mono text-[11px] flex flex-wrap gap-3" style={{ color: 'var(--text-2)' }}>
+                      <span>{z.workstation_count} 工位</span>
+                      <span>目标 {z.target_runtime_min}m / 实测 {z.actual_runtime_min ?? '-'}m</span>
+                    </div>
+                    {z.ups_device_id && (
+                      <button onClick={() => onOpenDevice(z.ups_device_id!)} className="text-sky-400 text-[11px] font-mono hover:underline cursor-pointer">
+                        {z.ups_device_name} →
+                      </button>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+            <div className="hidden md:block overflow-x-auto">
+            <table className="w-full text-xs text-left">
             <thead>
               <tr className="border-b font-mono" style={{ borderColor: 'var(--border)', color: 'var(--text-3)' }}>
                 <th className="py-2 pr-3">职场</th>
@@ -671,6 +748,7 @@ export function LedgerPage({ canWrite, onOpenRoom, onOpenDevice }: Props) {
             </tbody>
           </table>
           </div>
+          </div>
         </div>
       )}
 
@@ -680,7 +758,7 @@ export function LedgerPage({ canWrite, onOpenRoom, onOpenDevice }: Props) {
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
               <div className="dcim-card p-4 space-y-3">
                 <div className="font-semibold">新增物理跳线 / 光缆</div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input value={cbLabel} onChange={(e) => setCbLabel(e.target.value)} placeholder="线缆标签号（如 FIB-A01-01）" className="dcim-subcard px-2.5 py-2 font-mono" style={{ color: 'var(--text)' }} />
                   <select value={cbType} onChange={(e) => setCbType(e.target.value as typeof cbType)} className="dcim-subcard px-2.5 py-2 font-mono" style={{ color: 'var(--text)' }}>
                     <option value="fiber_sm">单模光纤 (fiber_sm)</option>

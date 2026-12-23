@@ -293,7 +293,7 @@ export function DeviceInspectorDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center p-3 sm:p-6 bg-black/60 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-6 bg-black/60 backdrop-blur-[2px]"
       onClick={onClose}
     >
       <div
@@ -301,15 +301,15 @@ export function DeviceInspectorDrawer({
         aria-modal="true"
         aria-label={dev?.name || '设备详情卡片'}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[920px] max-h-[88vh] border flex flex-col shadow-2xl"
+        className="w-full h-[94vh] sm:h-auto sm:max-w-[920px] sm:max-h-[88vh] min-w-0 border flex flex-col shadow-2xl"
         style={{
           background: 'var(--rail)',
           borderColor: 'var(--border-strong)',
         }}
       >
         {/* Top Identity Header + Same-Rack Prev/Next Switcher */}
-        <div className="px-5 py-3.5 border-b space-y-2.5 shrink-0" style={{ borderColor: 'var(--border)' }}>
-          <div className="flex items-start justify-between gap-3">
+        <div className="px-3.5 py-3 sm:px-5 sm:py-3.5 border-b space-y-2.5 shrink-0" style={{ borderColor: 'var(--border)' }}>
+          <div className="flex flex-wrap items-start justify-between gap-2 sm:gap-3">
             <div className="flex items-start gap-3 min-w-0">
               <DeviceCategoryIcon category={dev?.category} size={18} />
               <div className="min-w-0">
@@ -404,11 +404,11 @@ export function DeviceInspectorDrawer({
               </div>
 
               {onSelectDevice && siblingDevices.length > 1 && (
-                <div className="flex items-center gap-1 font-mono">
+                <div className="flex items-center gap-1 font-mono w-full sm:w-auto min-w-0">
                   <button
                     disabled={siblingIdx <= 0}
                     onClick={() => siblingIdx > 0 && onSelectDevice(siblingDevices[siblingIdx - 1].id)}
-                    className="sw-btn-ghost p-1 disabled:opacity-35"
+                    className="sw-btn-ghost p-1 disabled:opacity-35 shrink-0"
                     title="机柜上一台设备"
                   >
                     <ChevronLeft size={13} />
@@ -416,7 +416,7 @@ export function DeviceInspectorDrawer({
                   <select
                     value={dev.id}
                     onChange={(e) => onSelectDevice(e.target.value)}
-                    className="dcim-subcard px-2 py-1 text-[11px] max-w-[200px]"
+                    className="dcim-subcard px-2 py-1 text-[11px] flex-1 min-w-0 sm:max-w-[200px]"
                     style={{ color: 'var(--text)' }}
                   >
                     {siblingDevices.map((sd) => (
@@ -450,7 +450,7 @@ export function DeviceInspectorDrawer({
         )}
 
         {/* 4 Clean Primary Tabs */}
-        <div className="px-5 pt-2 border-b flex items-center gap-1 shrink-0 text-xs overflow-x-auto" style={{ borderColor: 'var(--border)' }}>
+        <div className="px-3.5 sm:px-5 pt-2 border-b sw-scroll-tabs shrink-0 text-xs" style={{ borderColor: 'var(--border)' }}>
           {(
             [
               ['ports', `端口与对端 (${interfaces.length})`],
@@ -472,7 +472,7 @@ export function DeviceInspectorDrawer({
         </div>
 
         {/* Scrollable Modal Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+        <div className="flex-1 overflow-y-auto p-3.5 sm:p-5 space-y-4 sm:space-y-5 min-w-0">
           {tab === 'overview' && dev && (() => {
             const domainCards: Record<string, { label: string; value: string; cls: string }[]> = {
               access_control: [

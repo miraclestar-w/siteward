@@ -55,14 +55,14 @@ export function EventsPage({ canEdit, onOpenDevice }: Props) {
   const items = data?.items ?? []
 
   return (
-    <div className="dcim-card p-6 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="dcim-card p-4 sm:p-6 space-y-4">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5">
         <div>
           <h2 className="text-sm font-semibold">告警中心</h2>
         </div>
         <div className="flex items-center gap-1.5 flex-wrap">
           {canEdit && (
-            <button onClick={() => setShowMaint(!showMaint)} className="sw-btn-ghost mr-2">
+            <button onClick={() => setShowMaint(!showMaint)} className="sw-btn-ghost">
               {showMaint ? '收起维护窗口' : '维护窗口'}
             </button>
           )}
@@ -88,7 +88,7 @@ export function EventsPage({ canEdit, onOpenDevice }: Props) {
               value={mwTitle}
               onChange={(e) => setMwTitle(e.target.value)}
               placeholder="维护窗口说明（如 北京机房夜间割接，期间抑制告警通知）"
-              className="flex-1 min-w-[220px] dcim-card px-3 py-1.5"
+              className="w-full sm:flex-1 min-w-0 dcim-card px-3 py-1.5"
               style={{ color: 'var(--text)' }}
             />
             <input
@@ -150,7 +150,7 @@ export function EventsPage({ canEdit, onOpenDevice }: Props) {
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 w-full sm:w-auto shrink-0">
                 <span className="font-mono mr-1" style={{ color: 'var(--text-3)' }}>
                   {new Date(ev.occurred_at).toLocaleString()}
                 </span>

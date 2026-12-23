@@ -186,8 +186,8 @@ export function GovernanceOverviewPage({
   return (
     <div className="space-y-5">
       {/* Live Dynamic Status Card Strip & Rolling Pulse Ticker */}
-      <div className="dcim-card px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div className="flex items-center gap-3 min-w-0 flex-1">
+      <div className="dcim-card px-3.5 py-3 sm:px-4 sm:py-2.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 text-xs">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
           <span className="inline-flex items-center gap-1.5 font-mono shrink-0 text-emerald-400">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
             <span>{refreshSec > 0 ? `动态卡 ${refreshSec}s` : '动态卡'}</span>
@@ -334,15 +334,15 @@ export function GovernanceOverviewPage({
 
       {/* Row 2: Core Actionable Workbench (7 cols) + Risk Ranking & Monthly Outage Focus (5 cols) */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-        <div className="dcim-card p-5 xl:col-span-7 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
+        <div className="dcim-card p-4 sm:p-5 xl:col-span-7 space-y-4 min-w-0">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+            <div className="min-w-0">
               <h2 className="text-sm font-semibold">本月必检与整改闭环工作台</h2>
               <div className="text-[11px] font-mono mt-0.5" style={{ color: 'var(--text-3)' }}>
                 按职场（聚合多楼层弱电间）显示 {showAllWorkplaces ? filteredWorkplaces.length : Math.min(6, filteredWorkplaces.length)} / {filteredWorkplaces.length} 个
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] shrink-0">
               <button
                 type="button"
                 onClick={() => setRiskFilter(riskFilter === 'all' ? 'priority' : 'all')}
@@ -371,7 +371,68 @@ export function GovernanceOverviewPage({
             </div>
           </div>
 
-          <div className="overflow-x-auto">
+          {/* Mobile Stacked Workplace Cards */}
+          <div className="md:hidden space-y-2.5">
+            {filteredWorkplaces.slice(0, showAllWorkplaces ? filteredWorkplaces.length : 6).map((w) => {
+              const st =
+                w.risk_tier === 'critical'
+                  ? 'critical'
+                  : w.risk_tier === 'high'
+                    ? 'warning'
+                    : w.risk_tier === 'medium'
+                      ? 'degraded'
+                      : 'online'
+              const targetRoomId = w.primary_room_id || w.location_id
+              return (
+                <div key={w.location_id} className="dcim-subcard p-3.5 space-y-2.5 text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-semibold flex items-center gap-1.5 flex-wrap">
+                        <span>{w.city_name} · {w.name}</span>
+                        {w.is_recently_renovated && (
+                          <span className="px-1.5 py-0.2 text-[10px] border border-amber-500/40 text-amber-400">新改</span>
+                        )}
+                      </div>
+                      <div className="text-[11px] font-mono mt-0.5" style={{ color: 'var(--text-3)' }}>
+                        {w.code} · {w.room_count && w.room_count > 1 ? `${w.room_count}机房 · ` : ''}
+                        {w.rack_count}柜 / {w.device_count}台
+                      </div>
+                    </div>
+                    <StatusBadge status={st} label={`${w.risk_score} 分`} pulse={w.risk_tier === 'critical'} />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-[11px] font-mono pt-2 border-t" style={{ borderColor: 'var(--border)' }}>
+                    <div>
+                      <span style={{ color: 'var(--text-3)' }}>整改：</span>
+                      <span>{w.open_rectifications} 待改</span>
+                      {w.overdue_count > 0 && <span className="text-rose-500 ml-1">({w.overdue_count} 逾期)</span>}
+                    </div>
+                    <div className={w.has_dual_circuits ? 'text-emerald-500' : 'text-amber-500'}>
+                      {w.has_dual_circuits ? '双线正常' : '单线风险'} · {w.incidents_90d}起
+                    </div>
+                    <div className="col-span-2" style={{ color: 'var(--text-2)' }}>
+                      上次检查：{w.last_inspected_date ? `${w.last_inspected_date} (${w.days_since_inspect}d)` : '从未检查'} · {w.schedule_recommendation}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <button onClick={() => onOpenRoom(targetRoomId)} className="sw-btn-ghost py-1.5 w-full">
+                      进入机房
+                    </button>
+                    {canWrite && defaultTemplateId && (
+                      <button
+                        disabled={quickInspectMut.isPending}
+                        onClick={() => quickInspectMut.mutate(targetRoomId)}
+                        className="sw-btn py-1.5 w-full"
+                      >
+                        发起飞检
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-xs text-left border-collapse">
               <thead>
                 <tr className="border-b font-mono" style={{ borderColor: 'var(--border)', color: 'var(--text-3)' }}>
@@ -451,7 +512,7 @@ export function GovernanceOverviewPage({
           </div>
         </div>
 
-        <div className="xl:col-span-5 space-y-5">
+        <div className="xl:col-span-5 space-y-5 min-w-0">
           <div className="dcim-card p-5 space-y-2">
             <h2 className="text-sm font-semibold">职场风险分排行（点击直达主控机房）</h2>
             <HorizontalBarChart items={riskBars} unit="分" height={235} onBarClick={onOpenRoom} />
@@ -508,7 +569,7 @@ export function GovernanceOverviewPage({
       {showPlanModal && (
         <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={() => setShowPlanModal(false)}>
           <div className="dcim-card p-5 w-full max-w-2xl space-y-4 text-xs max-h-[85vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <div className="text-sm font-semibold">月度飞检抽查计划（可审计随机种子）</div>
                 <div className="font-mono text-[11px]" style={{ color: 'var(--text-3)' }}>

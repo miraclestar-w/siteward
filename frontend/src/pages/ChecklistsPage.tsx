@@ -172,7 +172,24 @@ export function ChecklistsPage({ canApprove }: Props) {
               )}
             </div>
 
-            <div className="overflow-x-auto">
+            {/* Mobile Item Cards */}
+            <div className="md:hidden space-y-2 text-xs">
+              {tpl.items.map((it) => (
+                <div key={it.key} className="dcim-subcard p-3 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-indigo-400 font-semibold">{it.key} · {it.title}</span>
+                    <span className="font-mono text-[11px]" style={{ color: 'var(--text-3)' }}>
+                      {it.require_photo ? '📷 必拍' : '可选'}
+                    </span>
+                  </div>
+                  <div className="text-[11px]" style={{ color: 'var(--text-2)' }}>对象：{it.target}</div>
+                  <div className="text-[11px]" style={{ color: 'var(--text-3)' }}>方法：{it.method}</div>
+                  <div className="text-[11px] text-emerald-500">标准：{it.pass_criteria}</div>
+                </div>
+              ))}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead>
                   <tr className="border-b font-mono" style={{ borderColor: 'var(--border)', color: 'var(--text-3)' }}>

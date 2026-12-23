@@ -202,8 +202,8 @@ export function InspectionsPage({
             {inspErr}
           </div>
         )}
-        <div className="dcim-card p-4 flex flex-wrap items-center justify-between gap-3">
-          <div>
+        <div className="dcim-card p-3.5 sm:p-4 flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3">
+          <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <button onClick={onBackToList} className="sw-btn-ghost py-1 px-2">
                 ← 返回列表
@@ -220,7 +220,7 @@ export function InspectionsPage({
             </p>
           </div>
           {canWrite && detail.status !== 'completed' && (
-            <button disabled={completeMut.isPending} onClick={() => completeMut.mutate()} className="sw-btn border-emerald-500/45 text-emerald-400">
+            <button disabled={completeMut.isPending} onClick={() => completeMut.mutate()} className="sw-btn border-emerald-500/45 text-emerald-400 w-full sm:w-auto">
               <CheckCircle2 size={15} />
               <span>完成并归档</span>
             </button>
@@ -243,7 +243,7 @@ export function InspectionsPage({
               </div>
 
               {/* Large Touch Result Toggle Buttons */}
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
                 {(
                   [
                     ['pass', '✓ 通过', '#10b981'],
@@ -257,7 +257,7 @@ export function InspectionsPage({
                       key={val}
                       disabled={!canWrite}
                       onClick={() => itemMut.mutate({ itemId: it.id, body: { result: val } })}
-                      className="py-2.5 font-medium border cursor-pointer transition disabled:opacity-50"
+                      className="py-2.5 px-1 font-medium border cursor-pointer transition disabled:opacity-50 text-xs sm:text-[13px] truncate"
                       style={{
                         background: active ? 'var(--surface)' : 'var(--surface-2)',
                         borderColor: active ? col : 'var(--border)',
@@ -280,7 +280,7 @@ export function InspectionsPage({
                     }
                   }}
                   placeholder="实测数值（如 1.8 秒 / 负载 42% / 0 人）"
-                  className="dcim-subcard px-3 py-2 font-mono"
+                  className="w-full min-w-0 dcim-subcard px-3 py-2 font-mono"
                   style={{ color: 'var(--text)' }}
                 />
                 <input
@@ -291,7 +291,7 @@ export function InspectionsPage({
                     }
                   }}
                   placeholder="扫码/核对资产码或线缆标签码"
-                  className="dcim-subcard px-3 py-2 font-mono"
+                  className="w-full min-w-0 dcim-subcard px-3 py-2 font-mono"
                   style={{ color: 'var(--text)' }}
                 />
               </div>
@@ -358,7 +358,7 @@ export function InspectionsPage({
             <select
               value={newLoc || locData?.rooms[0]?.id || ''}
               onChange={(e) => setNewLoc(e.target.value)}
-              className="dcim-subcard px-3 py-2"
+              className="w-full min-w-0 dcim-subcard px-3 py-2"
               style={{ color: 'var(--text)' }}
             >
               {(locData?.rooms ?? []).map((r) => (
@@ -370,7 +370,7 @@ export function InspectionsPage({
             <select
               value={newTpl || tplData?.items[0]?.id || ''}
               onChange={(e) => setNewTpl(e.target.value)}
-              className="dcim-subcard px-3 py-2"
+              className="w-full min-w-0 dcim-subcard px-3 py-2"
               style={{ color: 'var(--text)' }}
             >
               {(tplData?.items ?? []).map((t) => (
@@ -382,7 +382,7 @@ export function InspectionsPage({
             <select
               value={newType}
               onChange={(e) => setNewType(e.target.value as 'spot_check' | 'acceptance' | 'recheck')}
-              className="dcim-subcard px-3 py-2"
+              className="w-full min-w-0 dcim-subcard px-3 py-2"
               style={{ color: 'var(--text)' }}
             >
               <option value="spot_check">月度飞检</option>

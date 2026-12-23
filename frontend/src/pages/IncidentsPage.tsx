@@ -118,10 +118,10 @@ export function IncidentsPage({ canWrite, onOpenDevice }: Props) {
   return (
     <div className="space-y-5">
       {/* Cross-Workplace Similar-Cause Search + Monthly Report Export */}
-      <div className="dcim-card p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="dcim-card p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3">
           <h2 className="text-sm font-semibold">故障复盘与月报</h2>
-          <div className="flex items-center gap-2 text-xs flex-wrap">
+          <div className="flex items-center gap-2 text-xs flex-wrap w-full sm:w-auto">
             <input
               type="month"
               aria-label="月报月份"

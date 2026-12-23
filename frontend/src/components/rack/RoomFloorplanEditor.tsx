@@ -315,13 +315,13 @@ export function RoomFloorplanEditor({ room, racks, sensors, onClose, onSaved }: 
   const selDoor = selected?.kind === 'door' ? cfg.doors.find((d) => d.id === selected.id) : undefined
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm p-3 sm:p-5 flex items-center justify-center" onClick={onClose}>
+    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm p-0 sm:p-5 flex items-center justify-center" onClick={onClose}>
       <div
-        className="w-full max-w-[1380px] h-[90vh] dcim-card flex flex-col overflow-hidden"
+        className="w-full h-full sm:h-[90vh] sm:max-w-[1380px] min-w-0 dcim-card flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Editor Header */}
-        <div className="px-5 py-3 border-b flex flex-wrap items-center justify-between gap-3 shrink-0" style={{ borderColor: 'var(--border)' }}>
+        <div className="px-3.5 py-2.5 sm:px-5 sm:py-3 border-b flex flex-wrap items-center justify-between gap-2 sm:gap-3 shrink-0" style={{ borderColor: 'var(--border)' }}>
           <div className="flex items-center gap-3 flex-wrap">
             <div>
               <h2 className="text-sm font-semibold">机房空间平面编辑器 · {room.name}</h2>

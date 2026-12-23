@@ -147,15 +147,15 @@ export function ZoomableCanvasFrame({ title, subtitle, actions, children }: Prop
         {renderControls(false)}
       </div>
 
-      {!fullscreen && renderPanZoomViewport(1, 'border overflow-hidden h-[360px]')}
+      {!fullscreen && renderPanZoomViewport(1, 'border overflow-hidden h-[280px] sm:h-[360px]')}
 
       {fullscreen && (
         <div
-          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm p-4 sm:p-6 flex items-center justify-center"
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm p-1.5 sm:p-6 flex items-center justify-center"
           onClick={() => setFullscreen(false)}
         >
           <div
-            className="w-full max-w-[1380px] h-[88vh] dcim-card flex flex-col overflow-hidden"
+            className="w-full max-w-[1380px] h-[94vh] sm:h-[88vh] min-w-0 dcim-card flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <div

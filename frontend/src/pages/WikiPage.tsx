@@ -240,7 +240,7 @@ export function WikiPage({ canWrite, canApprove, isAdmin }: Props) {
         )}
 
         {/* Section Switch Tabs */}
-        <div className="flex flex-wrap gap-1.5 text-xs pt-1">
+        <div className="sw-scroll-tabs text-xs pt-1 pb-0.5">
           <button
             type="button"
             onClick={() => setTab('docs')}
@@ -369,14 +369,14 @@ export function WikiPage({ canWrite, canApprove, isAdmin }: Props) {
               ))}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <div className="relative">
+            <div className="flex flex-wrap items-center gap-2 text-xs w-full sm:w-auto">
+              <div className="relative flex-1 sm:flex-initial min-w-0">
                 <Search size={13} className="absolute left-2.5 top-2.5" style={{ color: 'var(--text-3)' }} />
                 <input
                   value={qaKeyword}
                   onChange={(e) => setQaKeyword(e.target.value)}
                   placeholder="搜索症状 / 设备型号 / 标签..."
-                  className="dcim-subcard pl-8 pr-3 py-1.5 w-56 text-xs"
+                  className="dcim-subcard pl-8 pr-3 py-1.5 w-full sm:w-56 text-xs"
                   style={{ color: 'var(--text)' }}
                 />
               </div>
@@ -872,7 +872,7 @@ function WikiPageDocViewer({
   const activeMDVal = creatingDoc ? draftMD : (editing ? draftMD : displayedMD)
 
   return (
-    <div className="dcim-card p-5 lg:col-span-9 space-y-3 min-w-0">
+    <div className="dcim-card p-3.5 sm:p-5 lg:col-span-9 space-y-3 min-w-0 w-full overflow-hidden">
       {isEditingOrCreating ? (
         <div className="space-y-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b" style={{ borderColor: 'var(--border)' }}>

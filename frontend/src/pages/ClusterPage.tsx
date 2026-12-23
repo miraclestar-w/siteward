@@ -237,7 +237,7 @@ export function ClusterPage({ isAdmin, simulatorEnabled }: Props) {
       </div>
       {/* Global DingTalk Routing + Event Archival */}
       {isAdmin && (
-        <div className="dcim-card p-6 space-y-4 text-xs">
+        <div className="dcim-card p-4 sm:p-6 space-y-4 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold">通知与历史数据维护</h2>
             {opMsg && <span className="text-emerald-500 font-mono">{opMsg}</span>}
@@ -275,7 +275,7 @@ export function ClusterPage({ isAdmin, simulatorEnabled }: Props) {
             </div>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t" style={{ borderColor: 'var(--border)' }}>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button onClick={() => saveAlertMut.mutate()} className="sw-btn">
                 保存通知配置
               </button>

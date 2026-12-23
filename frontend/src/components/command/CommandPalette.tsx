@@ -41,15 +41,15 @@ export function CommandPalette({ open, onClose, onPickRoom, onPickDevice }: Prop
 
   return (
     <div
-      className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-start justify-center pt-20 p-4"
+      className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-start justify-center pt-8 sm:pt-20 p-3 sm:p-4"
       onClick={onClose}
     >
       <div
-        className="dcim-card w-full max-w-lg overflow-hidden shadow-2xl"
+        className="dcim-card w-full max-w-lg min-w-0 overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-4 py-3 border-b flex items-center gap-2.5" style={{ borderColor: 'var(--border)' }}>
-          <Search size={15} style={{ color: 'var(--text-3)' }} />
+        <div className="px-3.5 sm:px-4 py-3 border-b flex items-center gap-2.5 min-w-0" style={{ borderColor: 'var(--border)' }}>
+          <Search size={15} className="shrink-0" style={{ color: 'var(--text-3)' }} />
           <input
             autoFocus
             value={query}
@@ -57,13 +57,18 @@ export function CommandPalette({ open, onClose, onPickRoom, onPickDevice }: Prop
             onKeyDown={(e) => {
               if (e.key === 'Escape') onClose()
             }}
-            placeholder="搜索机房、设备名、管理 IP、资产编号或型号..."
-            className="flex-1 bg-transparent text-sm outline-none"
+            placeholder="搜索机房、设备名、管理 IP 或型号..."
+            className="flex-1 min-w-0 bg-transparent text-sm outline-none"
             style={{ color: 'var(--text)' }}
           />
-          <kbd className="text-[11px] font-mono px-1.5 py-0.5 dcim-subcard" style={{ color: 'var(--text-3)' }}>
-            ESC
-          </kbd>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-[11px] font-mono px-2 py-1 dcim-subcard shrink-0 cursor-pointer"
+            style={{ color: 'var(--text-3)' }}
+          >
+            关闭
+          </button>
         </div>
 
         <div className="max-h-80 overflow-y-auto p-2 space-y-3 text-xs">

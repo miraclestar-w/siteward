@@ -67,9 +67,10 @@ export function HorizontalBarChart({
           return `<div style="font-weight:600;margin-bottom:2px">${item.label}</div><div>${item.value}${unit}${item.detail ? `<br/><span style="opacity:0.75">${item.detail}</span>` : ''}</div>`
         },
       },
-      grid: { top: 8, right: 42, bottom: 20, left: 108 },
+      grid: { top: 8, right: 38, bottom: 20, left: 96 },
       xAxis: {
         type: 'value',
+        minInterval: 1,
         splitLine: { lineStyle: { color: gridColor, type: 'dashed' } },
         axisLabel: { color: axisText, fontSize: 11 },
       },

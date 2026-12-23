@@ -11,6 +11,7 @@ import {
   FolderKanban,
   LayoutDashboard,
   LogOut,
+  Menu,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -21,6 +22,7 @@ import {
   ShieldCheck,
   Sun,
   Wrench,
+  X,
 } from 'lucide-react'
 import { AuthError, api } from './api/client'
 import { useLiveWS } from './api/useLiveWS'
@@ -175,7 +177,8 @@ export function App() {
     const raw = Number(localStorage.getItem('siteward_refresh_sec') || '15')
     return Number.isFinite(raw) ? raw : 15
   })
-  const [treeOpen, setTreeOpen] = useState(() => (typeof window === 'undefined' ? true : window.innerWidth >= 768))
+  const [treeOpen, setTreeOpen] = useState(true)
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false)
   const [roomsExpanded, setRoomsExpanded] = useState(false)
   const [inspectorInitialTab, setInspectorInitialTab] = useState<'ports' | 'overview' | undefined>(undefined)
   const [expandedLocIds, setExpandedLocIds] = useState<Set<string>>(() => new Set())
@@ -191,9 +194,8 @@ export function App() {
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 767px)')
     const onChange = (e: MediaQueryListEvent) => {
-      if (e.matches) setTreeOpen(false)
+      if (!e.matches) setMobileDrawerOpen(false)
     }
-    if (mq.matches) setTreeOpen(false)
     mq.addEventListener('change', onChange)
     return () => mq.removeEventListener('change', onChange)
   }, [])
@@ -430,34 +432,134 @@ export function App() {
   const currentTitle =
     state.page === 'mobile_inspect' ? '现场飞检' : currentNav?.label || '风险总览'
 
+  const handleNavPick = (key: RoutePage) => {
+    navigate({ page: key, inspectionId: '' })
+    setMobileDrawerOpen(false)
+  }
+
+  const handleRoomPick = (rid: string) => {
+    navigate({ page: 'room', roomId: rid, rackId: '' })
+    setMobileDrawerOpen(false)
+  }
+
+  const renderNavGroups = (expanded: boolean, isMobileDrawer: boolean) =>
+    visibleGroups.map((group) => (
+      <div key={group.id} className="space-y-1 w-full">
+        {expanded && (
+          <div className="px-2.5 pb-1 text-[11px] font-semibold tracking-wide" style={{ color: 'var(--text-3)' }}>
+            {group.title}
+          </div>
+        )}
+        {group.items.map(({ key, label, icon: Icon }) => {
+          const active = state.page === key
+          const isRoomMenu = key === 'room'
+          const showSubRooms = isRoomMenu && expanded && roomsExpanded
+          return (
+            <div key={key}>
+              <div
+                className="w-full flex items-center justify-between border transition"
+                style={{
+                  background: active ? 'var(--surface-2)' : 'transparent',
+                  borderColor: active ? 'var(--border-strong)' : 'transparent',
+                }}
+              >
+                <button
+                  onClick={() => {
+                    if (isRoomMenu && state.page === 'room' && expanded && !isMobileDrawer) {
+                      setRoomsExpanded((v) => !v)
+                      return
+                    }
+                    handleNavPick(key)
+                  }}
+                  title={expanded ? undefined : label}
+                  className={`flex-1 flex items-center ${
+                    expanded ? 'justify-start px-2.5 py-2 md:py-1.5' : 'justify-center py-2'
+                  } text-[13px] cursor-pointer min-w-0`}
+                  style={{
+                    color: active ? 'var(--text)' : 'var(--text-2)',
+                    fontWeight: active ? 500 : 400,
+                  }}
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Icon size={15} style={{ color: active ? 'var(--text)' : 'var(--text-3)' }} className="shrink-0" />
+                    {expanded && <span className="truncate">{label}</span>}
+                  </span>
+                </button>
+                {expanded && key === 'rectifications' && overdueCnt > 0 && (
+                  <span className="mr-2 px-1.5 py-0.5 text-[10px] font-mono border border-rose-500/40 bg-rose-500/14 text-rose-400 shrink-0">
+                    {overdueCnt}
+                  </span>
+                )}
+                {expanded && isRoomMenu && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setRoomsExpanded((v) => !v)
+                    }}
+                    aria-label={showSubRooms ? '折叠机房列表' : '展开机房列表'}
+                    className="px-2.5 py-2 md:py-1.5 cursor-pointer hover:opacity-80 shrink-0"
+                    style={{ color: 'var(--text-3)' }}
+                  >
+                    <ChevronRight
+                      size={13}
+                      className={`transition-transform ${showSubRooms ? 'rotate-90' : ''}`}
+                    />
+                  </button>
+                )}
+              </div>
+
+              {showSubRooms && (
+                <div className="mt-1 ml-4 pl-2.5 border-l space-y-0.5" style={{ borderColor: 'var(--border)' }}>
+                  {renderLocationTree(locTree?.tree ?? [], state.roomId, expandedLocIds, toggleLocExpand, handleRoomPick)}
+                </div>
+              )}
+            </div>
+          )
+        })}
+      </div>
+    ))
+
   return (
-    <div className="h-screen flex flex-col overflow-hidden">
+    <div className="h-screen flex flex-col overflow-hidden w-full max-w-full">
       {/* 48px Global Topbar */}
       <header
-        className="h-12 border-b px-4 flex items-center justify-between gap-3 shrink-0 sticky top-0 z-30 backdrop-blur-md"
+        className="h-12 border-b px-3 sm:px-4 flex items-center justify-between gap-2 sm:gap-3 shrink-0 sticky top-0 z-30 backdrop-blur-md w-full min-w-0"
         style={{ background: 'var(--rail)', borderColor: 'var(--border)' }}
       >
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 md:flex-initial">
+          {state.page !== 'mobile_inspect' && (
+            <>
+              <button
+                type="button"
+                onClick={() => setMobileDrawerOpen(true)}
+                className="md:hidden p-2 -ml-1 hover:opacity-80 cursor-pointer inline-flex items-center justify-center shrink-0"
+                style={{ color: 'var(--text-2)' }}
+                aria-label="打开导航菜单"
+              >
+                <Menu size={18} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setTreeOpen((v) => !v)}
+                className="hidden md:inline-flex p-1.5 hover:opacity-80 cursor-pointer shrink-0"
+                style={{ color: 'var(--text-3)' }}
+                aria-label="切换导航栏"
+              >
+                {treeOpen ? <PanelLeftClose size={15} /> : <PanelLeftOpen size={15} />}
+              </button>
+            </>
+          )}
+
           <button
             onClick={() => navigate({ page: 'governance', deviceId: '', portId: '', inspectionId: '' })}
-            className="flex items-center gap-2.5 cursor-pointer shrink-0"
+            className="flex items-center gap-2 cursor-pointer shrink-0"
           >
-            <SiteWardLogo size={24} inverse={!isDark} />
+            <SiteWardLogo size={22} inverse={!isDark} />
             <span className="text-sm font-semibold tracking-tight hidden sm:inline">SiteWard</span>
           </button>
 
-          {state.page !== 'mobile_inspect' && (
-            <button
-              onClick={() => setTreeOpen((v) => !v)}
-              className="p-1.5 hover:opacity-80 cursor-pointer inline-flex"
-              style={{ color: 'var(--text-3)' }}
-              aria-label="切换导航栏"
-            >
-              {treeOpen ? <PanelLeftClose size={15} /> : <PanelLeftOpen size={15} />}
-            </button>
-          )}
-
-          <span className="text-xs font-medium truncate" style={{ color: 'var(--text-2)' }}>
+          <span className="text-xs font-medium truncate min-w-0" style={{ color: 'var(--text-2)' }}>
             {currentTitle}
           </span>
         </div>
@@ -474,11 +576,21 @@ export function App() {
           <kbd className="font-mono text-[10px] px-1.5 py-0.5 dcim-subcard">⌘K</kbd>
         </button>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setCmdOpen(true)}
+            className="md:hidden p-1.5 border cursor-pointer hover:border-[#4a4c52] transition inline-flex items-center justify-center"
+            style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-2)' }}
+            aria-label="全局搜索"
+          >
+            <Search size={14} />
+          </button>
+
           {overdueCnt > 0 && (
             <button
               onClick={() => navigate({ page: 'rectifications' })}
-              className="px-2.5 py-1 text-xs font-mono font-semibold cursor-pointer bg-rose-500/15 text-rose-500 border border-rose-500/30 alarm-glow"
+              className="px-2 py-1 text-[11px] sm:text-xs font-mono font-semibold cursor-pointer bg-rose-500/15 text-rose-500 border border-rose-500/30 alarm-glow shrink-0"
             >
               {overdueCnt} 逾期
             </button>
@@ -494,7 +606,7 @@ export function App() {
 
           <button
             onClick={() => setIsDark(!isDark)}
-            className="p-1.5 border cursor-pointer hover:border-[#4a4c52] transition"
+            className="p-1.5 border cursor-pointer hover:border-[#4a4c52] transition inline-flex items-center justify-center"
             style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text-2)' }}
             aria-label="切换主题"
           >
@@ -529,98 +641,89 @@ export function App() {
         </div>
       </header>
 
+      {/* Mobile Slide-Over Navigation Drawer */}
+      {mobileDrawerOpen && state.page !== 'mobile_inspect' && (
+        <div
+          className="fixed inset-0 z-50 md:hidden flex bg-black/65 backdrop-blur-[2px]"
+          onClick={() => setMobileDrawerOpen(false)}
+        >
+          <aside
+            className="w-[272px] max-w-[82vw] h-full border-r flex flex-col shadow-2xl"
+            style={{ background: 'var(--rail)', borderColor: 'var(--border-strong)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="h-12 px-4 border-b flex items-center justify-between shrink-0" style={{ borderColor: 'var(--border)' }}>
+              <div className="flex items-center gap-2.5">
+                <SiteWardLogo size={22} inverse={!isDark} />
+                <span className="text-sm font-semibold">SiteWard</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileDrawerOpen(false)}
+                className="p-1.5 cursor-pointer"
+                style={{ color: 'var(--text-3)' }}
+                aria-label="关闭导航菜单"
+              >
+                <X size={17} />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto px-3 py-3.5 space-y-4">
+              {renderNavGroups(true, true)}
+            </div>
+            <div className="p-3 border-t space-y-2 text-xs shrink-0" style={{ borderColor: 'var(--border)' }}>
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleNavPick('settings')}
+                  className="font-medium truncate hover:underline cursor-pointer"
+                  style={{ color: 'var(--text-2)' }}
+                >
+                  {user.display_name || user.username}
+                </button>
+                {demoNoAuth ? (
+                  <span className="px-1.5 py-0.5 text-[10px] font-mono border border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
+                    免密演示
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileDrawerOpen(false)
+                      void handleLogout()
+                    }}
+                    className="text-rose-400 font-mono cursor-pointer"
+                  >
+                    退出登录
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => handleNavPick('welcome')}
+                className="w-full sw-btn-ghost py-1.5 text-xs"
+              >
+                查看系统门户概览 →
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
+
       {/* Main Body */}
-      <div className="flex-1 flex min-h-0">
+      <div className="flex-1 flex min-h-0 min-w-0">
         {state.page !== 'mobile_inspect' && (
           <aside
-            className={`${
+            className={`hidden md:flex ${
               treeOpen ? 'w-56 px-2.5' : 'w-14 px-1.5 items-center'
-            } shrink-0 border-r py-3.5 flex flex-col gap-4 transition-all duration-150 overflow-y-auto`}
+            } shrink-0 border-r py-3.5 flex-col gap-4 transition-all duration-150 overflow-y-auto`}
             style={{ background: 'var(--rail)', borderColor: 'var(--border)' }}
           >
-            {visibleGroups.map((group) => (
-              <div key={group.id} className="space-y-1 w-full">
-                {treeOpen && (
-                  <div className="px-2.5 pb-1 text-[11px] font-semibold tracking-wide" style={{ color: 'var(--text-3)' }}>
-                    {group.title}
-                  </div>
-                )}
-                {group.items.map(({ key, label, icon: Icon }) => {
-                  const active = state.page === key
-                  const isRoomMenu = key === 'room'
-                  const showSubRooms = isRoomMenu && treeOpen && roomsExpanded
-                  return (
-                    <div key={key}>
-                      <div
-                        className="w-full flex items-center justify-between border transition"
-                        style={{
-                          background: active ? 'var(--surface-2)' : 'transparent',
-                          borderColor: active ? 'var(--border-strong)' : 'transparent',
-                        }}
-                      >
-                        <button
-                          onClick={() => {
-                            if (isRoomMenu && state.page === 'room' && treeOpen) {
-                              setRoomsExpanded((v) => !v)
-                              return
-                            }
-                            navigate({ page: key, inspectionId: '' })
-                          }}
-                          title={treeOpen ? undefined : label}
-                          className={`flex-1 flex items-center ${
-                            treeOpen ? 'justify-start px-2.5 py-1.5' : 'justify-center py-2'
-                          } text-[13px] cursor-pointer min-w-0`}
-                          style={{
-                            color: active ? 'var(--text)' : 'var(--text-2)',
-                            fontWeight: active ? 500 : 400,
-                          }}
-                        >
-                          <span className="flex items-center gap-2.5 min-w-0">
-                            <Icon size={15} style={{ color: active ? 'var(--text)' : 'var(--text-3)' }} className="shrink-0" />
-                            {treeOpen && <span className="truncate">{label}</span>}
-                          </span>
-                        </button>
-                        {treeOpen && key === 'rectifications' && overdueCnt > 0 && (
-                          <span className="mr-2 px-1.5 py-0.5 text-[10px] font-mono border border-rose-500/40 bg-rose-500/14 text-rose-400 shrink-0">
-                            {overdueCnt}
-                          </span>
-                        )}
-                        {treeOpen && isRoomMenu && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              setRoomsExpanded((v) => !v)
-                            }}
-                            aria-label={showSubRooms ? '折叠机房列表' : '展开机房列表'}
-                            className="px-2 py-1.5 cursor-pointer hover:opacity-80 shrink-0"
-                            style={{ color: 'var(--text-3)' }}
-                          >
-                            <ChevronRight
-                              size={13}
-                              className={`transition-transform ${showSubRooms ? 'rotate-90' : ''}`}
-                            />
-                          </button>
-                        )}
-                      </div>
-
-                      {showSubRooms && (
-                        <div className="mt-1 ml-4 pl-2.5 border-l space-y-0.5" style={{ borderColor: 'var(--border)' }}>
-                          {renderLocationTree(locTree?.tree ?? [], state.roomId, expandedLocIds, toggleLocExpand, (rid) =>
-                            navigate({ page: 'room', roomId: rid, rackId: '' }),
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-            ))}
+            {renderNavGroups(treeOpen, false)}
           </aside>
         )}
 
-        {/* Primary View Area */}
-        <main key={state.page} className="flex-1 p-5 sm:p-7 max-w-[1440px] w-full mx-auto overflow-y-auto overflow-x-hidden page-enter">
+        {/* Primary View Area (min-w-0 prevents wide tables/charts from blowing out mobile viewport) */}
+        <main key={state.page} className="flex-1 min-w-0 px-3 py-3.5 sm:p-6 max-w-[1440px] w-full mx-auto overflow-y-auto overflow-x-hidden page-enter">
           <Suspense
             fallback={
               <div className="dcim-card p-8 text-center text-xs font-mono" style={{ color: 'var(--text-3)' }}>

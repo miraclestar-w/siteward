@@ -245,8 +245,8 @@ export function DashboardPage({
 
       {/* Row 2: Compact High-Density Room Table (8 cols) + Event/ISP Feed (4 cols) */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-        <div className="xl:col-span-8 dcim-card p-5 space-y-3 overflow-x-auto">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="xl:col-span-8 dcim-card p-4 sm:p-5 space-y-3 min-w-0">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold">各机房运行压缩清单 ({sortedRooms.length})</h2>
               <div className="text-[11px] font-mono" style={{ color: 'var(--text-3)' }}>
@@ -279,6 +279,41 @@ export function DashboardPage({
             </div>
           </div>
 
+          {/* Mobile Room Cards */}
+          <div className="md:hidden space-y-2">
+            {filteredRooms.slice(0, showAllRooms ? filteredRooms.length : 6).map((rm) => {
+              const temp = rm.avg_temp_c
+              const pwr = rm.total_power_kw
+              const st = (rm.alert_count ?? 0) > 0 ? 'critical' : temp && temp > 27 ? 'warning' : 'online'
+              return (
+                <button
+                  key={rm.id}
+                  type="button"
+                  onClick={() => setRoomSnapshot(rm)}
+                  className="w-full dcim-subcard p-3 text-left flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="font-semibold text-xs truncate">
+                      {rm.name} <span className="font-mono font-normal text-[11px]" style={{ color: 'var(--text-3)' }}>({rm.code})</span>
+                    </div>
+                    <div className="font-mono text-[11px] flex flex-wrap gap-2" style={{ color: 'var(--text-2)' }}>
+                      <span>{rm.rack_count}柜·{rm.device_count}台</span>
+                      <span className={temp && temp > 27 ? 'text-amber-500' : 'text-emerald-500'}>
+                        {temp !== undefined && telemetryEnabled ? `${temp.toFixed(1)}°C` : '—'}
+                      </span>
+                      <span>{pwr !== undefined ? `${pwr.toFixed(1)}kW` : '—'}</span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <StatusBadge status={st} label={(rm.alert_count ?? 0) > 0 ? `${rm.alert_count} 告警` : undefined} />
+                    <ChevronRight size={14} style={{ color: 'var(--text-3)' }} />
+                  </div>
+                </button>
+              )
+            })}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-xs text-left border-collapse">
             <thead>
               <tr className="border-b font-mono" style={{ borderColor: 'var(--border)', color: 'var(--text-3)' }}>
@@ -326,9 +361,10 @@ export function DashboardPage({
               })}
             </tbody>
           </table>
+          </div>
         </div>
 
-        <div className="xl:col-span-4 dcim-card p-5 flex flex-col justify-between gap-3">
+        <div className="xl:col-span-4 dcim-card p-4 sm:p-5 flex flex-col justify-between gap-3 min-w-0">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold">实时告警与链路波动流</h2>
             <button onClick={onOpenAlarms} className="text-xs cursor-pointer hover:underline text-sky-400">
@@ -386,7 +422,7 @@ export function DashboardPage({
 
       {/* Row 3: Traffic Curve + Real UPS Host & Battery Bank Health Matrix */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
-        <div className="xl:col-span-6 dcim-card p-5 flex flex-col gap-3">
+        <div className="xl:col-span-6 dcim-card p-4 sm:p-5 flex flex-col gap-3 min-w-0">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold">全网汇聚流量与波动标记</h2>
             <span className="text-[11px] font-mono" style={{ color: 'var(--text-3)' }}>
@@ -432,13 +468,43 @@ export function DashboardPage({
           )}
         </div>
 
-        <div className="xl:col-span-6 dcim-card p-5 space-y-3 overflow-x-auto">
-          <div className="flex items-center justify-between">
+        <div className="xl:col-span-6 dcim-card p-4 sm:p-5 space-y-3 min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold">UPS 主机与电池健康矩阵</h2>
             <span className="text-[11px] font-mono" style={{ color: 'var(--text-3)' }}>
               点击主机弹出设备编辑卡片
             </span>
           </div>
+          {/* Mobile UPS Cards */}
+          <div className="md:hidden space-y-2">
+            {upsHosts.map((u) => {
+              const bat = batByHost.get(u.name)
+              const bAttrs = (bat?.attrs || {}) as Record<string, unknown>
+              const uAttrs = (u.attrs || {}) as Record<string, unknown>
+              return (
+                <button
+                  key={u.id}
+                  type="button"
+                  onClick={() => onOpenDevice(u.id, 'overview')}
+                  className="w-full dcim-subcard p-3 text-left flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <div className="min-w-0 space-y-0.5 font-mono text-[11px]">
+                    <div className="text-xs font-semibold truncate" style={{ color: 'var(--text)' }}>
+                      {u.name} · {u.vendor} {String(uAttrs.capacity_kva ?? 10)}kVA
+                    </div>
+                    <div className="truncate" style={{ color: 'var(--text-3)' }}>
+                      {bat ? bat.name : '内置电池组'} · {bat
+                        ? `${String(bAttrs.battery_voltage_v ?? 72)}V · SOH ${String(bAttrs.battery_soh_pct ?? 98)}% · ${String(bAttrs.autonomy_min ?? 45)}m`
+                        : String(uAttrs.input_phase || '双路供电')}
+                    </div>
+                  </div>
+                  <StatusBadge status={u.status} />
+                </button>
+              )
+            })}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-xs text-left border-collapse">
             <thead>
               <tr className="border-b font-mono" style={{ borderColor: 'var(--border)', color: 'var(--text-3)' }}>
@@ -480,6 +546,7 @@ export function DashboardPage({
               })}
             </tbody>
           </table>
+          </div>
         </div>
       </div>
 

@@ -417,16 +417,16 @@ export function RacksPage({
   return (
     <div className="space-y-5">
       {/* Compact Unified Room Command Bar (No Cluttered Button Spread) */}
-      <div className="dcim-card px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div className="flex items-center gap-2.5 min-w-0 flex-1 sm:flex-initial">
+      <div className="dcim-card px-3.5 py-3 sm:px-4 flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5 sm:gap-3 text-xs">
+        <div className="flex items-center gap-2 min-w-0 w-full sm:w-auto sm:flex-initial">
           <span className="text-[11px] font-mono shrink-0" style={{ color: 'var(--text-3)' }}>
-            机房切换
+            机房
           </span>
           <select
             aria-label="选择机房"
             value={activeRoomId}
             onChange={(e) => onSelectRoom(e.target.value)}
-            className="dcim-subcard px-2.5 py-1.5 font-mono min-w-[240px] max-w-full cursor-pointer"
+            className="dcim-subcard px-2.5 py-1.5 font-mono flex-1 min-w-0 sm:min-w-[240px] max-w-full cursor-pointer"
             style={{ color: 'var(--text)' }}
           >
             {roomGroups.length > 0
@@ -450,7 +450,7 @@ export function RacksPage({
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
           {/* Compact 4-Layer Map Mode Switcher */}
           <div className="inline-flex border p-0.5" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
             {(
@@ -724,12 +724,12 @@ export function RacksPage({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 sm:gap-6 items-start">
         {/* Left 6 Cols: Architectural Room Blueprint + Rack Switch Strip + Env Sensors */}
-        <div className="xl:col-span-6 space-y-5">
-          <div className={`dcim-card p-5 space-y-4 ${hasLeak ? 'siteward-glow-stage' : ''}`}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
+        <div className="xl:col-span-6 space-y-5 min-w-0">
+          <div className={`dcim-card p-3.5 sm:p-5 space-y-4 ${hasLeak ? 'siteward-glow-stage' : ''}`}>
+            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <div className="inline-flex border p-0.5 text-xs" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
                   <button
                     type="button"

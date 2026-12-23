@@ -418,13 +418,33 @@ export function RackElevationView({
         </div>
       )}
 
+      {/* Mobile Compact A/B PDU Strip (frees full chassis width on small screens) */}
+      <div className="md:hidden grid grid-cols-2 gap-2 text-[11px] font-mono">
+        <button
+          type="button"
+          onClick={() => sidePDUs[0] && onOpenDevice(sidePDUs[0].id)}
+          className="dcim-subcard px-2.5 py-1.5 flex items-center justify-between cursor-pointer"
+        >
+          <span className="text-sky-400 font-semibold">PDU-A</span>
+          <span style={{ color: 'var(--text-3)' }}>{sidePDUs[0] ? '在线' : 'A路'}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => (sidePDUs[1] || sidePDUs[0]) && onOpenDevice((sidePDUs[1] || sidePDUs[0]).id)}
+          className="dcim-subcard px-2.5 py-1.5 flex items-center justify-between cursor-pointer"
+        >
+          <span className="text-amber-400 font-semibold">PDU-B</span>
+          <span style={{ color: 'var(--text-3)' }}>{sidePDUs[1] ? '在线' : 'B路'}</span>
+        </button>
+      </div>
+
       {/* Physical Chassis Frame with Left/Right PDU Rails + 42U Grid */}
       <div className="flex gap-2.5 items-stretch">
         {/* Left Vertical PDU-A Rail */}
         <button
           type="button"
           onClick={() => sidePDUs[0] && onOpenDevice(sidePDUs[0].id)}
-          className="w-11 border py-2.5 px-1 flex flex-col items-center justify-between shrink-0 cursor-pointer hover:border-[#5b5e68] transition"
+          className="hidden md:flex w-11 border py-2.5 px-1 flex-col items-center justify-between shrink-0 cursor-pointer hover:border-[#5b5e68] transition"
           style={{ background: '#090b0f', borderColor: 'var(--border-strong)' }}
           title={sidePDUs[0]?.name || 'PDU-A 供电排'}
         >
@@ -685,7 +705,7 @@ export function RackElevationView({
         <button
           type="button"
           onClick={() => (sidePDUs[1] || sidePDUs[0]) && onOpenDevice((sidePDUs[1] || sidePDUs[0]).id)}
-          className="w-11 border py-2.5 px-1 flex flex-col items-center justify-between shrink-0 cursor-pointer hover:border-[#5b5e68] transition"
+          className="hidden md:flex w-11 border py-2.5 px-1 flex-col items-center justify-between shrink-0 cursor-pointer hover:border-[#5b5e68] transition"
           style={{ background: '#090b0f', borderColor: 'var(--border-strong)' }}
           title={(sidePDUs[1] || sidePDUs[0])?.name || 'PDU-B 冗余供电排'}
         >

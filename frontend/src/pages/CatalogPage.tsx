@@ -108,8 +108,8 @@ export function CatalogPage({ isAdmin = false }: { isAdmin?: boolean }) {
   return (
     <div className="space-y-5">
       {/* Search & Filter Header */}
-      <div className="dcim-card p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="dcim-card p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3">
           <div>
             <h2 className="text-sm font-semibold">标准设备物模型库</h2>
             <div className="text-[11px] font-mono mt-0.5" style={{ color: 'var(--text-3)' }}>
@@ -117,14 +117,14 @@ export function CatalogPage({ isAdmin = false }: { isAdmin?: boolean }) {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <div className="relative">
+          <div className="flex flex-wrap items-center gap-2 text-xs w-full sm:w-auto">
+            <div className="relative flex-1 sm:flex-initial min-w-[160px]">
               <Search size={13} className="absolute left-2.5 top-2.5" style={{ color: 'var(--text-3)' }} />
               <input
                 value={keyword}
                 onChange={(e) => setKeyword(e.target.value)}
                 placeholder="搜索型号 / 厂商 / 规格..."
-                className="dcim-subcard pl-8 pr-3 py-1.5 w-52 text-xs"
+                className="dcim-subcard pl-8 pr-3 py-1.5 w-full sm:w-52 text-xs"
                 style={{ color: 'var(--text)' }}
               />
             </div>
@@ -212,7 +212,7 @@ export function CatalogPage({ isAdmin = false }: { isAdmin?: boolean }) {
         )}
 
         {/* Category Filter Tabs */}
-        <div className="flex flex-wrap gap-1.5 text-xs">
+        <div className="sw-scroll-tabs text-xs pb-0.5">
           <button
             type="button"
             onClick={() => setCatFilter('all')}

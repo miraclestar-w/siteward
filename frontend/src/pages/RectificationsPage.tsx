@@ -100,10 +100,10 @@ export function RectificationsPage({ role, onOpenDevice }: Props) {
         </div>
       </div>
 
-      <div className="dcim-card p-6 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="dcim-card p-4 sm:p-6 space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
         <h2 className="text-sm font-semibold">整改单{role === 'vendor' ? '（本司负责）' : ''}</h2>
-        <div className="flex items-center gap-1.5 text-xs">
+        <div className="sw-scroll-tabs text-xs pb-0.5">
           {(
             [
               ['', '全部'],

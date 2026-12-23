@@ -208,8 +208,8 @@ export function SettingsPage({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5">
+        <div className="sw-scroll-tabs text-xs pb-0.5">
           {(
             [
               ['account', '个人与偏好'],
@@ -231,7 +231,7 @@ export function SettingsPage({
 
       {tab === 'account' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="dcim-card p-6 space-y-4 text-xs">
+          <div className="dcim-card p-4 sm:p-6 space-y-4 text-xs min-w-0">
             <h2 className="text-sm font-semibold">个人资料与通知方式</h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="space-y-1">
@@ -747,14 +747,14 @@ export function SettingsPage({
             </div>
           )}
 
-          <div className="dcim-card p-6 space-y-3">
-            <div className="flex items-center justify-between">
+          <div className="dcim-card p-4 sm:p-6 space-y-3 min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-semibold">最近配置与资产变更审计日志</h2>
               <button onClick={() => void refetchAudit()} className="sw-btn-ghost py-1 px-2.5">
                 刷新日志
               </button>
             </div>
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto max-w-full">
               <table className="w-full text-left">
                 <thead>
                   <tr className="border-b font-mono" style={{ borderColor: 'var(--border)', color: 'var(--text-3)' }}>
