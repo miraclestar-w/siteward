@@ -1,0 +1,57 @@
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+
+linters:
+  default: none
+  enable:
+    - govet
+    - staticcheck
+    - ineffassign
+    - unused
+    - misspell
+    - unconvert
+    - bodyclose
+    - errorlint
+  settings:
+    govet:
+      enable-all: false
+      enable:
+        - assign
+        - atomic
+        - bools
+        - copylocks
+        - httpresponse
+        - loopclosure
+        - lostcancel
+        - nilfunc
+        - printf
+        - stdmethods
+        - structtag
+        - unreachable
+        - unusedresult
+    staticcheck:
+      checks:
+        - "all"
+        - "-ST1000"
+        - "-ST1003"
+        - "-QF1001"
+        - "-QF1003"
+    misspell:
+      locale: US
+  exclusions:
+    generated: lax
+    rules:
+      - path: _test\.go
+        linters:
+          - bodyclose
+          - errorlint
+      - path: internal/mocktarget/
+        linters:
+          - bodyclose
+
+formatters:
+  enable:
+    - gofmt

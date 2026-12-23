@@ -9,10 +9,15 @@ COPY backend ./backend
 RUN cd backend && CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -tags "${GO_BUILD_TAGS}" -o /out/dcim-server ./cmd/server
 
 FROM alpine:3.21
-RUN apk add --no-cache ca-certificates tzdata wget
+RUN apk add --no-cache ca-certificates tzdata wget \
+ && addgroup -g 10001 -S siteward \
+ && adduser -u 10001 -S -G siteward -H siteward
 WORKDIR /app
 COPY --from=builder /out/dcim-server /app/dcim-server
 COPY catalog /app/catalog
 COPY backend/migrations /app/migrations
-EXPOSE 8080
+RUN mkdir -p /app/data/tsdb /app/data/uploads \
+ && chown -R siteward:siteward /app
+USER siteward
+EXPOSE 8081
 ENTRYPOINT ["/app/dcim-server"]

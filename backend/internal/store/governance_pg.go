@@ -1625,6 +1625,81 @@ func RenderMonthlyReportMarkdown(rep *domain.MonthlyReport) string {
 	return b.String()
 }
 
+// ScanAndEscalateOverdueRectifications atomically marks overdue open rectifications as escalated_to_hq=true
+// (using Asia/Shanghai calendar date), records audit entries, and returns both newly escalated items and
+// open items due within the next 48 hours for proactive reminders.
+func (s *PGStore) ScanAndEscalateOverdueRectifications(ctx context.Context) (escalated []domain.Rectification, dueSoon []domain.Rectification, err error) {
+	todayStr := time.Now().In(ShanghaiLoc).Format("2006-01-02")
+	soonStr := time.Now().In(ShanghaiLoc).AddDate(0, 0, 2).Format("2006-01-02")
+
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	rows, err := tx.Query(ctx, `
+		UPDATE rectifications r
+		SET escalated_to_hq = true, updated_at = now()
+		FROM locations l
+		WHERE r.location_id = l.id
+		  AND r.status <> 'verified'
+		  AND r.escalated_to_hq = false
+		  AND r.due_date < $1::date
+		RETURNING r.id::text, r.code, r.location_id::text, l.name, r.title, r.risk_level, r.owner_name, to_char(r.due_date, 'YYYY-MM-DD'), r.status`, todayStr)
+	if err != nil {
+		return nil, nil, err
+	}
+	for rows.Next() {
+		var r domain.Rectification
+		if scanErr := rows.Scan(&r.ID, &r.Code, &r.LocationID, &r.LocationName, &r.Title, &r.RiskLevel, &r.OwnerName, &r.DueDate, &r.Status); scanErr != nil {
+			rows.Close()
+			return nil, nil, scanErr
+		}
+		r.EscalatedToHQ = true
+		r.IsOverdue = true
+		escalated = append(escalated, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, nil, err
+	}
+	rows.Close()
+
+	for _, r := range escalated {
+		diffJSON, _ := json.Marshal(map[string]any{"code": r.Code, "due_date": r.DueDate, "escalated_to_hq": true})
+		_, _ = tx.Exec(ctx, `
+			INSERT INTO audit_logs (actor, action, entity_type, entity_id, diff)
+			VALUES ('scheduler', 'auto_escalate_overdue', 'rectification', $1, $2::jsonb)`,
+			r.ID, diffJSON)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, nil, err
+	}
+
+	soonRows, err := s.Pool.Query(ctx, `
+		SELECT r.id::text, r.code, r.location_id::text, l.name, r.title, r.risk_level, r.owner_name, to_char(r.due_date, 'YYYY-MM-DD'), r.status
+		FROM rectifications r
+		JOIN locations l ON l.id = r.location_id
+		WHERE r.status <> 'verified'
+		  AND r.due_date >= $1::date
+		  AND r.due_date <= $2::date
+		ORDER BY r.due_date ASC`, todayStr, soonStr)
+	if err != nil {
+		return escalated, nil, err
+	}
+	defer soonRows.Close()
+	for soonRows.Next() {
+		var r domain.Rectification
+		if scanErr := soonRows.Scan(&r.ID, &r.Code, &r.LocationID, &r.LocationName, &r.Title, &r.RiskLevel, &r.OwnerName, &r.DueDate, &r.Status); scanErr != nil {
+			return escalated, nil, scanErr
+		}
+		dueSoon = append(dueSoon, r)
+	}
+	return escalated, dueSoon, soonRows.Err()
+}
+
 func derefStr(p *string) string {
 	if p == nil {
 		return ""

@@ -15,10 +15,13 @@ func (s *Server) registerAssetAndSettingsRoutes() {
 	govWrite := func(h http.HandlerFunc) http.HandlerFunc {
 		return s.auth.RequireRole([]string{"admin", "reviewer", "site_owner"}, h)
 	}
+	reviewAuth := func(h http.HandlerFunc) http.HandlerFunc {
+		return s.auth.RequireRole([]string{"admin", "reviewer"}, h)
+	}
 	adminAuth := func(h http.HandlerFunc) http.HandlerFunc { return s.auth.RequireRole([]string{"admin"}, h) }
 
-	// Locations / Rooms CRUD
-	s.mux.HandleFunc("POST /api/v1/locations", opAuth(s.handleCreateLocation))
+	// Locations / Rooms CRUD (creating top-level/arbitrary locations requires reviewer/admin)
+	s.mux.HandleFunc("POST /api/v1/locations", reviewAuth(s.handleCreateLocation))
 	s.mux.HandleFunc("PATCH /api/v1/locations/{id}", opAuth(s.handleUpdateLocation))
 
 	// Racks CRUD
@@ -33,12 +36,12 @@ func (s *Server) registerAssetAndSettingsRoutes() {
 	// Power Feed Mapping
 	s.mux.HandleFunc("POST /api/v1/power-feeds", govWrite(s.handleUpsertPowerFeed))
 
-	// Auth self-service password + Admin user/scope management + Audit logs
+	// Auth self-service password + Admin user/scope management + Audit logs (global audit log restricted to admin/reviewer)
 	s.mux.HandleFunc("POST /api/v1/auth/change-password", anyAuth(s.handleChangePassword))
 	s.mux.HandleFunc("GET /api/v1/system/users", adminAuth(s.handleListUsers))
 	s.mux.HandleFunc("POST /api/v1/system/users", adminAuth(s.handleCreateUser))
 	s.mux.HandleFunc("PATCH /api/v1/system/users/{id}", adminAuth(s.handleUpdateUser))
-	s.mux.HandleFunc("GET /api/v1/system/audit-logs", govWrite(s.handleListAuditLogs))
+	s.mux.HandleFunc("GET /api/v1/system/audit-logs", reviewAuth(s.handleListAuditLogs))
 }
 
 func (s *Server) handleCreateLocation(w http.ResponseWriter, r *http.Request) {
@@ -192,12 +195,23 @@ func (s *Server) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpsertPowerFeed(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	c := ClaimsFromContext(ctx)
 	var pf domain.PowerFeed
 	if err := json.NewDecoder(r.Body).Decode(&pf); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
 		return
 	}
-	if err := s.pg.UpsertPowerFeed(r.Context(), &pf); err != nil {
+	roomID, err := s.pg.GetDeviceRoomID(ctx, pf.DeviceID)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "device not found"})
+		return
+	}
+	if !s.canAccessRoom(ctx, c, roomID) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权配置非管辖机房设备的供电馈线"})
+		return
+	}
+	if err := s.pg.UpsertPowerFeed(ctx, &pf); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
@@ -224,7 +238,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	items, err := s.pg.ListUsers(r.Context())
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "users.list", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -277,7 +291,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleListAuditLogs(w http.ResponseWriter, r *http.Request) {
 	items, err := s.pg.ListAuditLogs(r.Context(), 80)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "audit_logs.list", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})

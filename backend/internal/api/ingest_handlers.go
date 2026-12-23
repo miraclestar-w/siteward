@@ -127,13 +127,21 @@ func (s *Server) handleTelemetryBatchIngest(w http.ResponseWriter, r *http.Reque
 	queuedEv, queuedISP := 0, 0
 	for _, e := range body.Events {
 		locID := strings.TrimSpace(e.LocationID)
-		if authedByCollector && collectorLoc != "" && locID != "" && locID != collectorLoc {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "collector scope mismatch"})
-			return
+		if authedByCollector && collectorLoc != "" {
+			if locID == "" {
+				locID = collectorLoc
+			} else if locID != collectorLoc {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "collector scope mismatch"})
+				return
+			}
 		}
-		if !authedByCollector && locID != "" && !s.canAccessRoom(ctx, claims, locID) {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden room scope"})
-			return
+		if !authedByCollector {
+			if _, restricted := s.resolveAllowedRooms(ctx, claims); restricted {
+				if locID == "" || !s.canAccessRoom(ctx, claims, locID) {
+					writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden room scope"})
+					return
+				}
+			}
 		}
 		sev := e.Severity
 		if sev != "critical" && sev != "warning" && sev != "info" {
@@ -167,15 +175,20 @@ func (s *Server) handleTelemetryBatchIngest(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	for _, m := range body.ISPSummaries {
-		if authedByCollector && collectorLoc != "" && m.LocationID != collectorLoc {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "collector scope mismatch"})
-			return
+		ispLoc := strings.TrimSpace(m.LocationID)
+		if authedByCollector && collectorLoc != "" {
+			if ispLoc == "" {
+				ispLoc = collectorLoc
+			} else if ispLoc != collectorLoc {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "collector scope mismatch"})
+				return
+			}
 		}
-		if !authedByCollector && !s.canAccessRoom(ctx, claims, m.LocationID) {
+		if !authedByCollector && !s.canAccessRoom(ctx, claims, ispLoc) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden room scope"})
 			return
 		}
-		if s.batch.EnqueueISP(m.LocationID, m.CircuitID, m.Target, time.Now(), m.AvgMs, m.MaxMs, m.JitterMs, m.LossPct, m.RawSamples) {
+		if s.batch.EnqueueISP(ispLoc, m.CircuitID, m.Target, time.Now(), m.AvgMs, m.MaxMs, m.JitterMs, m.LossPct, m.RawSamples) {
 			queuedISP++
 		}
 	}
@@ -281,7 +294,7 @@ func (s *Server) handleTelemetryRuntime(w http.ResponseWriter, r *http.Request) 
 func (s *Server) handleExportExcel(w http.ResponseWriter, r *http.Request) {
 	raw, err := s.pg.BuildFullExcelWorkbook(r.Context())
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "excel.export", err)
 		return
 	}
 	fn := "siteward-workbook-" + time.Now().Format("20060102-1504") + ".xlsx"
@@ -293,13 +306,15 @@ func (s *Server) handleExportExcel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleImportCircuitsExcel(w http.ResponseWriter, r *http.Request) {
+	const maxExcelSize = 16 << 20 // 16 MiB hard body limit
+	r.Body = http.MaxBytesReader(w, r.Body, maxExcelSize)
 	ctx := r.Context()
 	claims := ClaimsFromContext(ctx)
 	var rawXLSX []byte
 	var err error
 	if strings.Contains(strings.ToLower(r.Header.Get("Content-Type")), "multipart/form-data") {
-		if parseErr := r.ParseMultipartForm(16 << 20); parseErr != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid multipart form"})
+		if parseErr := r.ParseMultipartForm(maxExcelSize); parseErr != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid or oversized multipart form"})
 			return
 		}
 		file, _, openErr := r.FormFile("file")
@@ -328,7 +343,7 @@ func (s *Server) handleImportCircuitsExcel(w http.ResponseWriter, r *http.Reques
 	}
 	applied, warnings, err := s.pg.ImportCircuitRows(ctx, parsed, errs)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "excel.import", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"applied": applied, "warnings": warnings})

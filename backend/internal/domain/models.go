@@ -222,11 +222,11 @@ type ClusterLease struct {
 }
 
 type ClusterStatus struct {
-	SelfNodeID string        `json:"self_node_id"`
-	LeaderNode string        `json:"leader_node"`
-	QuorumOK   bool          `json:"quorum_ok"`
-	Nodes      []ClusterNode `json:"nodes"`
-	PeerChecks []PeerCheck   `json:"peer_checks"`
+	SelfNodeID string         `json:"self_node_id"`
+	LeaderNode string         `json:"leader_node"`
+	QuorumOK   bool           `json:"quorum_ok"`
+	Nodes      []ClusterNode  `json:"nodes"`
+	PeerChecks []PeerCheck    `json:"peer_checks"`
 	Leases     []ClusterLease `json:"leases"`
 }
 
@@ -242,11 +242,11 @@ type TelemetrySeries struct {
 }
 
 type DevicePatch struct {
-	RackID          *string `json:"rack_id"`
-	Name            *string `json:"name"`
-	AssetTag        *string `json:"asset_tag"`
-	SerialNumber    *string `json:"serial_number"`
-	MgmtIP          *string `json:"mgmt_ip"`
+	RackID          *string  `json:"rack_id"`
+	Name            *string  `json:"name"`
+	AssetTag        *string  `json:"asset_tag"`
+	SerialNumber    *string  `json:"serial_number"`
+	MgmtIP          *string  `json:"mgmt_ip"`
 	UPosition       *int     `json:"u_position"`
 	MountFace       *string  `json:"mount_face"`
 	RoomPosX        *float64 `json:"room_pos_x"`

@@ -17,11 +17,11 @@ func (s *PGStore) SeedWikiDemoData(ctx context.Context) error {
 
 	samples := []domain.KnowledgeQA{
 		{
-			Code:     "QA-2026-1001",
-			Category: "ups_power",
-			Question: "巡检发现机房 UPS 宣称双电源冗余，如何现场核查是否为「伪双电」？",
-			AnswerMD: "1. 在「供电路线图」与机柜后部追踪交换机/核心设备的 A、B 两路电源线走向；\n2. 核对两路输入最终是否真正汇入**同一台物理 UPS 主机**或同一台单路市电空气开关；\n3. 合规标准：双路负载应分别挂接不同物理 UPS/市电回路（A/B 独立空开），平台中同源设备已自动标记为 `pseudo_redundant` 告警项。",
-			Tags:     []string{"伪双电", "UPS供电", "飞检红线"},
+			Code:      "QA-2026-1001",
+			Category:  "ups_power",
+			Question:  "巡检发现机房 UPS 宣称双电源冗余，如何现场核查是否为「伪双电」？",
+			AnswerMD:  "1. 在「供电路线图」与机柜后部追踪交换机/核心设备的 A、B 两路电源线走向；\n2. 核对两路输入最终是否真正汇入**同一台物理 UPS 主机**或同一台单路市电空气开关；\n3. 合规标准：双路负载应分别挂接不同物理 UPS/市电回路（A/B 独立空开），平台中同源设备已自动标记为 `pseudo_redundant` 告警项。",
+			Tags:      []string{"伪双电", "UPS供电", "飞检红线"},
 			CreatedBy: "reviewer",
 			UpdatedBy: "reviewer",
 		},

@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -13,18 +12,10 @@ import (
 // TestLiveFlyInspectionClosedLoopE2E exercises the complete fly-inspection governance closed loop
 // against live PostgreSQL 16 (and cleans up all synthetic records created during the test).
 func TestLiveFlyInspectionClosedLoopE2E(t *testing.T) {
-	dsn := os.Getenv("PG_DSN")
-	if dsn == "" {
-		dsn = "postgres://dcim:dcim_dev_password@127.0.0.1:5432/dcim?sslmode=disable"
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 
-	pg, err := NewPGStore(ctx, dsn)
-	if err != nil {
-		t.Skipf("live postgres unavailable (%v), skipping fly-inspection E2E test", err)
-		return
-	}
+	pg := openLiveTestPG(t, ctx)
 	defer pg.Close()
 
 	// Pick an existing room & approved checklist template from demo/seeded DB

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -88,9 +89,14 @@ func (a *AuthManager) SignToken(uid, username, displayName, role, vendorID strin
 }
 
 func (a *AuthManager) ParseToken(tokenStr string) (*Claims, error) {
-	tok, err := jwt.ParseWithClaims(tokenStr, &Claims{}, func(t *jwt.Token) (any, error) {
-		return a.secret, nil
-	})
+	tok, err := jwt.ParseWithClaims(
+		tokenStr,
+		&Claims{},
+		func(t *jwt.Token) (any, error) {
+			return a.secret, nil
+		},
+		jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}),
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -137,25 +143,72 @@ func (a *AuthManager) ConsumeWSTicket(ticket string) (*Claims, bool) {
 	return entry.claims, true
 }
 
-// AllowLogin enforces per-IP login rate limiting (15 attempts/min).
-func (a *AuthManager) AllowLogin(remoteAddr string) bool {
-	host, _, err := net.SplitHostPort(remoteAddr)
+// ClientIPForRequest extracts the real client IP safely. Proxy headers (X-Real-IP / X-Forwarded-For)
+// are trusted only when TRUST_PROXY=true or the immediate peer is a loopback/private reverse proxy.
+func ClientIPForRequest(r *http.Request) string {
+	remoteHost, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		host = remoteAddr
+		remoteHost = strings.TrimSpace(r.RemoteAddr)
+	}
+	trustProxy := strings.EqualFold(strings.TrimSpace(os.Getenv("TRUST_PROXY")), "true")
+	if !trustProxy {
+		if ip := net.ParseIP(remoteHost); ip != nil && (ip.IsLoopback() || ip.IsPrivate()) {
+			trustProxy = true
+		}
+	}
+	if trustProxy {
+		if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
+			if ip := net.ParseIP(xri); ip != nil {
+				return ip.String()
+			}
+		}
+		if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+			parts := strings.Split(xff, ",")
+			// Pick the left-most valid client IP injected by our trusted proxy chain
+			for _, p := range parts {
+				cand := strings.TrimSpace(p)
+				if ip := net.ParseIP(cand); ip != nil {
+					return ip.String()
+				}
+			}
+		}
+	}
+	return remoteHost
+}
+
+// AllowLogin enforces per-key login rate limiting (15 attempts/min by default) with lazy eviction to bound memory.
+func (a *AuthManager) AllowLogin(remoteAddr string) bool {
+	return a.AllowLoginWithLimit(remoteAddr, 15)
+}
+
+// AllowLoginWithLimit enforces a custom per-minute rate limit for the given key (IP or IP+username).
+func (a *AuthManager) AllowLoginWithLimit(key string, limit int) bool {
+	if limit <= 0 {
+		limit = 15
+	}
+	if host, _, err := net.SplitHostPort(key); err == nil {
+		key = host
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := time.Now()
-	w, ok := a.loginRate[host]
+	if len(a.loginRate) > 256 {
+		for k, v := range a.loginRate {
+			if now.After(v.resetAt) {
+				delete(a.loginRate, k)
+			}
+		}
+	}
+	w, ok := a.loginRate[key]
 	if !ok || now.After(w.resetAt) {
-		a.loginRate[host] = rateWindow{count: 1, resetAt: now.Add(time.Minute)}
+		a.loginRate[key] = rateWindow{count: 1, resetAt: now.Add(time.Minute)}
 		return true
 	}
-	if w.count >= 15 {
+	if w.count >= limit {
 		return false
 	}
 	w.count++
-	a.loginRate[host] = w
+	a.loginRate[key] = w
 	return true
 }
 
@@ -193,12 +246,14 @@ func (a *AuthManager) RequireRole(allowed []string, next http.HandlerFunc) http.
 
 func (a *AuthManager) RequirePeerSecret(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if len(a.peerSecret) > 0 {
-			got := []byte(r.Header.Get("X-Cluster-Secret"))
-			if subtle.ConstantTimeCompare(got, a.peerSecret) != 1 {
-				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid cluster peer secret"})
-				return
-			}
+		if len(a.peerSecret) == 0 {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "cluster peer secret not configured"})
+			return
+		}
+		got := []byte(r.Header.Get("X-Cluster-Secret"))
+		if subtle.ConstantTimeCompare(got, a.peerSecret) != 1 {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid cluster peer secret"})
+			return
 		}
 		next(w, r)
 	}

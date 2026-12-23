@@ -24,13 +24,13 @@ type Server struct {
 	SNMPAddr string
 	SSHAddr  string
 
-	udpConn    *net.UDPConn
-	sshLn      net.Listener
-	polls      atomic.Int64
-	sshPull    atomic.Int64
-	cntMu      sync.Mutex
-	lastSeq    int64
-	countersIn [3]uint64
+	udpConn     *net.UDPConn
+	sshLn       net.Listener
+	polls       atomic.Int64
+	sshPull     atomic.Int64
+	cntMu       sync.Mutex
+	lastSeq     int64
+	countersIn  [3]uint64
 	countersOut [3]uint64
 }
 

@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"os"
 	"testing"
 	"time"
 )
@@ -58,18 +57,10 @@ func TestParseBackupPayloadValidationAndZIPExtraction(t *testing.T) {
 }
 
 func TestLivePostgreSQLBackupAndRestoreRoundtrip(t *testing.T) {
-	dsn := os.Getenv("PG_DSN")
-	if dsn == "" {
-		dsn = "postgres://dcim:dcim@127.0.0.1:5432/dcim?sslmode=disable"
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	pg, err := NewPGStore(ctx, dsn)
-	if err != nil {
-		t.Skipf("live postgres unavailable (%v), skipping roundtrip test", err)
-		return
-	}
+	pg := openLiveTestPG(t, ctx)
 	defer pg.Close()
 
 	// 1. Export JSON bundle

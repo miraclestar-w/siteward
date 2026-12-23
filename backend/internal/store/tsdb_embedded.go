@@ -18,9 +18,9 @@ import (
 )
 
 const (
-	hotWindowSec     int64 = 3600 // Retain 60m hot samples in flat value slices (zero pointer GC)
-	hotMaxSmallSeries      = 1024
-	hotMaxLargeSeries      = 96
+	hotWindowSec      int64 = 3600 // Retain 60m hot samples in flat value slices (zero pointer GC)
+	hotMaxSmallSeries       = 1024
+	hotMaxLargeSeries       = 96
 )
 
 type hotPoint struct {
@@ -453,13 +453,13 @@ func (e *EmbeddedTSDB) matchingSeries(metric string, filter map[string]string) [
 }
 
 type parsedPromExpr struct {
-	agg      string // "" | "sum" | "avg"
-	isRate   bool
-	metric   string
-	metricB  string // for sum(rate(A) + rate(B))
-	filters  map[string]string
-	winSec   int64
-	mult     float64
+	agg     string // "" | "sum" | "avg"
+	isRate  bool
+	metric  string
+	metricB string // for sum(rate(A) + rate(B))
+	filters map[string]string
+	winSec  int64
+	mult    float64
 }
 
 var promSelectorRe = regexp.MustCompile(`([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{([^}]*)\})?`)

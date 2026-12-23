@@ -198,12 +198,12 @@ func (s *PGStore) SeedScalePack5x(ctx context.Context) error {
 	}
 
 	type roomPlan struct {
-		roomCode   string
-		prefix     string
-		rackStart  int
-		rackTotal  int
-		subnetB    int
-		rowCols    int
+		roomCode  string
+		prefix    string
+		rackStart int
+		rackTotal int
+		subnetB   int
+		rowCols   int
 	}
 	plans := []roomPlan{
 		{"ROOM-BJ-A3F", "BJ-A3F", 1, 12, 12, 6},
@@ -1381,7 +1381,7 @@ func (s *PGStore) EnsureInfraAndPowerTopology(ctx context.Context) error {
 				"ups_role":          "battery_bank",
 				"paired_ups_name":   u.name,
 				"battery_voltage_v": volt,
-				"battery_soh_pct":   98 - (idx%4),
+				"battery_soh_pct":   98 - (idx % 4),
 				"autonomy_min":      45,
 			})
 			var rkArg *string

@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
+	"log/slog"
 	"math"
 	"math/rand"
 	"net/http"
@@ -52,7 +52,11 @@ func NewEngine(pg *store.PGStore, vm *store.VMClient, bus *store.Bus, cm *cluste
 func (e *Engine) Start(ctx context.Context) {
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
-	time.Sleep(1500 * time.Millisecond)
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(1500 * time.Millisecond):
+	}
 	e.step(ctx)
 
 	for {
@@ -99,7 +103,7 @@ func (e *Engine) step(ctx context.Context) {
 	e.mu.Unlock()
 
 	if needBackfill {
-		log.Printf("[simulator] leader %s backfilling 50m 64-bit counter telemetry in micro-batches...", e.cluster.NodeID())
+		slog.Info("leader backfilling 50m counter telemetry in micro-batches", "component", "simulator", "node_id", e.cluster.NodeID())
 		now := time.Now()
 		var batch strings.Builder
 		stepCount := 0
@@ -109,7 +113,7 @@ func (e *Engine) step(ctx context.Context) {
 			stepCount++
 			if stepCount%4 == 0 || minsAgo == 0 {
 				if err := e.vm.ImportPrometheus(ctx, batch.String()); err != nil {
-					log.Printf("[simulator] backfill vm import warn: %v", err)
+					slog.Warn("simulator backfill vm import warning", "component", "simulator", "error", err)
 				}
 				batch.Reset()
 			}
@@ -122,7 +126,7 @@ func (e *Engine) step(ctx context.Context) {
 	var live strings.Builder
 	e.appendMetrics(&live, devs, ifByDev, time.Now(), 10.0, flags, false)
 	if err := e.vm.ImportPrometheus(ctx, live.String()); err != nil {
-		log.Printf("[simulator] live vm import warn: %v", err)
+		slog.Warn("simulator live vm import warning", "component", "simulator", "error", err)
 	}
 }
 
@@ -460,6 +464,9 @@ func (e *Engine) TriggerDrill(ctx context.Context, kind, actor string) (*domain.
 }
 
 func (e *Engine) dispatchWebhook(ev *domain.Event) {
+	if err := store.ValidateOutboundURL(e.webhookURL); err != nil {
+		return
+	}
 	payload, _ := json.Marshal(map[string]any{
 		"msgtype": "text",
 		"text":    map[string]string{"content": fmt.Sprintf("[DCIM %s] %s", strings.ToUpper(ev.Severity), ev.Summary)},
@@ -472,8 +479,8 @@ func (e *Engine) dispatchWebhook(ev *domain.Event) {
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := store.OutboundHTTPClient().Do(req)
 	if err == nil {
-		_ = resp.Body.Close()
+		store.DrainAndClose(resp)
 	}
 }

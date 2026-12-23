@@ -24,12 +24,12 @@ type ispIngestItem struct {
 }
 
 type BatchIngestStats struct {
-	QueuedEvents    int    `json:"queued_events"`
-	FlushedEvents   int64  `json:"flushed_events"`
-	DedupedInBatch  int64  `json:"deduped_in_batch"`
-	DroppedOverload int64  `json:"dropped_overload"`
-	FlushedISP      int64  `json:"flushed_isp"`
-	MaxPoolConns    int32  `json:"max_pool_conns"`
+	QueuedEvents    int   `json:"queued_events"`
+	FlushedEvents   int64 `json:"flushed_events"`
+	DedupedInBatch  int64 `json:"deduped_in_batch"`
+	DroppedOverload int64 `json:"dropped_overload"`
+	FlushedISP      int64 `json:"flushed_isp"`
+	MaxPoolConns    int32 `json:"max_pool_conns"`
 }
 
 // BatchIngestor protects PostgreSQL from high-concurrency alert storms by buffering
@@ -50,6 +50,7 @@ type BatchIngestor struct {
 
 	stopOnce sync.Once
 	doneCh   chan struct{}
+	wg       sync.WaitGroup
 }
 
 func NewBatchIngestor(pg *PGStore, bus *Bus, nodeID string) *BatchIngestor {
@@ -61,6 +62,7 @@ func NewBatchIngestor(pg *PGStore, bus *Bus, nodeID string) *BatchIngestor {
 		ispCh:  make(chan ispIngestItem, 4096),
 		doneCh: make(chan struct{}),
 	}
+	b.wg.Add(1)
 	go b.loop()
 	return b
 }
@@ -127,9 +129,11 @@ func (b *BatchIngestor) Close() {
 	b.stopOnce.Do(func() {
 		close(b.doneCh)
 	})
+	b.wg.Wait()
 }
 
 func (b *BatchIngestor) loop() {
+	defer b.wg.Done()
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 

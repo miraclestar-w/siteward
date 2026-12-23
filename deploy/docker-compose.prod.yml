@@ -1,0 +1,91 @@
+# ==============================================================================
+# SiteWard Standalone Production Compose (Zero External Network Dependencies)
+#
+# Quick start:
+#   cp ../.env.example .env && vim .env   # Set PG_PASSWORD, JWT_SECRET, CLUSTER_PEER_SECRET, ALLOWED_ORIGINS
+#   docker compose -f docker-compose.prod.yml up -d --build
+# ==============================================================================
+services:
+  siteward-pg:
+    image: postgres:16-alpine
+    container_name: siteward-pg
+    mem_limit: 512m
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: dcim
+      POSTGRES_USER: dcim
+      POSTGRES_PASSWORD: ${PG_PASSWORD:?PG_PASSWORD is required}
+    volumes:
+      - siteward_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dcim -d dcim"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  siteward-api:
+    image: ghcr.io/miraclestar-w/siteward-api:latest
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+      args:
+        GO_BUILD_TAGS: "nodemo"
+    container_name: siteward-api
+    mem_limit: 768m
+    restart: unless-stopped
+    environment:
+      ENV: production
+      GOMEMLIMIT: "320MiB"
+      GOGC: "35"
+      NODE_ID: siteward-prod-1
+      LISTEN_ADDR: ":8081"
+      DATABASE_URL: postgres://dcim:${PG_PASSWORD:?PG_PASSWORD is required}@siteward-pg:5432/dcim?sslmode=disable
+      CATALOG_DIR: /app/catalog
+      MIGRATIONS_DIR: /app/migrations
+      TSDB_DIR: /app/data/tsdb
+      TSDB_RETENTION_DAYS: ${TSDB_RETENTION_DAYS:-30}
+      UPLOAD_DIR: /app/data/uploads
+      ENABLE_TELEMETRY: ${ENABLE_TELEMETRY:-true}
+      ENABLE_POLLER: ${ENABLE_POLLER:-true}
+      POLL_INTERVAL_SEC: ${POLL_INTERVAL_SEC:-15}
+      POLLER_WORKERS: ${POLLER_WORKERS:-32}
+      ENABLE_SIMULATOR: "false"
+      SEED_DEMO: ${SEED_DEMO:-false}
+      DEMO_NO_AUTH: "false"
+      ALLOW_DEMO_NO_AUTH_IN_PROD: "false"
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET (>= 24 chars) is required}
+      CLUSTER_PEER_SECRET: ${CLUSTER_PEER_SECRET:?CLUSTER_PEER_SECRET (>= 16 chars) is required}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?ALLOWED_ORIGINS is required}
+      TRUST_PROXY: ${TRUST_PROXY:-true}
+      ALLOW_PRIVATE_WEBHOOKS: ${ALLOW_PRIVATE_WEBHOOKS:-false}
+      SSH_KNOWN_HOSTS_FILE: ${SSH_KNOWN_HOSTS_FILE:-}
+      SSH_STRICT_HOST_KEY: ${SSH_STRICT_HOST_KEY:-false}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+    depends_on:
+      siteward-pg:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8081/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+    volumes:
+      - siteward_api_data:/app/data
+
+  siteward-web:
+    image: ghcr.io/miraclestar-w/siteward-web:latest
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.frontend
+    container_name: siteward-web
+    mem_limit: 128m
+    restart: unless-stopped
+    depends_on:
+      siteward-api:
+        condition: service_healthy
+    ports:
+      - "${WEB_BIND_ADDR:-127.0.0.1:8080}:80"
+
+volumes:
+  siteward_pg_data:
+  siteward_api_data:

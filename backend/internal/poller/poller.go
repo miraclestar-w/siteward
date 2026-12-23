@@ -3,7 +3,7 @@ package poller
 import (
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"strings"
 	"sync"
@@ -219,7 +219,7 @@ func (c *Collector) runScheduledCycle(ctx context.Context, forceAll bool) {
 		return
 	}
 	cycleStart := time.Now()
-	devs, err := c.pg.ListDevices(ctx, "", "")
+	devs, err := c.pg.ListDevicesRawForPoller(ctx)
 	if err != nil {
 		return
 	}
@@ -289,36 +289,85 @@ func (c *Collector) runScheduledCycle(ctx context.Context, forceAll bool) {
 }
 
 func shouldPollDevice(d domain.Device) bool {
-	if d.MgmtIP == "" || strings.HasPrefix(d.MgmtIP, "10.") || strings.HasPrefix(d.MgmtIP, "192.168.254.") {
-		// Only actively dial devices explicitly marked with real reachable poll_enabled=true
-		if d.ProtocolCfg != nil {
-			if en, ok := d.ProtocolCfg["poll_enabled"].(bool); ok {
-				return en
-			}
-		}
+	if d.ProtocolCfg == nil {
 		return false
 	}
-	if d.ProtocolCfg != nil {
-		if en, ok := d.ProtocolCfg["poll_enabled"].(bool); ok {
-			return en
-		}
+	en, ok := d.ProtocolCfg["poll_enabled"].(bool)
+	if !ok || !en {
+		return false
+	}
+	if strings.TrimSpace(d.MgmtIP) != "" {
+		return true
+	}
+	if h, ok := d.ProtocolCfg["snmp_host"].(string); ok && strings.TrimSpace(h) != "" {
+		return true
 	}
 	return false
 }
 
-// PollDeviceOnce performs a real SNMPv2c / TCP probe for a single device using its profile's collect_template.
-func (c *Collector) pollDevice(ctx context.Context, d domain.Device, prof domain.DeviceProfile) (string, int, bool) {
-	targetHost := d.MgmtIP
+func strFromCfg(cfg domain.JSONMap, keys ...string) string {
+	if cfg == nil {
+		return ""
+	}
+	for _, k := range keys {
+		if v, ok := cfg[k].(string); ok && strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func parseSNMPv3AuthProto(name string) gosnmp.SnmpV3AuthProtocol {
+	switch strings.ToUpper(strings.TrimSpace(name)) {
+	case "MD5":
+		return gosnmp.MD5
+	case "SHA224":
+		return gosnmp.SHA224
+	case "SHA256":
+		return gosnmp.SHA256
+	case "SHA384":
+		return gosnmp.SHA384
+	case "SHA512":
+		return gosnmp.SHA512
+	case "NONE", "":
+		return gosnmp.SHA
+	default:
+		return gosnmp.SHA
+	}
+}
+
+func parseSNMPv3PrivProto(name string) gosnmp.SnmpV3PrivProtocol {
+	switch strings.ToUpper(strings.TrimSpace(name)) {
+	case "DES":
+		return gosnmp.DES
+	case "AES192":
+		return gosnmp.AES192
+	case "AES256":
+		return gosnmp.AES256
+	case "AES192C":
+		return gosnmp.AES192C
+	case "AES256C":
+		return gosnmp.AES256C
+	case "AES", "AES128", "":
+		return gosnmp.AES
+	default:
+		return gosnmp.AES
+	}
+}
+
+// BuildSNMPClient constructs a gosnmp.GoSNMP client supporting both SNMPv2c and SNMPv3 (noAuthNoPriv / authNoPriv / authPriv).
+func BuildSNMPClient(d domain.Device) *gosnmp.GoSNMP {
+	targetHost := strings.TrimSpace(d.MgmtIP)
 	community := "public"
 	port := uint16(161)
+	if h := strFromCfg(d.ProtocolCfg, "snmp_host"); h != "" {
+		targetHost = h
+	}
+	if cm := strFromCfg(d.ProtocolCfg, "community"); cm != "" {
+		community = cm
+	}
 	if d.ProtocolCfg != nil {
-		if h, ok := d.ProtocolCfg["snmp_host"].(string); ok && strings.TrimSpace(h) != "" {
-			targetHost = strings.TrimSpace(h)
-		}
-		if cm, ok := d.ProtocolCfg["community"].(string); ok && cm != "" {
-			community = cm
-		}
-		if pt, ok := d.ProtocolCfg["snmp_port"].(float64); ok && pt > 0 {
+		if pt, ok := toInt(d.ProtocolCfg["snmp_port"]); ok && pt > 0 && pt <= 65535 {
 			port = uint16(pt)
 		}
 	}
@@ -331,6 +380,55 @@ func (c *Collector) pollDevice(ctx context.Context, d domain.Device, prof domain
 		Timeout:   2 * time.Second,
 		Retries:   1,
 	}
+
+	ver := strings.ToLower(strFromCfg(d.ProtocolCfg, "snmp_version", "version"))
+	secUser := strFromCfg(d.ProtocolCfg, "snmp_user", "security_name", "username")
+	if ver == "v3" || ver == "3" || ver == "snmpv3" || (ver == "" && secUser != "") {
+		authPass := strFromCfg(d.ProtocolCfg, "auth_pass", "snmp_auth_pass")
+		privPass := strFromCfg(d.ProtocolCfg, "priv_pass", "snmp_priv_pass")
+		secLevel := strings.ToLower(strFromCfg(d.ProtocolCfg, "security_level", "sec_level"))
+
+		msgFlags := gosnmp.NoAuthNoPriv
+		switch secLevel {
+		case "authpriv", "auth_priv":
+			msgFlags = gosnmp.AuthPriv
+		case "authnopriv", "auth_no_priv":
+			msgFlags = gosnmp.AuthNoPriv
+		case "noauthnopriv", "no_auth_no_priv":
+			msgFlags = gosnmp.NoAuthNoPriv
+		default:
+			if authPass != "" && privPass != "" {
+				msgFlags = gosnmp.AuthPriv
+			} else if authPass != "" {
+				msgFlags = gosnmp.AuthNoPriv
+			}
+		}
+
+		usm := &gosnmp.UsmSecurityParameters{
+			UserName: secUser,
+		}
+		if msgFlags == gosnmp.AuthNoPriv || msgFlags == gosnmp.AuthPriv {
+			usm.AuthenticationProtocol = parseSNMPv3AuthProto(strFromCfg(d.ProtocolCfg, "auth_proto", "auth_protocol"))
+			usm.AuthenticationPassphrase = authPass
+		}
+		if msgFlags == gosnmp.AuthPriv {
+			usm.PrivacyProtocol = parseSNMPv3PrivProto(strFromCfg(d.ProtocolCfg, "priv_proto", "priv_protocol"))
+			usm.PrivacyPassphrase = privPass
+		}
+
+		g.Version = gosnmp.Version3
+		g.SecurityModel = gosnmp.UserSecurityModel
+		g.MsgFlags = msgFlags
+		g.SecurityParameters = usm
+		g.ContextName = strFromCfg(d.ProtocolCfg, "snmp_context", "context_name")
+	}
+
+	return g
+}
+
+// PollDeviceOnce performs a real SNMPv2c/v3 / TCP probe for a single device using its profile's collect_template.
+func (c *Collector) pollDevice(ctx context.Context, d domain.Device, prof domain.DeviceProfile) (string, int, bool) {
+	g := BuildSNMPClient(d)
 	if err := g.Connect(); err != nil {
 		ok := c.tcpProbeFallback(d)
 		return "", 0, ok
@@ -483,7 +581,7 @@ func (c *Collector) listenTraps(ctx context.Context) {
 		tl.Close()
 	}()
 	if err := tl.Listen(c.trapAddr); err != nil {
-		log.Printf("[poller] snmp trap listener stopped (%v)", err)
+		slog.Warn("snmp trap listener stopped", "component", "poller", "trap_addr", c.trapAddr, "error", err)
 	}
 }
 

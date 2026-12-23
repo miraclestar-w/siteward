@@ -26,7 +26,7 @@ func (s *Server) handleExportBackupZIP(w http.ResponseWriter, r *http.Request) {
 	}
 	raw, err := s.pg.BuildFullBackupZIPBytes(r.Context(), actor, s.telemetryEnabled)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "backup.export_zip", err)
 		return
 	}
 	fn := "siteward-full-backup-" + time.Now().Format("20060102-1504") + ".zip"
@@ -44,12 +44,12 @@ func (s *Server) handleExportBackupJSON(w http.ResponseWriter, r *http.Request) 
 	}
 	bundle, err := s.pg.ExportFullBackup(r.Context(), actor)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "backup.export_json", err)
 		return
 	}
 	raw, err := store.EncodeBackupJSON(bundle)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "backup.encode_json", err)
 		return
 	}
 	fn := "siteward-backup-" + time.Now().Format("20060102-1504") + ".json"
@@ -93,13 +93,12 @@ func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := s.pg.RestoreBackupBundle(r.Context(), raw, actor)
 	if err != nil {
-		status := http.StatusInternalServerError
 		if strings.Contains(err.Error(), "invalid") || strings.Contains(err.Error(), "unsupported") || strings.Contains(err.Error(), "checksum") || strings.Contains(err.Error(), "missing") {
-			status = http.StatusBadRequest
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
 		}
-		writeJSON(w, status, map[string]string{"error": err.Error()})
+		writeInternalError(w, "backup.import", err)
 		return
 	}
-	_ = store.MaskWikiConfig
 	writeJSON(w, http.StatusOK, res)
 }

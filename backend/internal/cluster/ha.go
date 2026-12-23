@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"runtime"
 	"strings"
@@ -76,9 +76,9 @@ func NewManager(nodeID, advertiseURL string, peerURLs []string, peerSecret strin
 	}
 }
 
-func (m *Manager) NodeID() string    { return m.nodeID }
+func (m *Manager) NodeID() string     { return m.nodeID }
 func (m *Manager) PeerSecret() string { return m.peerSecret }
-func (m *Manager) Term() int64       { return m.term.Load() }
+func (m *Manager) Term() int64        { return m.term.Load() }
 
 // IsLeader enforces both monotonic local leaseMonoDeadline (immune to NTP jumps) and wall leaseDeadlineNs with safety margin.
 func (m *Manager) IsLeader() bool {
@@ -145,7 +145,7 @@ func (m *Manager) tick(ctx context.Context) {
 		expiredMono := m.leaseMonoDeadline.Load() > 0 && time.Since(m.startedAt)+LeaseSafetyMargin > time.Duration(m.leaseMonoDeadline.Load())
 		expiredWall := time.Now().Add(LeaseSafetyMargin).After(time.Unix(0, m.leaseDeadlineNs.Load()))
 		if wasLeader && (expiredMono || expiredWall) {
-			log.Printf("[cluster] node %s stepping down from LEADER (lease renewal error: %v)", m.nodeID, err)
+			slog.Warn("cluster node stepping down from LEADER", "component", "cluster", "node_id", m.nodeID, "error", err)
 			m.isLeader.Store(false)
 		}
 	} else {
@@ -160,7 +160,7 @@ func (m *Manager) tick(ctx context.Context) {
 		}
 		prevTerm := m.term.Swap(term)
 		if won && !wasLeader {
-			log.Printf("[cluster] node %s elected LEADER (term=%d)", m.nodeID, term)
+			slog.Info("cluster node elected LEADER", "component", "cluster", "node_id", m.nodeID, "term", term)
 			if prevTerm > 0 || term > 1 {
 				ev := &domain.Event{
 					EventType: "leader_failover",

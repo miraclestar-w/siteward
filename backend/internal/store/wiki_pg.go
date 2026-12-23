@@ -556,29 +556,31 @@ func (s *PGStore) SyncWiki(ctx context.Context, role, scopeKey string, scope *do
 	summary := fmt.Sprintf("全量扫描 %d 篇文档：内容变更同步 %d 篇，Hash 未变跳过 %d 篇", len(docs), updated, skipped)
 
 	if cfg.Enabled && cfg.Provider != "builtin_markdown" && cfg.BaseURL != "" && updated > 0 {
-		payload, _ := json.Marshal(map[string]any{
-			"source":    "siteward",
-			"space_key": cfg.SpaceKey,
-			"actor":     actor,
-			"updated":   updated,
-			"pages":     docs,
-		})
-		req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, cfg.BaseURL, bytes.NewReader(payload))
-		if reqErr == nil {
-			req.Header.Set("Content-Type", "application/json")
-			if cfg.APIToken != "" {
-				req.Header.Set("Authorization", "Bearer "+cfg.APIToken)
-			}
-			cli := &http.Client{Timeout: 8 * time.Second}
-			resp, postErr := cli.Do(req)
-			if postErr != nil || (resp != nil && resp.StatusCode >= 400) {
-				status = "partial"
-				summary += fmt.Sprintf("（外推至 %s 失败，已保留本地归档）", cfg.Provider)
-			} else {
-				summary += fmt.Sprintf("（已推送至 %s）", cfg.Provider)
-			}
-			if resp != nil {
-				_ = resp.Body.Close()
+		if urlErr := ValidateOutboundURL(cfg.BaseURL); urlErr != nil {
+			status = "partial"
+			summary += fmt.Sprintf("（外推目标地址被安全策略拦截: %v，已保留本地归档）", urlErr)
+		} else {
+			payload, _ := json.Marshal(map[string]any{
+				"source":    "siteward",
+				"space_key": cfg.SpaceKey,
+				"actor":     actor,
+				"updated":   updated,
+				"pages":     docs,
+			})
+			req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, cfg.BaseURL, bytes.NewReader(payload))
+			if reqErr == nil {
+				req.Header.Set("Content-Type", "application/json")
+				if cfg.APIToken != "" {
+					req.Header.Set("Authorization", "Bearer "+cfg.APIToken)
+				}
+				resp, postErr := OutboundHTTPClient().Do(req)
+				if postErr != nil || (resp != nil && resp.StatusCode >= 400) {
+					status = "partial"
+					summary += fmt.Sprintf("（外推至 %s 失败，已保留本地归档）", cfg.Provider)
+				} else {
+					summary += fmt.Sprintf("（已推送至 %s）", cfg.Provider)
+				}
+				DrainAndClose(resp)
 			}
 		}
 	}

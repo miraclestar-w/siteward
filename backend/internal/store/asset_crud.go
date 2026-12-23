@@ -273,8 +273,8 @@ func (s *PGStore) UpsertPowerFeed(ctx context.Context, pf *domain.PowerFeed) err
 // --- Users, Password & Audit Logs ---
 
 func (s *PGStore) ChangePassword(ctx context.Context, userID, oldPassword, newPassword string) error {
-	if len(newPassword) < 6 {
-		return fmt.Errorf("新密码长度不能少于 6 位")
+	if len(newPassword) < 8 {
+		return fmt.Errorf("新密码长度不能少于 8 位")
 	}
 	var currentHash string
 	if err := s.Pool.QueryRow(ctx, `SELECT password_hash FROM users WHERE id = $1`, userID).Scan(&currentHash); err != nil {
@@ -293,8 +293,12 @@ func (s *PGStore) ChangePassword(ctx context.Context, userID, oldPassword, newPa
 
 func (s *PGStore) ListUsers(ctx context.Context) ([]domain.User, error) {
 	rows, err := s.Pool.Query(ctx, `
-		SELECT id, username, display_name, role, vendor_id, notify_phone, is_active, created_at
-		FROM users ORDER BY created_at ASC`)
+		SELECT u.id, u.username, u.display_name, u.role, u.vendor_id, u.notify_phone, u.is_active, u.created_at,
+		       COALESCE(array_agg(uls.location_id::text ORDER BY uls.location_id) FILTER (WHERE uls.location_id IS NOT NULL), '{}')
+		FROM users u
+		LEFT JOIN user_location_scopes uls ON uls.user_id = u.id
+		GROUP BY u.id
+		ORDER BY u.created_at ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -302,11 +306,9 @@ func (s *PGStore) ListUsers(ctx context.Context) ([]domain.User, error) {
 	var out []domain.User
 	for rows.Next() {
 		var u domain.User
-		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.VendorID, &u.NotifyPhone, &u.IsActive, &u.CreatedAt); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.VendorID, &u.NotifyPhone, &u.IsActive, &u.CreatedAt, &u.SiteScopes); err != nil {
 			return nil, err
 		}
-		scopes, _ := s.GetUserSiteScopes(ctx, u.ID)
-		u.SiteScopes = scopes
 		out = append(out, u)
 	}
 	return out, rows.Err()
@@ -314,8 +316,8 @@ func (s *PGStore) ListUsers(ctx context.Context) ([]domain.User, error) {
 
 func (s *PGStore) CreateUser(ctx context.Context, actor, username, password, displayName, role string, vendorID *string, siteScopes []string, notifyPhone string) (*domain.User, error) {
 	username = strings.TrimSpace(username)
-	if username == "" || len(password) < 6 {
-		return nil, fmt.Errorf("用户名不能为空且密码不少于 6 位")
+	if username == "" || len(password) < 8 {
+		return nil, fmt.Errorf("用户名不能为空且密码不少于 8 位")
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
@@ -360,8 +362,8 @@ func (s *PGStore) UpdateUserAdmin(ctx context.Context, actor, userID string, dis
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	if newPassword != nil && *newPassword != "" {
-		if len(*newPassword) < 6 {
-			return fmt.Errorf("重置密码不少于 6 位")
+		if len(*newPassword) < 8 {
+			return fmt.Errorf("重置密码不少于 8 位")
 		}
 		hash, err := bcrypt.GenerateFromPassword([]byte(*newPassword), bcrypt.DefaultCost)
 		if err != nil {
@@ -602,27 +604,42 @@ func ParsePatchPortsCSV(raw string) ([]domain.PatchPort, []string) {
 }
 
 // ImportPatchPortsCSV resolves device names and upserts patch_ports rows in batch.
-func (s *PGStore) ImportPatchPortsCSV(ctx context.Context, raw string) (int, []string, error) {
+func (s *PGStore) ImportPatchPortsCSV(ctx context.Context, raw string, scope *domain.ScopeFilter) (int, []string, error) {
 	rowsParsed, warnings := ParsePatchPortsCSV(raw)
 	if len(rowsParsed) == 0 {
 		return 0, warnings, nil
 	}
-	dRows, err := s.Pool.Query(ctx, `SELECT id::text, name FROM devices`)
+	dRows, err := s.Pool.Query(ctx, `SELECT id::text, name, room_id::text FROM devices`)
 	if err != nil {
 		return 0, warnings, err
 	}
-	devByName := make(map[string]string)
+	type devLoc struct {
+		id     string
+		roomID string
+	}
+	devByName := make(map[string]devLoc)
 	for dRows.Next() {
-		var id, name string
-		if dRows.Scan(&id, &name) == nil {
-			devByName[strings.ToLower(strings.TrimSpace(name))] = id
+		var id, name, roomID string
+		if dRows.Scan(&id, &name, &roomID) == nil {
+			devByName[strings.ToLower(strings.TrimSpace(name))] = devLoc{id: id, roomID: roomID}
 		}
 	}
 	dRows.Close()
 
+	// Pre-validate scope so restricted callers cannot partially import unauthorized rooms
+	if scope != nil && scope.Restricted {
+		for _, item := range rowsParsed {
+			if dev, ok := devByName[strings.ToLower(item.DeviceName)]; ok {
+				if !scope.AllowsLocation(dev.roomID) {
+					return 0, warnings, fmt.Errorf("%w: 无权导入非管辖机房设备 %q 的配线端口", ErrScopeForbidden, item.DeviceName)
+				}
+			}
+		}
+	}
+
 	applied := 0
 	for _, item := range rowsParsed {
-		devID, ok := devByName[strings.ToLower(item.DeviceName)]
+		dev, ok := devByName[strings.ToLower(item.DeviceName)]
 		if !ok {
 			warnings = append(warnings, fmt.Sprintf("未找到设备 %q，已跳过端口 %s", item.DeviceName, item.PortName))
 			continue
@@ -633,7 +650,7 @@ func (s *PGStore) ImportPatchPortsCSV(ctx context.Context, raw string) (int, []s
 			ON CONFLICT (device_id, face, port_name) DO UPDATE SET
 				peer_port_label = EXCLUDED.peer_port_label,
 				cable_label = EXCLUDED.cable_label`,
-			devID, item.PortName, item.Face, item.PeerPortLabel, item.CableLabel); err != nil {
+			dev.id, item.PortName, item.Face, item.PeerPortLabel, item.CableLabel); err != nil {
 			warnings = append(warnings, fmt.Sprintf("写入 %s/%s 失败: %v", item.DeviceName, item.PortName, err))
 			continue
 		}

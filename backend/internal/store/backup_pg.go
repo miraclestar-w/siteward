@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -231,6 +232,7 @@ func (s *PGStore) BuildFullBackupZIPBytes(ctx context.Context, exportedBy string
 
 // ParseBackupPayload extracts BackupBundle from either a raw JSON manifest or a .zip archive containing backup_manifest.json.
 func ParseBackupPayload(raw []byte) (*BackupBundle, error) {
+	const maxManifestBytes = 64 << 20 // 64 MiB uncompressed limit (Zip Bomb protection)
 	jsonBytes := raw
 	if len(raw) >= 4 && raw[0] == 'P' && raw[1] == 'K' {
 		zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
@@ -240,14 +242,22 @@ func ParseBackupPayload(raw []byte) (*BackupBundle, error) {
 		found := false
 		for _, f := range zr.File {
 			if f.Name == "backup_manifest.json" || strings.HasSuffix(f.Name, "/backup_manifest.json") {
+				if f.UncompressedSize64 > maxManifestBytes {
+					return nil, fmt.Errorf("invalid backup manifest: exceeds %d MiB safety limit", maxManifestBytes>>20)
+				}
 				rc, err := f.Open()
 				if err != nil {
 					return nil, err
 				}
-				var buf bytes.Buffer
-				_, _ = buf.ReadFrom(rc)
+				limited, readErr := io.ReadAll(io.LimitReader(rc, maxManifestBytes+1))
 				_ = rc.Close()
-				jsonBytes = buf.Bytes()
+				if readErr != nil {
+					return nil, fmt.Errorf("read backup manifest failed: %w", readErr)
+				}
+				if len(limited) > maxManifestBytes {
+					return nil, fmt.Errorf("invalid backup manifest: exceeds %d MiB safety limit", maxManifestBytes>>20)
+				}
+				jsonBytes = limited
 				found = true
 				break
 			}
@@ -264,11 +274,12 @@ func ParseBackupPayload(raw []byte) (*BackupBundle, error) {
 	if bundle.SchemaVersion != "siteward-backup-v2" {
 		return nil, fmt.Errorf("unsupported schema_version %q", bundle.SchemaVersion)
 	}
-	if bundle.SHA256 != "" {
-		actual := computeTablesChecksum(bundle.Tables)
-		if actual != bundle.SHA256 {
-			return nil, fmt.Errorf("backup checksum mismatch (tampered or corrupted)")
-		}
+	if strings.TrimSpace(bundle.SHA256) == "" {
+		return nil, fmt.Errorf("missing backup checksum")
+	}
+	actual := computeTablesChecksum(bundle.Tables)
+	if actual != bundle.SHA256 {
+		return nil, fmt.Errorf("backup checksum mismatch (tampered or corrupted)")
 	}
 	return &bundle, nil
 }

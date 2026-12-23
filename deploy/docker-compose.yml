@@ -5,9 +5,9 @@ services:
     environment:
       POSTGRES_DB: dcim
       POSTGRES_USER: dcim
-      POSTGRES_PASSWORD: dcim_dev_password
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dcim_dev_password}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pg_data:/var/lib/postgresql/data
       - ../backend/migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
@@ -20,14 +20,14 @@ services:
       retries: 10
 
   victoriametrics:
-    profiles: ["external-tsdb"]
+    profiles: ["external-tsdb", "ha"]
     image: victoriametrics/victoria-metrics:v1.110.0
     container_name: dcim-vm
     command:
       - "--retentionPeriod=90d"
       - "--httpListenAddr=:8428"
     ports:
-      - "8428:8428"
+      - "127.0.0.1:8428:8428"
     volumes:
       - vm_data:/victoria-metrics-data
     healthcheck:
@@ -37,13 +37,13 @@ services:
       retries: 10
 
   nats:
-    profiles: ["external-tsdb"]
+    profiles: ["external-tsdb", "ha"]
     image: nats:2.10-alpine
     container_name: dcim-nats
     command: ["-js", "-m", "8222", "-sd", "/data"]
     ports:
-      - "4222:4222"
-      - "8222:8222"
+      - "127.0.0.1:4222:4222"
+      - "127.0.0.1:8222:8222"
     volumes:
       - nats_data:/data
     healthcheck:
@@ -62,7 +62,7 @@ services:
     environment:
       NODE_ID: siteward-main
       LISTEN_ADDR: ":8081"
-      DATABASE_URL: postgres://dcim:dcim_dev_password@postgres:5432/dcim?sslmode=disable
+      DATABASE_URL: postgres://dcim:${POSTGRES_PASSWORD:-dcim_dev_password}@postgres:5432/dcim?sslmode=disable
       CATALOG_DIR: /app/catalog
       TSDB_DIR: /app/data/tsdb
       UPLOAD_DIR: /app/data/uploads
@@ -93,7 +93,7 @@ services:
       NODE_ADVERTISE_URL: http://dcim-node-1:8080
       PEER_URLS: http://dcim-node-2:8080
       LISTEN_ADDR: ":8080"
-      DATABASE_URL: postgres://dcim:dcim_dev_password@postgres:5432/dcim?sslmode=disable
+      DATABASE_URL: postgres://dcim:${POSTGRES_PASSWORD:-dcim_dev_password}@postgres:5432/dcim?sslmode=disable
       VM_URL: http://victoriametrics:8428
       NATS_URL: nats://nats:4222
       CATALOG_DIR: /app/catalog
@@ -123,7 +123,7 @@ services:
       NODE_ADVERTISE_URL: http://dcim-node-2:8080
       PEER_URLS: http://dcim-node-1:8080
       LISTEN_ADDR: ":8080"
-      DATABASE_URL: postgres://dcim:dcim_dev_password@postgres:5432/dcim?sslmode=disable
+      DATABASE_URL: postgres://dcim:${POSTGRES_PASSWORD:-dcim_dev_password}@postgres:5432/dcim?sslmode=disable
       VM_URL: http://victoriametrics:8428
       NATS_URL: nats://nats:4222
       CATALOG_DIR: /app/catalog

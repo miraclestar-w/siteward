@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -107,15 +108,19 @@ func (s *Server) handleTestDingTalk(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListMaintenance(w http.ResponseWriter, r *http.Request) {
-	items, err := s.pg.ListMaintenanceWindows(r.Context())
+	ctx := r.Context()
+	scope := s.resolveGovernanceScope(ctx, ClaimsFromContext(ctx))
+	items, err := s.pg.ListMaintenanceWindows(ctx, scope)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "maintenance.list", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 func (s *Server) handleCreateMaintenance(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	c := ClaimsFromContext(ctx)
 	var body struct {
 		LocationID *string `json:"location_id"`
 		DeviceID   *string `json:"device_id"`
@@ -126,6 +131,22 @@ func (s *Server) handleCreateMaintenance(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
 		return
 	}
+	// Enforce room scope for restricted roles (site_owner cannot create global or cross-room maintenance windows)
+	_, restricted := s.resolveAllowedRooms(ctx, c)
+	if restricted {
+		targetRoom := ""
+		if body.LocationID != nil && strings.TrimSpace(*body.LocationID) != "" {
+			targetRoom = strings.TrimSpace(*body.LocationID)
+		} else if body.DeviceID != nil && strings.TrimSpace(*body.DeviceID) != "" {
+			if rid, err := s.pg.GetDeviceRoomID(ctx, strings.TrimSpace(*body.DeviceID)); err == nil {
+				targetRoom = rid
+			}
+		}
+		if targetRoom == "" || !s.canAccessRoom(ctx, c, targetRoom) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权创建全局或非管辖机房维护窗口"})
+			return
+		}
+	}
 	if body.Hours <= 0 {
 		body.Hours = 2
 	}
@@ -135,18 +156,32 @@ func (s *Server) handleCreateMaintenance(w http.ResponseWriter, r *http.Request)
 		Title:      body.Title,
 		StartAt:    time.Now(),
 		EndAt:      time.Now().Add(time.Duration(body.Hours) * time.Hour),
-		CreatedBy:  ClaimsFromContext(r.Context()).Username,
+		CreatedBy:  c.Username,
 	}
-	if err := s.pg.CreateMaintenanceWindow(r.Context(), mw); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	if err := s.pg.CreateMaintenanceWindow(ctx, mw); err != nil {
+		writeInternalError(w, "maintenance.create", err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, mw)
 }
 
 func (s *Server) handleDeleteMaintenance(w http.ResponseWriter, r *http.Request) {
-	if err := s.pg.DeleteMaintenanceWindow(r.Context(), r.PathValue("id")); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	ctx := r.Context()
+	c := ClaimsFromContext(ctx)
+	id := r.PathValue("id")
+	if _, restricted := s.resolveAllowedRooms(ctx, c); restricted {
+		roomID, err := s.pg.GetMaintenanceWindowRoomID(ctx, id)
+		if err != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "maintenance window not found"})
+			return
+		}
+		if roomID == "" || !s.canAccessRoom(ctx, c, roomID) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权删除全局或非管辖机房维护窗口"})
+			return
+		}
+	}
+	if err := s.pg.DeleteMaintenanceWindow(ctx, id); err != nil {
+		writeInternalError(w, "maintenance.delete", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
@@ -176,6 +211,8 @@ func (s *Server) handleListISPSummaries(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleIngestISPMinute(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	c := ClaimsFromContext(ctx)
 	var body struct {
 		LocationID   string  `json:"location_id"`
 		LocationCode string  `json:"location_code"`
@@ -191,18 +228,22 @@ func (s *Server) handleIngestISPMinute(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
 		return
 	}
-	locID := body.LocationID
+	locID := strings.TrimSpace(body.LocationID)
 	if locID == "" && body.LocationCode != "" {
-		resolved, err := s.pg.ResolveRoomIDByCode(r.Context(), body.LocationCode)
+		resolved, err := s.pg.ResolveRoomIDByCode(ctx, body.LocationCode)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown location_code"})
 			return
 		}
 		locID = resolved
 	}
-	item, err := s.pg.IngestISPMinute(r.Context(), locID, body.CircuitID, body.Target, time.Now(), body.AvgLatencyMs, body.MaxLatencyMs, body.JitterStdMs, body.LossPct, body.RawSamples)
+	if !s.canAccessRoom(ctx, c, locID) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权向非管辖机房写入专线监测数据"})
+		return
+	}
+	item, err := s.pg.IngestISPMinute(ctx, locID, body.CircuitID, body.Target, time.Now(), body.AvgLatencyMs, body.MaxLatencyMs, body.JitterStdMs, body.LossPct, body.RawSamples)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "isp.ingest", err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, item)
@@ -212,16 +253,18 @@ func (s *Server) handleListPeak95(w http.ResponseWriter, r *http.Request) {
 	scope := s.resolveGovernanceScope(r.Context(), ClaimsFromContext(r.Context()))
 	items, err := s.pg.ListCircuitPeak95(r.Context(), r.URL.Query().Get("month"), scope)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "peak95.list", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 func (s *Server) handleMonthlyDurations(w http.ResponseWriter, r *http.Request) {
-	items, err := s.pg.GetMonthlyDurationStats(r.Context(), r.URL.Query().Get("month"))
+	ctx := r.Context()
+	scope := s.resolveGovernanceScope(ctx, ClaimsFromContext(ctx))
+	items, err := s.pg.GetMonthlyDurationStats(ctx, r.URL.Query().Get("month"), scope)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "monthly_durations.list", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -291,8 +334,14 @@ func (s *Server) handleCreateCable(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权操作该机房线缆"})
 		return
 	}
+	if strings.TrimSpace(c.BDeviceID) != "" {
+		if roomB, err := s.pg.GetDeviceRoomID(ctx, c.BDeviceID); err != nil || !s.canAccessRoom(ctx, cClaim, roomB) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权跨机房连接非管辖对端设备"})
+			return
+		}
+	}
 	if err := s.pg.CreateCable(ctx, &c); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "cable.create", err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, c)
@@ -327,6 +376,8 @@ func (s *Server) handleListPatchPorts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleImportPatchPortsCSV(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	scope := s.resolveGovernanceScope(ctx, ClaimsFromContext(ctx))
 	var body struct {
 		CSVText string `json:"csv_text"`
 	}
@@ -334,9 +385,13 @@ func (s *Server) handleImportPatchPortsCSV(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "csv_text is required"})
 		return
 	}
-	applied, warnings, err := s.pg.ImportPatchPortsCSV(r.Context(), body.CSVText)
+	applied, warnings, err := s.pg.ImportPatchPortsCSV(ctx, body.CSVText, scope)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		if errors.Is(err, store.ErrScopeForbidden) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
+			return
+		}
+		writeInternalError(w, "patch_ports.import", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"applied": applied, "warnings": warnings})

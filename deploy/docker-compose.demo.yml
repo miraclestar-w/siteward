@@ -41,8 +41,10 @@ services:
       ENABLE_TELEMETRY: "true"
       ENABLE_POLLER: "false"
       ENABLE_SIMULATOR: "false"
-      SEED_DEMO: "true"
+      SEED_DEMO: ${SEED_DEMO:-true}
       DEMO_NO_AUTH: ${DEMO_NO_AUTH:-false}
+      # Only set true on public demo sandboxes when ENV=production + DEMO_NO_AUTH=true
+      ALLOW_DEMO_NO_AUTH_IN_PROD: ${ALLOW_DEMO_NO_AUTH_IN_PROD:-false}
       JWT_SECRET: ${JWT_SECRET}
       CLUSTER_PEER_SECRET: ${CLUSTER_PEER_SECRET}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS}
@@ -86,6 +88,8 @@ volumes:
   siteward_pg_data:
   siteward_api_data:
 
+# Optional external network for 1Panel reverse proxy hosts (run `docker network create 1panel-network` if absent,
+# or remove the 1panel-network section for standalone deployments).
 networks:
   1panel-network:
     external: true

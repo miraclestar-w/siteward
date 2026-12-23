@@ -4,14 +4,14 @@ package main
 
 import (
 	"context"
-	"log"
+	"log/slog"
 
 	"dcim/internal/simulator"
 	"dcim/internal/store"
 )
 
-func runDemoSeeds(_ context.Context, _ *store.PGStore, nodeID string) {
-	log.Printf("[%s] production nodemo build: skipping built-in demo fixtures", nodeID)
+func runDemoSeeds(_ context.Context, _ *store.PGStore, _ string) {
+	slog.Info("production nodemo build: skipping built-in demo fixtures", "component", "seed")
 }
 
 func startMockTargetsIfEnabled(_ context.Context, _ *store.PGStore, _ string, _ bool) {}

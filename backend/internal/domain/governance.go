@@ -122,36 +122,36 @@ type Inspection struct {
 }
 
 type Rectification struct {
-	ID               string     `json:"id"`
-	Code             string     `json:"code"`
-	LocationID       string     `json:"location_id"`
-	LocationName     string     `json:"location_name,omitempty"`
-	InspectionID     *string    `json:"inspection_id,omitempty"`
-	InspectionItemID *string    `json:"inspection_item_id,omitempty"`
-	DeviceID         *string    `json:"device_id,omitempty"`
-	DeviceName       string     `json:"device_name,omitempty"`
-	Title            string     `json:"title"`
-	Description      string     `json:"description"`
-	ImpactScope      string     `json:"impact_scope"`
-	RiskLevel        string     `json:"risk_level"` // low | medium | high | critical
-	OwnerName        string     `json:"owner_name"`
-	VendorID         *string    `json:"vendor_id,omitempty"`
-	VendorName       string     `json:"vendor_name,omitempty"`
-	DueDate          string     `json:"due_date"`
-	IsOverdue        bool       `json:"is_overdue"`
-	VerifyCriteria   string     `json:"verify_criteria"`
-	Status           string     `json:"status"` // open | in_progress | submitted | verified | rejected
-	FixNotes         string     `json:"fix_notes"`
-	FixEvidenceURLs  []string   `json:"fix_evidence_urls"`
-	SubmittedBy      *string    `json:"submitted_by,omitempty"`
-	SubmittedAt      *time.Time `json:"submitted_at,omitempty"`
-	VerifiedBy       *string                    `json:"verified_by,omitempty"`
-	VerifiedAt       *time.Time                 `json:"verified_at,omitempty"`
-	VerifyNotes      string                     `json:"verify_notes"`
-	EscalatedToHQ    bool                       `json:"escalated_to_hq"`
-	CreatedBy        string                     `json:"created_by"`
-	CreatedAt        time.Time                  `json:"created_at"`
-	Transitions      []RectificationTransition  `json:"transitions,omitempty"`
+	ID               string                    `json:"id"`
+	Code             string                    `json:"code"`
+	LocationID       string                    `json:"location_id"`
+	LocationName     string                    `json:"location_name,omitempty"`
+	InspectionID     *string                   `json:"inspection_id,omitempty"`
+	InspectionItemID *string                   `json:"inspection_item_id,omitempty"`
+	DeviceID         *string                   `json:"device_id,omitempty"`
+	DeviceName       string                    `json:"device_name,omitempty"`
+	Title            string                    `json:"title"`
+	Description      string                    `json:"description"`
+	ImpactScope      string                    `json:"impact_scope"`
+	RiskLevel        string                    `json:"risk_level"` // low | medium | high | critical
+	OwnerName        string                    `json:"owner_name"`
+	VendorID         *string                   `json:"vendor_id,omitempty"`
+	VendorName       string                    `json:"vendor_name,omitempty"`
+	DueDate          string                    `json:"due_date"`
+	IsOverdue        bool                      `json:"is_overdue"`
+	VerifyCriteria   string                    `json:"verify_criteria"`
+	Status           string                    `json:"status"` // open | in_progress | submitted | verified | rejected
+	FixNotes         string                    `json:"fix_notes"`
+	FixEvidenceURLs  []string                  `json:"fix_evidence_urls"`
+	SubmittedBy      *string                   `json:"submitted_by,omitempty"`
+	SubmittedAt      *time.Time                `json:"submitted_at,omitempty"`
+	VerifiedBy       *string                   `json:"verified_by,omitempty"`
+	VerifiedAt       *time.Time                `json:"verified_at,omitempty"`
+	VerifyNotes      string                    `json:"verify_notes"`
+	EscalatedToHQ    bool                      `json:"escalated_to_hq"`
+	CreatedBy        string                    `json:"created_by"`
+	CreatedAt        time.Time                 `json:"created_at"`
+	Transitions      []RectificationTransition `json:"transitions,omitempty"`
 }
 
 type RectificationTransition struct {
@@ -264,15 +264,15 @@ type InspectionPlan struct {
 }
 
 type GovernanceOverview struct {
-	TotalWorkplaces      int                    `json:"total_workplaces"`
-	HighRiskWorkplaces   int                    `json:"high_risk_workplaces"`
-	RollingCoveragePct   float64                `json:"rolling_coverage_pct"`
-	OpenRectifications   int                    `json:"open_rectifications"`
-	OverdueRectifications int                   `json:"overdue_rectifications"`
-	PendingVerifyCount   int                    `json:"pending_verify_count"`
-	Incidents90d         int                    `json:"incidents_90d"`
-	TelemetryEnabled     bool                   `json:"telemetry_enabled"`
-	Workplaces           []WorkplaceRiskSummary `json:"workplaces"`
+	TotalWorkplaces       int                    `json:"total_workplaces"`
+	HighRiskWorkplaces    int                    `json:"high_risk_workplaces"`
+	RollingCoveragePct    float64                `json:"rolling_coverage_pct"`
+	OpenRectifications    int                    `json:"open_rectifications"`
+	OverdueRectifications int                    `json:"overdue_rectifications"`
+	PendingVerifyCount    int                    `json:"pending_verify_count"`
+	Incidents90d          int                    `json:"incidents_90d"`
+	TelemetryEnabled      bool                   `json:"telemetry_enabled"`
+	Workplaces            []WorkplaceRiskSummary `json:"workplaces"`
 }
 
 type AccessAuditMatch struct {
@@ -282,10 +282,10 @@ type AccessAuditMatch struct {
 }
 
 type AccessAuditResult struct {
-	TotalBadgeHolders  int                `json:"total_badge_holders"`
-	TotalDeparted      int                `json:"total_departed"`
-	ViolationCount     int                `json:"violation_count"`
-	Violations         []AccessAuditMatch `json:"violations"`
+	TotalBadgeHolders int                `json:"total_badge_holders"`
+	TotalDeparted     int                `json:"total_departed"`
+	ViolationCount    int                `json:"violation_count"`
+	Violations        []AccessAuditMatch `json:"violations"`
 }
 
 type MonthlyReport struct {

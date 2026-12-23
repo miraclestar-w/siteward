@@ -107,7 +107,12 @@ func ConvertNetBoxDeviceTypeYAML(raw []byte, category string) (slug string, outY
 			cnt = 48
 		}
 		fmt.Fprintf(&b, "  - { group: \"Interfaces\", prefix: \"Port-\", start: 1, count: %d, rows: %d, port_category: ethernet, speed_mbps: 1000 }\n",
-			cnt, func() int { if cnt > 24 { return 2 }; return 1 }())
+			cnt, func() int {
+				if cnt > 24 {
+					return 2
+				}
+				return 1
+			}())
 	} else {
 		fmt.Fprintf(&b, "  []\n")
 	}

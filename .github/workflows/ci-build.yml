@@ -15,6 +15,20 @@ jobs:
   verify:
     name: Test & Build Verification
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: dcim
+          POSTGRES_USER: dcim
+          POSTGRES_PASSWORD: dcim_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U dcim -d dcim"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -25,9 +39,19 @@ jobs:
           go-version: "1.25"
           cache-dependency-path: backend/go.sum
 
-      - name: Backend vet, race tests & binary builds
+      - name: Backend golangci-lint
+        uses: golangci/golangci-lint-action@v7
+        with:
+          version: v2.1
+          working-directory: backend
+
+      - name: Backend fmt, vet, race & live PG tests & binary builds
         working-directory: backend
+        env:
+          PG_DSN: postgres://dcim:dcim_ci_password@127.0.0.1:5432/dcim?sslmode=disable
+          REQUIRE_LIVE_PG: "true"
         run: |
+          test -z "$(gofmt -l cmd internal)"
           go vet ./...
           go test -race -count=1 ./...
           CGO_ENABLED=0 go build -o /tmp/siteward-api ./cmd/server
@@ -40,11 +64,13 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Frontend typecheck & Vite build
+      - name: Frontend lint, typecheck, unit tests & Vite build
         working-directory: frontend
         run: |
           npm ci --no-audit --no-fund
+          npm run lint
           npm run typecheck
+          npm run test
           npm run build
 
   images:

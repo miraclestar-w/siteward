@@ -141,6 +141,9 @@ func (s *PGStore) SendDingTalkTest(ctx context.Context, title, body string) erro
 	if !cfg.DingTalkEnabled || cfg.DingTalkWebhook == "" {
 		return fmt.Errorf("钉钉通知未启用或 Webhook 为空")
 	}
+	if err := ValidateOutboundURL(cfg.DingTalkWebhook); err != nil {
+		return fmt.Errorf("钉钉 Webhook 地址不合法或被安全策略拦截: %w", err)
+	}
 	rows, _ := s.Pool.Query(ctx, `SELECT notify_phone FROM users WHERE is_active = true AND notify_phone <> ''`)
 	var phones []string
 	if rows != nil {
@@ -158,11 +161,11 @@ func (s *PGStore) SendDingTalkTest(ctx context.Context, title, body string) erro
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+	resp, err := OutboundHTTPClient().Do(req)
 	if err != nil {
 		return err
 	}
-	_ = resp.Body.Close()
+	defer DrainAndClose(resp)
 	if resp.StatusCode >= 300 {
 		return fmt.Errorf("dingtalk webhook HTTP %d", resp.StatusCode)
 	}
@@ -323,24 +326,28 @@ func (s *PGStore) ListSyncJobRuns(ctx context.Context, limit int) ([]domain.Sync
 
 // --- Monthly Water-Leak & Incident Duration Statistics (Shanghai [start, end)) ---
 
-func (s *PGStore) GetMonthlyDurationStats(ctx context.Context, month string) ([]domain.MonthlyDurationStat, error) {
+func (s *PGStore) GetMonthlyDurationStats(ctx context.Context, month string, scope *domain.ScopeFilter) ([]domain.MonthlyDurationStat, error) {
 	start, end, _ := ShanghaiMonthBounds(month)
 	rows, err := s.Pool.Query(ctx, `
-		SELECT inc.category, l.name, count(*)::int, COALESCE(sum(inc.downtime_minutes),0)::int, COALESCE(max(inc.downtime_minutes),0)::int
+		SELECT inc.category, l.id::text, l.name, count(*)::int, COALESCE(sum(inc.downtime_minutes),0)::int, COALESCE(max(inc.downtime_minutes),0)::int
 		FROM incidents inc
 		JOIN locations l ON l.id = inc.location_id
 		WHERE inc.started_at >= $1 AND inc.started_at < $2
-		GROUP BY inc.category, l.name
+		GROUP BY inc.category, l.id, l.name
 		ORDER BY sum(inc.downtime_minutes) DESC`, start, end)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []domain.MonthlyDurationStat
+	out := make([]domain.MonthlyDurationStat, 0)
 	for rows.Next() {
 		var st domain.MonthlyDurationStat
-		if err := rows.Scan(&st.Category, &st.LocationName, &st.EventCount, &st.TotalMinutes, &st.MaxSingleMinutes); err != nil {
+		var locID string
+		if err := rows.Scan(&st.Category, &locID, &st.LocationName, &st.EventCount, &st.TotalMinutes, &st.MaxSingleMinutes); err != nil {
 			return nil, err
+		}
+		if !scope.AllowsLocation(locID) {
+			continue
 		}
 		out = append(out, st)
 	}
@@ -355,10 +362,10 @@ func (s *PGStore) IngestEventWithEngine(ctx context.Context, ev *domain.Event) e
 	}
 	// Auto-resolve matching open alerts when recovery event arrives
 	recoveryMap := map[string]string{
-		"link_up":      "link_down",
-		"water_dry":    "water_leak",
-		"ups_online":   "ups_on_battery",
-		"temp_normal":  "high_temp",
+		"link_up":     "link_down",
+		"water_dry":   "water_leak",
+		"ups_online":  "ups_on_battery",
+		"temp_normal": "high_temp",
 	}
 	if targetFault, isRecovery := recoveryMap[ev.EventType]; isRecovery && ev.DeviceID != nil {
 		_, _ = s.Pool.Exec(ctx, `
@@ -431,21 +438,41 @@ func (s *PGStore) ArchiveOldResolvedEvents(ctx context.Context, olderThanDays in
 	return tag.RowsAffected(), nil
 }
 
-func (s *PGStore) ListMaintenanceWindows(ctx context.Context) ([]domain.MaintenanceWindow, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT id, location_id, device_id, title, start_at, end_at, created_by, created_at FROM maintenance_windows ORDER BY end_at DESC`)
+func (s *PGStore) ListMaintenanceWindows(ctx context.Context, scope *domain.ScopeFilter) ([]domain.MaintenanceWindow, error) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT mw.id, mw.location_id, mw.device_id, COALESCE(mw.location_id::text, d.room_id::text, ''), mw.title, mw.start_at, mw.end_at, mw.created_by, mw.created_at
+		FROM maintenance_windows mw
+		LEFT JOIN devices d ON d.id = mw.device_id
+		ORDER BY mw.end_at DESC`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []domain.MaintenanceWindow
+	out := make([]domain.MaintenanceWindow, 0)
 	for rows.Next() {
 		var w domain.MaintenanceWindow
-		if err := rows.Scan(&w.ID, &w.LocationID, &w.DeviceID, &w.Title, &w.StartAt, &w.EndAt, &w.CreatedBy, &w.CreatedAt); err != nil {
+		var effRoomID string
+		if err := rows.Scan(&w.ID, &w.LocationID, &w.DeviceID, &effRoomID, &w.Title, &w.StartAt, &w.EndAt, &w.CreatedBy, &w.CreatedAt); err != nil {
 			return nil, err
+		}
+		if scope != nil && scope.Restricted {
+			if effRoomID == "" || !scope.AllowsLocation(effRoomID) {
+				continue
+			}
 		}
 		out = append(out, w)
 	}
 	return out, rows.Err()
+}
+
+func (s *PGStore) GetMaintenanceWindowRoomID(ctx context.Context, id string) (string, error) {
+	var roomID string
+	err := s.Pool.QueryRow(ctx, `
+		SELECT COALESCE(mw.location_id::text, d.room_id::text, '')
+		FROM maintenance_windows mw
+		LEFT JOIN devices d ON d.id = mw.device_id
+		WHERE mw.id = $1`, id).Scan(&roomID)
+	return roomID, err
 }
 
 func (s *PGStore) CreateMaintenanceWindow(ctx context.Context, w *domain.MaintenanceWindow) error {

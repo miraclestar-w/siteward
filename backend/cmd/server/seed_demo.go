@@ -5,7 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"log"
+	"log/slog"
 	"net"
 	"strconv"
 
@@ -14,46 +14,46 @@ import (
 	"dcim/internal/store"
 )
 
-func runDemoSeeds(ctx context.Context, pg *store.PGStore, nodeID string) {
+func runDemoSeeds(ctx context.Context, pg *store.PGStore, _ string) {
 	if err := pg.SeedDemoData(ctx); err != nil {
-		log.Fatalf("[%s] seed demo data failed: %v", nodeID, err)
+		fatalLog("seed demo data failed", "component", "seed", "error", err)
 	}
 	if err := pg.SeedScalePack5x(ctx); err != nil {
-		log.Fatalf("[%s] seed 5x scale data failed: %v", nodeID, err)
+		fatalLog("seed 5x scale data failed", "component", "seed", "error", err)
 	}
 	if err := pg.EnsureMultiFloorTopology(ctx); err != nil {
-		log.Printf("[%s] warn: ensure multi-floor topology: %v", nodeID, err)
+		slog.Warn("ensure multi-floor topology failed", "component", "seed", "error", err)
 	}
 	if err := pg.EnsureSecurityDevices(ctx); err != nil {
-		log.Printf("[%s] warn: ensure security devices: %v", nodeID, err)
+		slog.Warn("ensure security devices failed", "component", "seed", "error", err)
 	}
 	if err := pg.EnsureInfraAndPowerTopology(ctx); err != nil {
-		log.Printf("[%s] warn: ensure infra & power topology: %v", nodeID, err)
+		slog.Warn("ensure infra & power topology failed", "component", "seed", "error", err)
 	}
 	if err := pg.EnsurePrimaryUPSBatteries(ctx); err != nil {
-		log.Printf("[%s] warn: ensure primary ups batteries: %v", nodeID, err)
+		slog.Warn("ensure primary ups batteries failed", "component", "seed", "error", err)
 	}
 	if err := pg.EnsurePeerInterfaceLinks(ctx); err != nil {
-		log.Printf("[%s] warn: ensure peer interface links: %v", nodeID, err)
+		slog.Warn("ensure peer interface links failed", "component", "seed", "error", err)
 	}
 	if err := pg.EnsureStackTopology(ctx); err != nil {
-		log.Printf("[%s] warn: ensure stack topology: %v", nodeID, err)
+		slog.Warn("ensure stack topology failed", "component", "seed", "error", err)
 	}
 	if err := pg.SeedGovernanceDemoData(ctx); err != nil {
-		log.Fatalf("[%s] seed governance demo data failed: %v", nodeID, err)
+		fatalLog("seed governance demo data failed", "component", "seed", "error", err)
 	}
 	if err := pg.EnsureGovernanceSites(ctx); err != nil {
-		log.Printf("[%s] warn: ensure governance sites: %v", nodeID, err)
+		slog.Warn("ensure governance sites failed", "component", "seed", "error", err)
 	}
 	if err := pg.SeedEnhancementDemoData(ctx); err != nil {
-		log.Fatalf("[%s] seed enhancement demo data failed: %v", nodeID, err)
+		fatalLog("seed enhancement demo data failed", "component", "seed", "error", err)
 	}
 	if err := pg.SeedWikiDemoData(ctx); err != nil {
-		log.Printf("[%s] warn: seed wiki demo data: %v", nodeID, err)
+		slog.Warn("seed wiki demo data failed", "component", "seed", "error", err)
 	}
 }
 
-func startMockTargetsIfEnabled(ctx context.Context, pg *store.PGStore, nodeID string, enabled bool) {
+func startMockTargetsIfEnabled(ctx context.Context, pg *store.PGStore, _ string, enabled bool) {
 	if !enabled {
 		return
 	}
@@ -61,7 +61,7 @@ func startMockTargetsIfEnabled(ctx context.Context, pg *store.PGStore, nodeID st
 	if err != nil {
 		srv, err = mocktarget.Start(ctx, "127.0.0.1:0", "127.0.0.1:0")
 		if err != nil {
-			log.Printf("[%s] warn: mock target start failed: %v", nodeID, err)
+			slog.Warn("mock target start failed", "component", "mocktarget", "error", err)
 			return
 		}
 	}
@@ -93,7 +93,7 @@ func startMockTargetsIfEnabled(ctx context.Context, pg *store.PGStore, nodeID st
 			END, d.name
 			LIMIT 1
 		)`, protoPatch)
-	log.Printf("[%s] mock hardware targets ready (snmp=%s ssh=%s)", nodeID, srv.SNMPAddr, srv.SSHAddr)
+	slog.Info("mock hardware targets ready", "component", "mocktarget", "snmp_addr", srv.SNMPAddr, "ssh_addr", srv.SSHAddr)
 }
 
 func seedDemoTelemetryIfEnabled(ctx context.Context, sim *simulator.Engine, enabled bool) {

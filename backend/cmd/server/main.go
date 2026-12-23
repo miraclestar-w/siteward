@@ -2,23 +2,31 @@ package main
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"dcim/internal/api"
 	"dcim/internal/cluster"
+	"dcim/internal/obs"
 	"dcim/internal/poller"
 	"dcim/internal/profile"
+	"dcim/internal/scheduler"
 	"dcim/internal/simulator"
 	"dcim/internal/store"
 )
+
+func fatalLog(msg string, args ...any) {
+	slog.Error(msg, args...)
+	os.Exit(1)
+}
 
 func envOr(k, def string) string {
 	if v := strings.TrimSpace(os.Getenv(k)); v != "" {
@@ -33,6 +41,12 @@ func main() {
 
 	envMode := envOr("ENV", "development")
 	nodeID := envOr("NODE_ID", "dcim-node-1")
+	obs.InitLogger(obs.LogConfig{
+		Env:    envMode,
+		Format: os.Getenv("LOG_FORMAT"),
+		Level:  os.Getenv("LOG_LEVEL"),
+		NodeID: nodeID,
+	})
 	listenAddr := envOr("LISTEN_ADDR", ":8081")
 	advertiseURL := envOr("NODE_ADVERTISE_URL", "http://127.0.0.1"+listenAddr)
 	peerURLs := strings.Split(envOr("PEER_URLS", ""), ",")
@@ -66,17 +80,23 @@ func main() {
 	enableSim := enableTelemetry && envOr("ENABLE_SIMULATOR", "false") == "true"
 	seedDemo := envOr("SEED_DEMO", "false") == "true"
 
+	demoNoAuth := envOr("DEMO_NO_AUTH", "false") == "true"
+	allowDemoNoAuthInProd := envOr("ALLOW_DEMO_NO_AUTH_IN_PROD", "false") == "true"
+
 	if envMode == "production" {
 		if len(jwtSecret) < 24 {
-			log.Fatalf("[%s] FATAL: ENV=production requires JWT_SECRET (>= 24 chars)", nodeID)
+			fatalLog("production requires JWT_SECRET (>= 24 chars)", "component", "bootstrap")
 		}
 		if len(peerSecret) < 16 {
-			log.Fatalf("[%s] FATAL: ENV=production requires CLUSTER_PEER_SECRET (>= 16 chars)", nodeID)
+			fatalLog("production requires CLUSTER_PEER_SECRET (>= 16 chars)", "component", "bootstrap")
+		}
+		if demoNoAuth && !allowDemoNoAuthInProd {
+			fatalLog("production forbids DEMO_NO_AUTH=true (set ALLOW_DEMO_NO_AUTH_IN_PROD=true ONLY for public demo sandboxes)", "component", "bootstrap")
 		}
 	} else {
 		if jwtSecret == "" {
 			jwtSecret = "dcim-local-dev-jwt-secret-only"
-			log.Printf("[%s] WARN: using local dev JWT_SECRET; set ENV=production + strong JWT_SECRET in prod", nodeID)
+			slog.Warn("using local dev JWT_SECRET; set ENV=production + strong JWT_SECRET in prod", "component", "bootstrap")
 		}
 		if peerSecret == "" {
 			peerSecret = "dcim-local-dev-peer-secret"
@@ -85,37 +105,25 @@ func main() {
 
 	pg, err := store.NewPGStore(ctx, dsn)
 	if err != nil {
-		log.Fatalf("[%s] postgres init failed: %v", nodeID, err)
+		fatalLog("postgres init failed", "component", "bootstrap", "error", err)
 	}
 	defer pg.Close()
 
-	migFiles := []string{
-		"001_init.sql",
-		"002_governance.sql",
-		"003_enhancements.sql",
-		"004_security_devices.sql",
-		"005_infra_ap_ac_odf_ups_bat.sql",
-		"006_governance_v2.sql",
-		"007_wiki_knowledge.sql",
-		"008_wiki_page_versions.sql",
-		"009_partition_and_scale.sql",
-		"010_wiki_manual_edit.sql",
-	}
-	if err := pg.RunMigrations(ctx, migrationsDir, migFiles); err != nil {
-		log.Fatalf("[%s] %v", nodeID, err)
+	if err := pg.RunMigrations(ctx, migrationsDir, store.DefaultMigrationFiles); err != nil {
+		fatalLog("database migration failed", "component", "bootstrap", "error", err)
 	}
 	if evArch, auArch, maintErr := pg.RunScaleMaintenance(ctx); maintErr != nil {
-		log.Printf("[%s] scale maintenance warn: %v", nodeID, maintErr)
+		slog.Warn("startup scale maintenance warning", "component", "maintenance", "error", maintErr)
 	} else if evArch > 0 || auArch > 0 {
-		log.Printf("[%s] scale maintenance archived %d events and %d audit logs", nodeID, evArch, auArch)
+		slog.Info("startup scale maintenance archived records", "component", "maintenance", "events_archived", evArch, "audit_logs_archived", auArch)
 	}
 	profilesDir := filepath.Join(catalogDir, "profiles")
 	reg, err := profile.LoadDir(profilesDir)
 	if err != nil {
-		log.Fatalf("[%s] load profiles failed: %v", nodeID, err)
+		fatalLog("load profiles failed", "component", "bootstrap", "error", err)
 	}
 	if err := pg.SyncProfiles(ctx, reg.All()); err != nil {
-		log.Fatalf("[%s] sync profiles failed: %v", nodeID, err)
+		fatalLog("sync profiles failed", "component", "bootstrap", "error", err)
 	}
 	if seedDemo {
 		runDemoSeeds(ctx, pg, nodeID)
@@ -128,7 +136,7 @@ func main() {
 		var tsdbErr error
 		vm, tsdbErr = store.NewMetricsClientWithConfig(vmURL, tsdbDir, tsdbRetentionDays)
 		if tsdbErr != nil {
-			log.Printf("[%s] warning: metrics store init failed (%v), continuing degraded", nodeID, tsdbErr)
+			slog.Warn("metrics store init failed, continuing degraded", "component", "tsdb", "error", tsdbErr)
 		} else {
 			defer func() { _ = vm.Close() }()
 		}
@@ -139,7 +147,7 @@ func main() {
 		if natsURL != "" {
 			b, err := store.NewBus(natsURL)
 			if err != nil {
-				log.Printf("[%s] warning: external nats unavailable (%v), falling back to embedded LocalBus", nodeID, err)
+				slog.Warn("external nats unavailable, falling back to embedded LocalBus", "component", "bus", "error", err)
 				bus = store.NewLocalBus()
 			} else {
 				bus = b
@@ -150,11 +158,38 @@ func main() {
 		defer bus.Close()
 	}
 
+	bgCtx, bgCancel := context.WithCancel(context.Background())
+	var bgWG sync.WaitGroup
+
 	cm := cluster.NewManager(nodeID, advertiseURL, peerURLs, peerSecret, pg, vm, bus)
-	go cm.Start(ctx)
+	bgWG.Add(1)
+	go func() {
+		defer bgWG.Done()
+		cm.Start(bgCtx)
+	}()
+
+	// Leader-only background scheduler: overdue rectification escalation, opt-in read-only config baseline, & PG partition maintenance
+	rectIntMin := 30
+	if v, convErr := strconv.Atoi(envOr("SCHED_RECT_INTERVAL_MIN", "30")); convErr == nil && v >= 5 && v <= 1440 {
+		rectIntMin = v
+	}
+	cfgIntHours := 6
+	if v, convErr := strconv.Atoi(envOr("SCHED_CONFIG_BACKUP_HOURS", "6")); convErr == nil && v >= 1 && v <= 168 {
+		cfgIntHours = v
+	}
+	sched := scheduler.New(pg, bus, cm, scheduler.Config{
+		RectificationInterval: time.Duration(rectIntMin) * time.Minute,
+		ConfigBackupInterval:  time.Duration(cfgIntHours) * time.Hour,
+		MaintenanceInterval:   6 * time.Hour,
+		EnableGlobalAutoSSH:   envOr("ENABLE_CONFIG_AUTO_BACKUP", "false") == "true",
+	})
+	bgWG.Add(1)
+	go func() {
+		defer bgWG.Done()
+		sched.Start(bgCtx)
+	}()
 
 	batch := store.NewBatchIngestor(pg, bus, nodeID)
-	defer batch.Close()
 
 	var collector *poller.Collector
 	if enablePoller {
@@ -164,18 +199,26 @@ func main() {
 		}
 		collector = poller.NewCollector(pg, vm, bus, batch, cm, pollIntervalSec, trapListenAddr)
 		collector.SetWorkers(pollerWorkers)
-		go collector.Start(ctx)
+		bgWG.Add(1)
+		go func() {
+			defer bgWG.Done()
+			collector.Start(bgCtx)
+		}()
 	}
 
 	sim := simulator.NewEngine(pg, vm, bus, cm, webhookURL)
 	if enableSim {
-		go sim.Start(ctx)
+		bgWG.Add(1)
+		go func() {
+			defer bgWG.Done()
+			sim.Start(bgCtx)
+		}()
 	} else if enableTelemetry && seedDemo {
 		seedDemoTelemetryIfEnabled(ctx, sim, true)
 	}
 
 	auth := api.NewAuthManager(jwtSecret, peerSecret)
-	if envOr("DEMO_NO_AUTH", "false") == "true" {
+	if demoNoAuth {
 		demoClaims := &api.Claims{
 			UserID:      "demo-admin",
 			Username:    "admin",
@@ -193,28 +236,49 @@ func main() {
 			demoClaims.SiteScopes = u.SiteScopes
 		}
 		auth.SetDemoNoAuth(demoClaims)
-		log.Printf("[%s] DEMO_NO_AUTH=true: passwordless demo access enabled (user=%s role=%s)", nodeID, demoClaims.Username, demoClaims.Role)
+		slog.Warn("passwordless demo access enabled", "component", "auth", "user", demoClaims.Username, "role", demoClaims.Role)
 	}
 	srv := api.NewServer(pg, vm, bus, cm, sim, auth, catalogDir, uploadDir, enableSim, enableTelemetry, allowedOrigins)
 	srv.SetRuntimeEngines(batch, collector)
+	srv.SetScheduler(sched)
+	if metricsToken := strings.TrimSpace(os.Getenv("METRICS_TOKEN")); metricsToken != "" {
+		srv.SetMetricsToken(metricsToken)
+	}
 
 	httpSrv := &http.Server{
 		Addr:              listenAddr,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	go func() {
-		log.Printf("[%s] Workplace Governance & DCIM server listening on %s (env=%s, telemetry=%v, sim=%v, seed=%v, profiles=%d)",
-			nodeID, listenAddr, envMode, enableTelemetry, enableSim, seedDemo, len(reg.All()))
+		slog.Info("SiteWard server listening",
+			"component", "http",
+			"listen_addr", listenAddr,
+			"env", envMode,
+			"telemetry", enableTelemetry,
+			"simulator", enableSim,
+			"seed_demo", seedDemo,
+			"profiles", len(reg.All()),
+		)
 		if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("[%s] listen failed: %v", nodeID, err)
+			fatalLog("http listen failed", "component", "http", "error", err)
 		}
 	}()
 
 	<-ctx.Done()
+	// 1. Drain in-flight HTTP requests first
 	shutCtx, shutCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer shutCancel()
 	_ = httpSrv.Shutdown(shutCtx)
-	log.Printf("[%s] shutdown complete", nodeID)
+
+	// 2. Stop background workers (cluster HA, poller, simulator) and wait for clean exit
+	bgCancel()
+	bgWG.Wait()
+
+	// 3. Flush remaining queued events/ISP metrics while PG/Bus are still open
+	batch.Close()
+	slog.Info("shutdown complete", "component", "bootstrap")
 }
