@@ -1,0 +1,71 @@
+services:
+  siteward-pg:
+    image: postgres:16-alpine
+    container_name: siteward-pg
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: dcim
+      POSTGRES_USER: dcim
+      POSTGRES_PASSWORD: ${PG_PASSWORD}
+    volumes:
+      - siteward_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dcim -d dcim"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  siteward-api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.backend
+      args:
+        GO_BUILD_TAGS: ""
+    container_name: siteward-api
+    restart: unless-stopped
+    environment:
+      ENV: production
+      NODE_ID: siteward-oci-1
+      LISTEN_ADDR: ":8081"
+      DATABASE_URL: postgres://dcim:${PG_PASSWORD}@siteward-pg:5432/dcim?sslmode=disable
+      CATALOG_DIR: /app/catalog
+      MIGRATIONS_DIR: /app/migrations
+      TSDB_DIR: /app/data/tsdb
+      TSDB_RETENTION_DAYS: "30"
+      UPLOAD_DIR: /app/data/uploads
+      ENABLE_TELEMETRY: "true"
+      ENABLE_POLLER: "false"
+      ENABLE_SIMULATOR: "false"
+      SEED_DEMO: "true"
+      JWT_SECRET: ${JWT_SECRET}
+      CLUSTER_PEER_SECRET: ${CLUSTER_PEER_SECRET}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS}
+    depends_on:
+      siteward-pg:
+        condition: service_healthy
+    volumes:
+      - siteward_api_data:/app/data
+
+  siteward-web:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.frontend
+    container_name: siteward-web
+    restart: unless-stopped
+    depends_on:
+      - siteward-api
+    ports:
+      - "127.0.0.1:18090:80"
+    networks:
+      default:
+      1panel-network:
+        aliases:
+          - siteward
+
+volumes:
+  siteward_pg_data:
+  siteward_api_data:
+
+networks:
+  1panel-network:
+    external: true
