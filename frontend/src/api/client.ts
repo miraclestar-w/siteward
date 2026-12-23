@@ -3,6 +3,9 @@ import type {
   AlertRulesConfig,
   AuditLogItem,
   AuthUser,
+  BackupHealthSummary,
+  BackupRestoreResult,
+  BackupRun,
   Cable,
   ChecklistTemplate,
   Circuit,
@@ -25,11 +28,13 @@ import type {
   Inspection,
   InspectionPlan,
   JSONMap,
+  KnowledgeQA,
   Location,
   MaintenanceWindow,
   MonthlyDurationStat,
   MonthlyReport,
   MonthlyReportSnapshot,
+  NotificationDelivery,
   NotificationDispatchReport,
   PatchPort,
   PeripheralPrinter,
@@ -39,6 +44,8 @@ import type {
   Rectification,
   RectificationEscalationItem,
   RoomViewPayload,
+  SSOProviderConfig,
+  SSOProviderInfo,
   SyncJobRun,
   TelemetryRuntimeStatus,
   TelemetrySeries,
@@ -50,8 +57,6 @@ import type {
   WikiSyncPage,
   WikiSyncRun,
   WorkplaceZone,
-  KnowledgeQA,
-  BackupRestoreResult,
 } from './types'
 
 export class AuthError extends Error {
@@ -506,6 +511,30 @@ export const api = {
       '/api/v1/governance/provisioning/import',
       { method: 'POST', body: JSON.stringify(body) },
     ),
+
+  // Enterprise Governance: Notification Delivery Audit & Retry, SSO Providers, Backup Freshness
+  notificationDeliveries: (limit = 50) =>
+    request<{ items: NotificationDelivery[] }>(`/api/v1/system/notification-deliveries?limit=${limit}`),
+  retryNotificationDelivery: (id: string) =>
+    request<{ status: string; delivery: NotificationDelivery }>(
+      `/api/v1/system/notification-deliveries/${encodeURIComponent(id)}/retry`,
+      { method: 'POST' },
+    ),
+  publicSSOProviders: async () => {
+    const resp = await fetch('/api/v1/auth/sso/providers')
+    if (!resp.ok) return { items: [] as SSOProviderInfo[] }
+    return (await resp.json()) as { items: SSOProviderInfo[] }
+  },
+  adminSSOProviders: () => request<{ items: SSOProviderConfig[] }>('/api/v1/system/sso-providers'),
+  saveSSOProvider: (provider: string, body: Partial<SSOProviderConfig>) =>
+    request<{ status: string }>(`/api/v1/system/sso-providers/${encodeURIComponent(provider)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  backupHealth: () => request<BackupHealthSummary>('/api/v1/system/backup/health'),
+  backupRuns: () => request<{ items: BackupRun[] }>('/api/v1/system/backup/runs'),
+  runScheduledBackupNow: () =>
+    request<{ status: string; run: BackupRun }>('/api/v1/system/backup/run-now', { method: 'POST' }),
 }
 
 export function formatBps(bps?: number): string {

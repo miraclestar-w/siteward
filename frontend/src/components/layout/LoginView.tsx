@@ -1,4 +1,6 @@
-import type { FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
+import { api } from '../../api/client'
+import type { SSOProviderInfo } from '../../api/types'
 import { SiteWardLogo } from '../ui/SiteWardLogo'
 
 interface LoginViewProps {
@@ -24,6 +26,21 @@ export function LoginView({
   onSubmit,
   onOpenWelcome,
 }: LoginViewProps) {
+  const [ssoProviders, setSsoProviders] = useState<SSOProviderInfo[]>([])
+
+  useEffect(() => {
+    let alive = true
+    void api
+      .publicSSOProviders()
+      .then((res) => {
+        if (alive) setSsoProviders(res.items ?? [])
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [])
+
   return (
     <div className="min-h-screen flex items-center justify-center p-4 login-grid-bg siteward-glow-stage">
       <form onSubmit={onSubmit} className="dcim-card p-8 w-full max-w-sm space-y-6 relative z-10">
@@ -76,6 +93,27 @@ export function LoginView({
           >
             {loggingIn ? '登录中...' : '登录'}
           </button>
+
+          {ssoProviders.length > 0 && (
+            <div className="pt-2 space-y-2 border-t" style={{ borderColor: 'var(--border)' }}>
+              <div className="text-[11px] text-center" style={{ color: 'var(--text-3)' }}>
+                或使用企业单点登录（SSO）
+              </div>
+              <div className="space-y-1.5">
+                {ssoProviders.map((p) => (
+                  <a
+                    key={p.provider}
+                    href={`/api/v1/auth/sso/login?provider=${encodeURIComponent(p.provider)}`}
+                    className="block w-full text-center py-2 dcim-subcard text-xs font-medium hover:opacity-90 transition"
+                    style={{ color: 'var(--text)' }}
+                  >
+                    {p.label || p.provider.toUpperCase()}
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
+
           <button
             type="button"
             onClick={onOpenWelcome}

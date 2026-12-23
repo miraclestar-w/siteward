@@ -7,19 +7,39 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
+	"time"
 
 	"dcim/internal/domain"
 )
+
+// MaskWebhookURL redacts sensitive query tokens or webhook path keys before persisting to audit logs.
+func MaskWebhookURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return "***"
+	}
+	path := u.Path
+	if len(path) > 24 {
+		path = path[:18] + "...***"
+	}
+	if u.RawQuery != "" {
+		return u.Scheme + "://" + u.Host + path + "?***"
+	}
+	return u.Scheme + "://" + u.Host + path
+}
 
 // ErrNoNotificationChannelEnabled is returned when no webhook channel (DingTalk/WeCom/Feishu) is enabled.
 var ErrNoNotificationChannelEnabled = errors.New("未启用任何通知通道（钉钉/企业微信/飞书）或 Webhook 地址为空")
 
 // NotificationChannelResult describes delivery status for one webhook channel.
 type NotificationChannelResult struct {
-	Channel string `json:"channel"`
-	Sent    bool   `json:"sent"`
-	Error   string `json:"error,omitempty"`
+	Channel    string `json:"channel"`
+	Sent       bool   `json:"sent"`
+	HTTPStatus int    `json:"http_status,omitempty"`
+	Target     string `json:"-"`
+	Error      string `json:"error,omitempty"`
 }
 
 // NotificationDispatchReport summarizes a multi-channel notification dispatch attempt.
@@ -112,24 +132,24 @@ func BuildFeishuInteractivePayload(title, body, severity string) []byte {
 	return b
 }
 
-func postJSONWebhook(ctx context.Context, webhookURL string, payload []byte) error {
+func postJSONWebhook(ctx context.Context, webhookURL string, payload []byte) (int, error) {
 	if err := ValidateOutboundURL(webhookURL); err != nil {
-		return fmt.Errorf("webhook 地址不合法或被安全策略拦截: %w", err)
+		return 0, fmt.Errorf("webhook 地址不合法或被安全策略拦截: %w", err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, webhookURL, bytes.NewReader(payload))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := OutboundHTTPClient().Do(req)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer DrainAndClose(resp)
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("webhook HTTP %d", resp.StatusCode)
+		return resp.StatusCode, fmt.Errorf("webhook HTTP %d", resp.StatusCode)
 	}
-	return nil
+	return resp.StatusCode, nil
 }
 
 // DispatchAlertNotificationWithConfig sends a Markdown alert/escalation message across enabled
@@ -189,18 +209,22 @@ func DispatchAlertNotificationWithConfig(
 			continue
 		}
 		attempted++
-		if err := postJSONWebhook(ctx, t.url, t.payload); err != nil {
+		if statusCode, err := postJSONWebhook(ctx, t.url, t.payload); err != nil {
 			rep.Results = append(rep.Results, NotificationChannelResult{
-				Channel: t.name,
-				Sent:    false,
-				Error:   err.Error(),
+				Channel:    t.name,
+				Sent:       false,
+				HTTPStatus: statusCode,
+				Target:     MaskWebhookURL(t.url),
+				Error:      err.Error(),
 			})
 			errs = append(errs, fmt.Sprintf("%s: %v", t.name, err))
 		} else {
 			rep.TotalSent++
 			rep.Results = append(rep.Results, NotificationChannelResult{
-				Channel: t.name,
-				Sent:    true,
+				Channel:    t.name,
+				Sent:       true,
+				HTTPStatus: statusCode,
+				Target:     MaskWebhookURL(t.url),
 			})
 		}
 	}
@@ -216,9 +240,42 @@ func DispatchAlertNotificationWithConfig(
 
 // DispatchAlertNotification loads global AlertRulesConfig and active user phones from PG and dispatches across enabled channels.
 func (s *PGStore) DispatchAlertNotification(ctx context.Context, title, body, severity, filterChannel string) (*NotificationDispatchReport, error) {
+	return s.DispatchAlertNotificationByActor(ctx, title, body, severity, filterChannel, "system")
+}
+
+// DispatchAlertNotificationByActor dispatches alert notifications and records every channel delivery into notification_deliveries.
+func (s *PGStore) DispatchAlertNotificationByActor(ctx context.Context, title, body, severity, filterChannel, actor string) (*NotificationDispatchReport, error) {
 	cfg, err := s.GetAlertRulesConfig(ctx)
 	if err != nil {
 		return nil, err
+	}
+	phones := s.listActiveNotifyPhones(ctx)
+	rep, dispatchErr := DispatchAlertNotificationWithConfig(ctx, cfg, phones, title, body, severity, filterChannel)
+	if actor == "" {
+		actor = "system"
+	}
+	if sev := strings.TrimSpace(severity); sev == "" {
+		severity = "warning"
+	}
+	if rep != nil && s.Pool != nil {
+		for _, res := range rep.Results {
+			status := "failed"
+			if res.Sent {
+				status = "sent"
+			}
+			_, _ = s.Pool.Exec(ctx, `
+				INSERT INTO notification_deliveries
+					(channel, webhook_target, title, markdown, severity, status, http_status, error_message, attempt_count, triggered_by, last_attempt_at)
+				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,1,$9,now())`,
+				res.Channel, res.Target, title, body, severity, status, res.HTTPStatus, res.Error, actor)
+		}
+	}
+	return rep, dispatchErr
+}
+
+func (s *PGStore) listActiveNotifyPhones(ctx context.Context) []string {
+	if s.Pool == nil {
+		return nil
 	}
 	rows, _ := s.Pool.Query(ctx, `SELECT notify_phone FROM users WHERE is_active = true AND notify_phone <> ''`)
 	var phones []string
@@ -231,7 +288,89 @@ func (s *PGStore) DispatchAlertNotification(ctx context.Context, title, body, se
 		}
 		rows.Close()
 	}
-	return DispatchAlertNotificationWithConfig(ctx, cfg, phones, title, body, severity, filterChannel)
+	return phones
+}
+
+// ListNotificationDeliveries returns the most recent webhook delivery audit records.
+func (s *PGStore) ListNotificationDeliveries(ctx context.Context, limit int) ([]domain.NotificationDelivery, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := s.Pool.Query(ctx, `
+		SELECT id::text, channel, webhook_target, title, markdown, severity, status,
+		       http_status, error_message, attempt_count, triggered_by, created_at, last_attempt_at
+		FROM notification_deliveries
+		ORDER BY last_attempt_at DESC, created_at DESC
+		LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]domain.NotificationDelivery, 0)
+	for rows.Next() {
+		var d domain.NotificationDelivery
+		if err := rows.Scan(&d.ID, &d.Channel, &d.WebhookTarget, &d.Title, &d.Markdown, &d.Severity,
+			&d.Status, &d.HTTPStatus, &d.ErrorMessage, &d.AttemptCount, &d.TriggeredBy, &d.CreatedAt, &d.LastAttemptAt); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// RetryNotificationDelivery re-dispatches a recorded delivery to its channel using current AlertRulesConfig and updates its audit row.
+func (s *PGStore) RetryNotificationDelivery(ctx context.Context, id, actor string) (*domain.NotificationDelivery, error) {
+	var d domain.NotificationDelivery
+	err := s.Pool.QueryRow(ctx, `
+		SELECT id::text, channel, webhook_target, title, markdown, severity, status,
+		       http_status, error_message, attempt_count, triggered_by, created_at, last_attempt_at
+		FROM notification_deliveries
+		WHERE id = $1`, id).Scan(
+		&d.ID, &d.Channel, &d.WebhookTarget, &d.Title, &d.Markdown, &d.Severity,
+		&d.Status, &d.HTTPStatus, &d.ErrorMessage, &d.AttemptCount, &d.TriggeredBy, &d.CreatedAt, &d.LastAttemptAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := s.GetAlertRulesConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	phones := s.listActiveNotifyPhones(ctx)
+	rep, dispatchErr := DispatchAlertNotificationWithConfig(ctx, cfg, phones, d.Title, d.Markdown, d.Severity, d.Channel)
+
+	d.AttemptCount++
+	d.LastAttemptAt = time.Now()
+	if actor != "" {
+		d.TriggeredBy = actor
+	}
+	if rep != nil && len(rep.Results) > 0 {
+		res := rep.Results[0]
+		d.HTTPStatus = res.HTTPStatus
+		if res.Target != "" {
+			d.WebhookTarget = res.Target
+		}
+		if res.Sent {
+			d.Status = "sent"
+			d.ErrorMessage = ""
+		} else {
+			d.Status = "failed"
+			d.ErrorMessage = res.Error
+		}
+	} else if dispatchErr != nil {
+		d.Status = "failed"
+		d.HTTPStatus = 0
+		d.ErrorMessage = dispatchErr.Error()
+	}
+
+	_, _ = s.Pool.Exec(ctx, `
+		UPDATE notification_deliveries
+		SET webhook_target = $2, status = $3, http_status = $4, error_message = $5,
+		    attempt_count = $6, triggered_by = $7, last_attempt_at = now()
+		WHERE id = $1`,
+		d.ID, d.WebhookTarget, d.Status, d.HTTPStatus, d.ErrorMessage, d.AttemptCount, d.TriggeredBy)
+
+	return &d, dispatchErr
 }
 
 // SendDingTalkTest preserves backward compatibility while dispatching across enabled channels.

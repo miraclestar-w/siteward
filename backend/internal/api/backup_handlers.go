@@ -3,20 +3,58 @@ package api
 import (
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
+	"dcim/internal/domain"
 	"dcim/internal/store"
 )
 
 func (s *Server) registerBackupRoutes() {
+	anyAuth := func(h http.HandlerFunc) http.HandlerFunc { return s.auth.RequireRole(nil, h) }
 	adminAuth := func(h http.HandlerFunc) http.HandlerFunc {
 		return s.auth.RequireRole([]string{"admin"}, h)
 	}
 
+	s.mux.HandleFunc("GET /api/v1/system/backup/health", anyAuth(s.handleGetBackupHealth))
+	s.mux.HandleFunc("GET /api/v1/system/backup/runs", adminAuth(s.handleListBackupRuns))
+	s.mux.HandleFunc("POST /api/v1/system/backup/run-now", adminAuth(s.handleRunScheduledBackupNow))
 	s.mux.HandleFunc("GET /api/v1/system/backup/export.zip", adminAuth(s.handleExportBackupZIP))
 	s.mux.HandleFunc("GET /api/v1/system/backup/export.json", adminAuth(s.handleExportBackupJSON))
 	s.mux.HandleFunc("POST /api/v1/system/backup/import", adminAuth(s.handleImportBackup))
+}
+
+func (s *Server) handleGetBackupHealth(w http.ResponseWriter, r *http.Request) {
+	health := s.pg.GetBackupHealth(r.Context())
+	writeJSON(w, http.StatusOK, health)
+}
+
+func (s *Server) handleListBackupRuns(w http.ResponseWriter, r *http.Request) {
+	runs, err := s.pg.ListBackupRuns(r.Context(), 20)
+	if err != nil {
+		writeInternalError(w, "backup.list_runs", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": runs})
+}
+
+func (s *Server) handleRunScheduledBackupNow(w http.ResponseWriter, r *http.Request) {
+	actor := "admin"
+	if c := ClaimsFromContext(r.Context()); c != nil && c.Username != "" {
+		actor = c.Username
+	}
+	targetDir := strings.TrimSpace(os.Getenv("BACKUP_AUTO_DIR"))
+	if targetDir == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "未配置环境变量 BACKUP_AUTO_DIR，请先配置归档目录或使用手动导出"})
+		return
+	}
+	run, err := s.pg.WriteScheduledLocalBackup(r.Context(), targetDir, actor, s.telemetryEnabled)
+	if err != nil {
+		writeInternalError(w, "backup.run_now", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "run": run})
 }
 
 func (s *Server) handleExportBackupZIP(w http.ResponseWriter, r *http.Request) {
@@ -29,8 +67,34 @@ func (s *Server) handleExportBackupZIP(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, "backup.export_zip", err)
 		return
 	}
+	encrypted := false
 	fn := "siteward-full-backup-" + time.Now().Format("20060102-1504") + ".zip"
-	w.Header().Set("Content-Type", "application/zip")
+	contentType := "application/zip"
+	if r.URL.Query().Get("encrypt") == "1" {
+		key := strings.TrimSpace(os.Getenv("BACKUP_ENCRYPTION_KEY"))
+		if key == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "未配置 BACKUP_ENCRYPTION_KEY，无法导出加密备份"})
+			return
+		}
+		enc, encErr := store.EncryptBackupAESGCM(raw, key)
+		if encErr != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": encErr.Error()})
+			return
+		}
+		raw = enc
+		encrypted = true
+		fn += ".enc"
+		contentType = "application/octet-stream"
+	}
+	s.pg.RecordBackupRun(r.Context(), domain.BackupRun{
+		Mode:      "manual_zip",
+		Encrypted: encrypted,
+		SizeBytes: int64(len(raw)),
+		FilePath:  fn,
+		Actor:     actor,
+		Status:    "success",
+	})
+	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Disposition", `attachment; filename="`+fn+`"`)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusOK)
@@ -53,6 +117,14 @@ func (s *Server) handleExportBackupJSON(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	fn := "siteward-backup-" + time.Now().Format("20060102-1504") + ".json"
+	s.pg.RecordBackupRun(r.Context(), domain.BackupRun{
+		Mode:      "manual_json",
+		Encrypted: false,
+		SizeBytes: int64(len(raw)),
+		FilePath:  fn,
+		Actor:     actor,
+		Status:    "success",
+	})
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+fn+`"`)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -85,6 +157,15 @@ func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
 	if err != nil || len(raw) == 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "empty or unreadable backup payload"})
 		return
+	}
+	if store.IsEncryptedBackup(raw) {
+		key := strings.TrimSpace(os.Getenv("BACKUP_ENCRYPTION_KEY"))
+		dec, decErr := store.DecryptBackupAESGCM(raw, key)
+		if decErr != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": decErr.Error()})
+			return
+		}
+		raw = dec
 	}
 
 	actor := "admin"

@@ -4,6 +4,7 @@ import { api } from '../api/client'
 import type { AuthUser, BackupRestoreResult, Location } from '../api/types'
 import { StatusBadge } from '../components/ui/StatusBadge'
 import { GovernancePolicyPanel } from '../components/settings/GovernancePolicyPanel'
+import { EnterpriseGovernancePanel } from '../components/settings/EnterpriseGovernancePanel'
 
 interface Props {
   user: AuthUser
@@ -41,7 +42,7 @@ export function SettingsPage({
   const qc = useQueryClient()
   const isAdmin = user.role === 'admin'
   const canAudit = user.role === 'admin' || user.role === 'reviewer' || user.role === 'site_owner'
-  const [tab, setTab] = useState<'account' | 'alerts' | 'governance' | 'users' | 'audit'>('account')
+  const [tab, setTab] = useState<'account' | 'alerts' | 'governance' | 'enterprise' | 'users' | 'audit'>('account')
   const [msg, setMsg] = useState('')
   const [errMsg, setErrMsg] = useState('')
 
@@ -228,6 +229,7 @@ export function SettingsPage({
               ['account', '个人与偏好'],
               ['governance', '升级策略与规则包'],
               ['alerts', '告警与维护'],
+              ...(canAudit ? [['enterprise', '投递审计·SSO·灾备'] as const] : []),
               ...(isAdmin ? [['users', '账号与权限范围'] as const] : []),
               ...(canAudit ? [['audit', '系统状态与审计'] as const] : []),
             ] as const
@@ -244,6 +246,8 @@ export function SettingsPage({
       </div>
 
       {tab === 'governance' && <GovernancePolicyPanel isAdmin={isAdmin} />}
+
+      {tab === 'enterprise' && canAudit && <EnterpriseGovernancePanel isAdmin={isAdmin} onNotify={flashMsg} />}
 
       {tab === 'account' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

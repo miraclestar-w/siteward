@@ -26,10 +26,12 @@ func (s *Server) registerEnhancementRoutes() {
 	// User self-service notification phone & profile
 	s.mux.HandleFunc("PATCH /api/v1/auth/profile", anyAuth(s.handleUpdateProfile))
 
-	// Global DingTalk alert rules + test push (STRICTLY admin-only read/write so webhook access_token never leaks)
+	// Global DingTalk/WeCom/Feishu alert rules + test push + delivery audit/retry (STRICTLY admin-only)
 	s.mux.HandleFunc("GET /api/v1/system/alert-config", adminAuth(s.handleGetAlertConfig))
 	s.mux.HandleFunc("PUT /api/v1/system/alert-config", adminAuth(s.handleSaveAlertConfig))
 	s.mux.HandleFunc("POST /api/v1/system/alert-config/test", adminAuth(s.handleTestDingTalk))
+	s.mux.HandleFunc("GET /api/v1/system/notification-deliveries", adminAuth(s.handleListNotificationDeliveries))
+	s.mux.HandleFunc("POST /api/v1/system/notification-deliveries/{id}/retry", adminAuth(s.handleRetryNotificationDelivery))
 
 	// Event maintenance windows & monthly archival
 	s.mux.HandleFunc("GET /api/v1/maintenance-windows", anyAuth(s.handleListMaintenance))
@@ -104,18 +106,60 @@ func (s *Server) handleTestDingTalk(w http.ResponseWriter, r *http.Request) {
 		Channel string `json:"channel"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
-	rep, err := s.pg.DispatchAlertNotification(
+	actor := "admin"
+	if c := ClaimsFromContext(r.Context()); c != nil && c.Username != "" {
+		actor = c.Username
+	}
+	rep, err := s.pg.DispatchAlertNotificationByActor(
 		r.Context(),
 		"SiteWard 通道连通性测试",
 		"这是一条来自 **SiteWard 设施治理平台** 的多通道连通性测试消息（支持钉钉 / 企业微信 / 飞书分级督办）。",
 		"warning",
 		body.Channel,
+		actor,
 	)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "report": rep})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "sent", "report": rep})
+}
+
+func (s *Server) handleListNotificationDeliveries(w http.ResponseWriter, r *http.Request) {
+	limit := 50
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 200 {
+			limit = n
+		}
+	}
+	items, err := s.pg.ListNotificationDeliveries(r.Context(), limit)
+	if err != nil {
+		writeInternalError(w, "notifications.list_deliveries", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) handleRetryNotificationDelivery(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "missing delivery id"})
+		return
+	}
+	actor := "admin"
+	if c := ClaimsFromContext(r.Context()); c != nil && c.Username != "" {
+		actor = c.Username
+	}
+	updated, err := s.pg.RetryNotificationDelivery(r.Context(), id, actor)
+	if err != nil {
+		if updated == nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "notification delivery record not found"})
+			return
+		}
+		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error(), "delivery": updated})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "sent", "delivery": updated})
 }
 
 func (s *Server) handleListMaintenance(w http.ResponseWriter, r *http.Request) {

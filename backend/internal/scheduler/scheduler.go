@@ -403,4 +403,16 @@ func (e *Engine) RunScaleMaintenance(ctx context.Context) {
 	} else if evArch > 0 || auArch > 0 {
 		slog.Info("periodic scale maintenance archived records", "component", "scheduler", "events_archived", evArch, "audit_logs_archived", auArch)
 	}
+	// Automated local backup archiving if BACKUP_AUTO_DIR is configured and due
+	if autoDir := strings.TrimSpace(os.Getenv("BACKUP_AUTO_DIR")); autoDir != "" {
+		bh := e.pg.GetBackupHealth(mCtx)
+		due := bh.LastBackupAt == nil || time.Since(*bh.LastBackupAt) >= time.Duration(bh.AutoBackupIntervalHours)*time.Hour
+		if due {
+			if run, bErr := e.pg.WriteScheduledLocalBackup(mCtx, autoDir, "scheduler", false); bErr != nil {
+				slog.Warn("scheduled local backup failed", "component", "scheduler", "error", bErr)
+			} else if run != nil {
+				slog.Info("scheduled local backup archived", "component", "scheduler", "file", run.FilePath, "encrypted", run.Encrypted, "bytes", run.SizeBytes)
+			}
+		}
+	}
 }

@@ -272,6 +272,7 @@ type GovernanceOverview struct {
 	PendingVerifyCount    int                    `json:"pending_verify_count"`
 	Incidents90d          int                    `json:"incidents_90d"`
 	TelemetryEnabled      bool                   `json:"telemetry_enabled"`
+	BackupHealth          *BackupHealthSummary   `json:"backup_health,omitempty"`
 	Workplaces            []WorkplaceRiskSummary `json:"workplaces"`
 }
 
