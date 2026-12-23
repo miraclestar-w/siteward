@@ -31,7 +31,8 @@ export interface UrlState {
 }
 
 function parseUrl(): UrlState {
-  const path = window.location.pathname
+  const rawPath = window.location.pathname
+  const path = rawPath.length > 1 ? rawPath.replace(/\/+$/, '') : rawPath
   const sp = new URLSearchParams(window.location.search)
 
   let page: RoutePage = 'governance'

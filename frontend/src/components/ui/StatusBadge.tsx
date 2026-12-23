@@ -3,9 +3,10 @@ interface Props {
   status: 'online' | 'healthy' | 'warning' | 'degraded' | 'critical' | 'unreachable' | 'offline' | 'unknown' | 'maintenance'
   label?: string
   pulse?: boolean
+  wrap?: boolean
 }
 
-export function StatusBadge({ status, label, pulse = false }: Props) {
+export function StatusBadge({ status, label, pulse = false, wrap = false }: Props) {
   let color = 'text-slate-400'
   let bg = 'bg-slate-500/12'
   let border = 'border-slate-500/30'
@@ -35,7 +36,7 @@ export function StatusBadge({ status, label, pulse = false }: Props) {
   }
 
   return (
-    <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 border text-[11px] font-mono whitespace-nowrap shrink-0 ${bg} ${border} ${color} ${pulse ? 'alarm-glow' : ''}`}>
+    <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 border text-[11px] font-mono ${wrap ? 'whitespace-normal break-words max-w-full' : 'whitespace-nowrap shrink-0'} ${bg} ${border} ${color} ${pulse ? 'alarm-glow' : ''}`}>
       <span aria-hidden="true">{symbol}</span>
       <span>{text}</span>
     </span>

@@ -817,17 +817,18 @@ export function LedgerPage({ canWrite, onOpenRoom, onOpenDevice }: Props) {
             <h3 className="text-sm font-semibold">A/B 双路供电冗余核查</h3>
             <div className="md:hidden space-y-2 text-xs">
               {(powerData?.items ?? []).map((p) => (
-                <div key={p.device_id} className="dcim-subcard p-3 space-y-1.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <button onClick={() => onOpenDevice(p.device_id)} className="text-sky-400 hover:underline font-mono font-semibold cursor-pointer">
-                        {p.device_name}
-                      </button>
-                      <div className="text-[11px]" style={{ color: 'var(--text-3)' }}>{p.location_name}</div>
-                    </div>
+                <div key={p.device_id} className="dcim-subcard p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <button onClick={() => onOpenDevice(p.device_id)} className="text-sky-400 hover:underline font-mono font-semibold cursor-pointer">
+                      {p.device_name}
+                    </button>
+                    <span className="text-[11px]" style={{ color: 'var(--text-3)' }}>{p.location_name}</span>
+                  </div>
+                  <div className="flex flex-wrap">
                     <StatusBadge
                       status={p.status === 'redundant' ? 'online' : p.status === 'pseudo_redundant' ? 'critical' : 'warning'}
                       label={p.detail}
+                      wrap
                     />
                   </div>
                   <div className="grid grid-cols-2 gap-2 font-mono text-[11px] pt-1 border-t" style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }}>
