@@ -2,6 +2,9 @@ package store
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -63,5 +66,96 @@ func TestComputeBackupHealthStatus(t *testing.T) {
 	tsOverdue := now.Add(-20 * 24 * time.Hour)
 	if d, st := ComputeBackupHealthStatus(&tsOverdue, now); d != 20 || st != "overdue" {
 		t.Fatalf("expected (20, overdue), got (%d, %s)", d, st)
+	}
+}
+
+func TestResolveSSORolePrecedence(t *testing.T) {
+	mapping := map[string]string{
+		"dept-ops":   "site_owner",
+		"noc-audit":  "reviewer",
+		"sec-admins": "admin",
+	}
+	role, matched := ResolveSSORole([]string{"dept-ops", "noc-audit"}, mapping, "viewer")
+	if !matched || role != "reviewer" {
+		t.Fatalf("expected reviewer with matched=true, got (%q, %v)", role, matched)
+	}
+	role, matched = ResolveSSORole([]string{"unknown-group"}, mapping, "site_owner")
+	if matched || role != "site_owner" {
+		t.Fatalf("expected default fallback site_owner with matched=false, got (%q, %v)", role, matched)
+	}
+	role, matched = ResolveSSORole([]string{"SEC-ADMINS"}, mapping, "viewer")
+	if !matched || role != "admin" {
+		t.Fatalf("expected case-insensitive admin match, got (%q, %v)", role, matched)
+	}
+}
+
+func TestVerifyBackupPayloadDrill(t *testing.T) {
+	tables := map[string]json.RawMessage{
+		"locations": json.RawMessage(`[{"id":"1"},{"id":"2"}]`),
+		"racks":     json.RawMessage(`[{"id":"r1"}]`),
+	}
+	bundle := BackupBundle{
+		SchemaVersion: "siteward-backup-v2",
+		ExportedAt:    "2026-05-20T12:00:00+08:00",
+		ExportedBy:    "admin",
+		SHA256:        computeTablesChecksum(tables),
+		Tables:        tables,
+	}
+	rawJSON, err := json.Marshal(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := VerifyBackupPayload(rawJSON, "", "test.json")
+	if err != nil {
+		t.Fatalf("plain verify failed: %v", err)
+	}
+	if !res.Verified || res.Encrypted || res.TotalRecords != 3 || res.TableCounts["locations"] != 2 {
+		t.Fatalf("unexpected verify result: %+v", res)
+	}
+
+	// Encrypted SWENC1 round-trip drill
+	enc, err := EncryptBackupAESGCM(rawJSON, "DrillPassphrase2026!")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resEnc, err := VerifyBackupPayload(enc, "DrillPassphrase2026!", "test.zip.enc")
+	if err != nil {
+		t.Fatalf("encrypted verify failed: %v", err)
+	}
+	if !resEnc.Verified || !resEnc.Encrypted || resEnc.TotalRecords != 3 {
+		t.Fatalf("unexpected encrypted verify result: %+v", resEnc)
+	}
+
+	// Tampered checksum must fail drill
+	bundle.SHA256 = "0000badchecksum"
+	badJSON, _ := json.Marshal(bundle)
+	if _, err := VerifyBackupPayload(badJSON, "", "bad.json"); err == nil {
+		t.Fatal("expected tampered checksum to fail verification")
+	}
+}
+
+func TestBuildS3PutRequestSigV4(t *testing.T) {
+	cfg := BackupS3Config{
+		Endpoint:  "https://s3.example.com",
+		Bucket:    "siteward-backups",
+		Prefix:    "prod/dcim",
+		Region:    "ap-east-1",
+		AccessKey: "AKIAEXAMPLE123",
+		SecretKey: "SuperSecretKeyExample456",
+	}
+	now := time.Date(2026, 5, 20, 8, 30, 0, 0, time.UTC)
+	req, uri, err := BuildS3PutRequest(context.Background(), cfg, "backup-20260520.zip.enc", []byte("payload"), now)
+	if err != nil {
+		t.Fatalf("BuildS3PutRequest failed: %v", err)
+	}
+	if uri != "s3://siteward-backups/prod/dcim/backup-20260520.zip.enc" {
+		t.Fatalf("unexpected uri: %s", uri)
+	}
+	auth := req.Header.Get("Authorization")
+	if !strings.HasPrefix(auth, "AWS4-HMAC-SHA256 Credential=AKIAEXAMPLE123/20260520/ap-east-1/s3/aws4_request") {
+		t.Fatalf("unexpected Authorization header: %s", auth)
+	}
+	if req.Header.Get("X-Amz-Date") != "20260520T083000Z" {
+		t.Fatalf("unexpected X-Amz-Date: %s", req.Header.Get("X-Amz-Date"))
 	}
 }

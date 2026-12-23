@@ -7,6 +7,7 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -103,7 +104,7 @@ func ComputeBackupHealthStatus(lastBackup *time.Time, now time.Time) (days int, 
 	}
 }
 
-// RecordBackupRun persists a manual or scheduled backup execution audit entry.
+// RecordBackupRun persists a manual, scheduled, off-site, or restore-drill backup audit entry.
 func (s *PGStore) RecordBackupRun(ctx context.Context, run domain.BackupRun) {
 	if s == nil || s.Pool == nil {
 		return
@@ -120,7 +121,7 @@ func (s *PGStore) RecordBackupRun(ctx context.Context, run domain.BackupRun) {
 		run.Mode, run.Encrypted, run.SizeBytes, run.FilePath, run.Actor, run.Status, run.ErrorMessage)
 }
 
-// GetBackupHealth returns the latest successful backup metadata and freshness status.
+// GetBackupHealth returns the latest successful backup metadata, off-site S3 status, and latest restore drill status.
 func (s *PGStore) GetBackupHealth(ctx context.Context) domain.BackupHealthSummary {
 	autoDir := strings.TrimSpace(os.Getenv("BACKUP_AUTO_DIR"))
 	intervalHours := 24
@@ -129,11 +130,13 @@ func (s *PGStore) GetBackupHealth(ctx context.Context) domain.BackupHealthSummar
 			intervalHours = n
 		}
 	}
+	s3Cfg := LoadBackupS3ConfigFromEnv()
 	summary := domain.BackupHealthSummary{
 		DaysSinceBackup:         -1,
 		Status:                  "never",
-		AutoBackupEnabled:       autoDir != "",
+		AutoBackupEnabled:       autoDir != "" || s3Cfg.Enabled(),
 		AutoBackupIntervalHours: intervalHours,
+		OffsiteS3Enabled:        s3Cfg.Enabled(),
 	}
 	if s == nil || s.Pool == nil {
 		return summary
@@ -145,18 +148,29 @@ func (s *PGStore) GetBackupHealth(ctx context.Context) domain.BackupHealthSummar
 	err := s.Pool.QueryRow(ctx, `
 		SELECT created_at, actor, mode, size_bytes, encrypted
 		FROM backup_runs
-		WHERE status = 'success'
+		WHERE status = 'success' AND mode <> 'restore_drill'
 		ORDER BY created_at DESC
 		LIMIT 1`).Scan(&ts, &actor, &mode, &sizeBytes, &encrypted)
-	if err != nil {
-		return summary
+	if err == nil {
+		summary.LastBackupAt = &ts
+		summary.LastBackupBy = actor
+		summary.LastBackupMode = mode
+		summary.LastBackupSizeBytes = sizeBytes
+		summary.LastBackupEncrypted = encrypted
+		summary.DaysSinceBackup, summary.Status = ComputeBackupHealthStatus(&ts, time.Now())
 	}
-	summary.LastBackupAt = &ts
-	summary.LastBackupBy = actor
-	summary.LastBackupMode = mode
-	summary.LastBackupSizeBytes = sizeBytes
-	summary.LastBackupEncrypted = encrypted
-	summary.DaysSinceBackup, summary.Status = ComputeBackupHealthStatus(&ts, time.Now())
+
+	var drillAt time.Time
+	var drillStatus string
+	if err := s.Pool.QueryRow(ctx, `
+		SELECT created_at, status
+		FROM backup_runs
+		WHERE mode = 'restore_drill'
+		ORDER BY created_at DESC
+		LIMIT 1`).Scan(&drillAt, &drillStatus); err == nil {
+		summary.LastDrillAt = &drillAt
+		summary.LastDrillStatus = drillStatus
+	}
 	return summary
 }
 
@@ -185,21 +199,63 @@ func (s *PGStore) ListBackupRuns(ctx context.Context, limit int) ([]domain.Backu
 	return out, rows.Err()
 }
 
+// VerifyBackupPayload performs a non-destructive restore drill on raw (.zip/.json/.zip.enc) backup bytes,
+// verifying decryption, ZIP archive integrity, schema_version, SHA-256 checksum, and table record counts.
+func VerifyBackupPayload(raw []byte, passphrase, sourceLabel string) (*domain.BackupVerifyResult, error) {
+	if len(raw) == 0 {
+		return nil, errors.New("empty backup payload")
+	}
+	sizeBytes := int64(len(raw))
+	encrypted := false
+	plain := raw
+	if IsEncryptedBackup(raw) {
+		encrypted = true
+		dec, err := DecryptBackupAESGCM(raw, passphrase)
+		if err != nil {
+			return nil, err
+		}
+		plain = dec
+	}
+	bundle, err := ParseBackupPayload(plain)
+	if err != nil {
+		return nil, err
+	}
+	counts := make(map[string]int, len(bundle.Tables))
+	total := 0
+	for tbl, rawTbl := range bundle.Tables {
+		if len(rawTbl) == 0 || string(rawTbl) == "null" {
+			counts[tbl] = 0
+			continue
+		}
+		var rows []json.RawMessage
+		if err := json.Unmarshal(rawTbl, &rows); err != nil {
+			return nil, fmt.Errorf("invalid table %s array: %w", tbl, err)
+		}
+		counts[tbl] = len(rows)
+		total += len(rows)
+	}
+	return &domain.BackupVerifyResult{
+		Verified:      true,
+		Source:        sourceLabel,
+		Encrypted:     encrypted,
+		SchemaVersion: bundle.SchemaVersion,
+		ExportedAt:    bundle.ExportedAt,
+		ExportedBy:    bundle.ExportedBy,
+		SHA256:        bundle.SHA256,
+		TableCounts:   counts,
+		TotalRecords:  total,
+		SizeBytes:     sizeBytes,
+		VerifiedAt:    time.Now().In(ShanghaiLoc).Format(time.RFC3339),
+	}, nil
+}
+
 // WriteScheduledLocalBackup writes a full backup ZIP (optionally AES-256-GCM encrypted via BACKUP_ENCRYPTION_KEY)
-// into targetDir and records the execution in backup_runs.
+// into targetDir and/or off-site S3 (when BACKUP_S3_* is configured), recording audit runs in backup_runs.
 func (s *PGStore) WriteScheduledLocalBackup(ctx context.Context, targetDir, actor string, telemetryEnabled bool) (*domain.BackupRun, error) {
 	targetDir = strings.TrimSpace(targetDir)
-	if targetDir == "" {
-		return nil, errors.New("BACKUP_AUTO_DIR is not configured")
-	}
-	if err := os.MkdirAll(targetDir, 0o750); err != nil {
-		s.RecordBackupRun(ctx, domain.BackupRun{
-			Mode:         "scheduled_local",
-			Actor:        actor,
-			Status:       "failed",
-			ErrorMessage: err.Error(),
-		})
-		return nil, err
+	s3Cfg := LoadBackupS3ConfigFromEnv()
+	if targetDir == "" && !s3Cfg.Enabled() {
+		return nil, errors.New("neither BACKUP_AUTO_DIR nor BACKUP_S3_* is configured")
 	}
 	raw, err := s.BuildFullBackupZIPBytes(ctx, actor, telemetryEnabled)
 	if err != nil {
@@ -223,26 +279,73 @@ func (s *PGStore) WriteScheduledLocalBackup(ctx context.Context, targetDir, acto
 		ext = ".zip.enc"
 	}
 	fn := fmt.Sprintf("siteward-auto-backup-%s%s", time.Now().Format("20060102-150405"), ext)
-	fullPath := filepath.Join(targetDir, fn)
-	if err := os.WriteFile(fullPath, raw, 0o600); err != nil {
-		s.RecordBackupRun(ctx, domain.BackupRun{
-			Mode:         "scheduled_local",
-			Encrypted:    encrypted,
-			Actor:        actor,
-			Status:       "failed",
-			ErrorMessage: err.Error(),
-		})
-		return nil, err
+
+	var primaryRun *domain.BackupRun
+	if targetDir != "" {
+		if err := os.MkdirAll(targetDir, 0o750); err != nil {
+			s.RecordBackupRun(ctx, domain.BackupRun{
+				Mode:         "scheduled_local",
+				Encrypted:    encrypted,
+				Actor:        actor,
+				Status:       "failed",
+				ErrorMessage: err.Error(),
+			})
+			return nil, err
+		}
+		fullPath := filepath.Join(targetDir, fn)
+		if err := os.WriteFile(fullPath, raw, 0o600); err != nil {
+			s.RecordBackupRun(ctx, domain.BackupRun{
+				Mode:         "scheduled_local",
+				Encrypted:    encrypted,
+				Actor:        actor,
+				Status:       "failed",
+				ErrorMessage: err.Error(),
+			})
+			return nil, err
+		}
+		run := domain.BackupRun{
+			Mode:      "scheduled_local",
+			Encrypted: encrypted,
+			SizeBytes: int64(len(raw)),
+			FilePath:  fn,
+			Actor:     actor,
+			Status:    "success",
+			CreatedAt: time.Now(),
+		}
+		s.RecordBackupRun(ctx, run)
+		primaryRun = &run
 	}
-	run := domain.BackupRun{
-		Mode:      "scheduled_local",
-		Encrypted: encrypted,
-		SizeBytes: int64(len(raw)),
-		FilePath:  fn,
-		Actor:     actor,
-		Status:    "success",
-		CreatedAt: time.Now(),
+
+	if s3Cfg.Enabled() {
+		uri, s3Err := UploadBackupToS3(ctx, s3Cfg, fn, raw)
+		if s3Err != nil {
+			s.RecordBackupRun(ctx, domain.BackupRun{
+				Mode:         "scheduled_s3",
+				Encrypted:    encrypted,
+				SizeBytes:    int64(len(raw)),
+				FilePath:     fn,
+				Actor:        actor,
+				Status:       "failed",
+				ErrorMessage: s3Err.Error(),
+			})
+			if primaryRun == nil {
+				return nil, s3Err
+			}
+		} else {
+			s3Run := domain.BackupRun{
+				Mode:      "scheduled_s3",
+				Encrypted: encrypted,
+				SizeBytes: int64(len(raw)),
+				FilePath:  uri,
+				Actor:     actor,
+				Status:    "success",
+				CreatedAt: time.Now(),
+			}
+			s.RecordBackupRun(ctx, s3Run)
+			if primaryRun == nil {
+				primaryRun = &s3Run
+			}
+		}
 	}
-	s.RecordBackupRun(ctx, run)
-	return &run, nil
+	return primaryRun, nil
 }

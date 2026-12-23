@@ -93,6 +93,7 @@ var DefaultMigrationFiles = []string{
 	"011_grafana_governance_features.sql",
 	"012_multi_channel_webhooks.sql",
 	"013_enterprise_governance.sql",
+	"014_sso_role_mapping.sql",
 }
 
 // RunMigrations acquires a dedicated single connection for pg_advisory_lock so session locks

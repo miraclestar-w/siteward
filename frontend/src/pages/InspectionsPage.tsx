@@ -35,6 +35,7 @@ import {
 } from '../app/offlineInspectStore'
 import { StatusBadge } from '../components/ui/StatusBadge'
 import { DoorAccessAuditPanel } from '../components/governance/DoorAccessAuditPanel'
+import { InspectionCardStepper } from '../components/governance/InspectionCardStepper'
 
 interface Props {
   activeInspectionId: string
@@ -71,6 +72,9 @@ export function InspectionsPage({
   const [offlinePhotos, setOfflinePhotos] = useState<OfflinePhotoRecord[]>([])
   const [cachedDetail, setCachedDetail] = useState<{ data: Inspection; cachedAt: number } | null>(null)
   const [photoPreviewUrls, setPhotoPreviewUrls] = useState<Record<string, string>>({})
+  const [stepMode, setStepMode] = useState<boolean>(
+    () => mobileMode || (typeof window !== 'undefined' && window.innerWidth < 640),
+  )
 
   const reloadOfflineQueue = useCallback(async () => {
     try {
@@ -640,26 +644,67 @@ export function InspectionsPage({
               {effectiveDetail.score_pct !== undefined ? ` · 得分 ${effectiveDetail.score_pct.toFixed(1)}%` : ''}
             </p>
           </div>
-          {canWrite && effectiveDetail.status !== 'completed' && (
-            <button
-              disabled={completeMut.isPending || hasUnsyncedCurrent || !isOnline}
-              title={
-                hasUnsyncedCurrent
-                  ? '请先联网同步本单离线草稿与照片后再归档'
-                  : !isOnline
-                    ? '离线状态下无法归档飞检单'
-                    : undefined
-              }
-              onClick={() => completeMut.mutate()}
-              className="sw-btn border-emerald-500/45 text-emerald-400 w-full sm:w-auto disabled:opacity-45"
-            >
-              <CheckCircle2 size={15} />
-              <span>{hasUnsyncedCurrent ? '请先同步离线记录再归档' : '完成并归档'}</span>
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            <div className="inline-flex border p-0.5 text-xs" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
+              <button
+                type="button"
+                onClick={() => setStepMode(true)}
+                className={`px-2.5 py-1 cursor-pointer transition ${
+                  stepMode ? 'bg-[#1f2430] text-slate-100 font-semibold' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                单步卡片
+              </button>
+              <button
+                type="button"
+                onClick={() => setStepMode(false)}
+                className={`px-2.5 py-1 cursor-pointer transition ${
+                  !stepMode ? 'bg-[#1f2430] text-slate-100 font-semibold' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                全部展开
+              </button>
+            </div>
+            {canWrite && effectiveDetail.status !== 'completed' && (
+              <button
+                disabled={completeMut.isPending || hasUnsyncedCurrent || !isOnline}
+                title={
+                  hasUnsyncedCurrent
+                    ? '请先联网同步本单离线草稿与照片后再归档'
+                    : !isOnline
+                      ? '离线状态下无法归档飞检单'
+                      : undefined
+                }
+                onClick={() => completeMut.mutate()}
+                className="sw-btn border-emerald-500/45 text-emerald-400 flex-1 sm:flex-none disabled:opacity-45"
+              >
+                <CheckCircle2 size={15} />
+                <span>{hasUnsyncedCurrent ? '请先同步离线记录再归档' : '完成并归档'}</span>
+              </button>
+            )}
+          </div>
         </div>
 
-        {/* Checklist Items Execution Cards (Large touch targets for mobile field work!) */}
+        {/* Checklist Items Execution: Mobile Card Stepper vs Full List */}
+        {stepMode ? (
+          <InspectionCardStepper
+            items={mergedItems}
+            canWrite={canWrite}
+            completed={effectiveDetail.status === 'completed'}
+            isOnline={isOnline}
+            isSyncing={isSyncing}
+            pendingDraftCount={currentDrafts.length}
+            pendingPhotoCount={currentPhotos.length}
+            pendingPhotoBytes={currentPhotoBytes}
+            photoPreviewUrls={photoPreviewUrls}
+            toRectPending={toRectMut.isPending}
+            onSaveItem={saveItemChange}
+            onUploadPhotos={handlePhotosUpload}
+            onDiscardPhoto={handleDiscardPhoto}
+            onConvertToRect={(it) => toRectMut.mutate(it)}
+            onSyncNow={() => void runSync({ inspectionId: activeInspectionId, includeErrors: true })}
+          />
+        ) : (
         <div className="space-y-3">
           {mergedItems.map(({ raw: it, draft, pendingPhotos, effectiveResult, effectiveMeasured, effectiveScanned, effectiveNotes }) => (
             <div
@@ -855,6 +900,7 @@ export function InspectionsPage({
             </div>
           ))}
         </div>
+        )}
       </div>
     )
   }

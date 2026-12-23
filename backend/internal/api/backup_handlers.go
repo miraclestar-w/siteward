@@ -20,6 +20,7 @@ func (s *Server) registerBackupRoutes() {
 	s.mux.HandleFunc("GET /api/v1/system/backup/health", anyAuth(s.handleGetBackupHealth))
 	s.mux.HandleFunc("GET /api/v1/system/backup/runs", adminAuth(s.handleListBackupRuns))
 	s.mux.HandleFunc("POST /api/v1/system/backup/run-now", adminAuth(s.handleRunScheduledBackupNow))
+	s.mux.HandleFunc("POST /api/v1/system/backup/verify", adminAuth(s.handleVerifyBackupDrill))
 	s.mux.HandleFunc("GET /api/v1/system/backup/export.zip", adminAuth(s.handleExportBackupZIP))
 	s.mux.HandleFunc("GET /api/v1/system/backup/export.json", adminAuth(s.handleExportBackupJSON))
 	s.mux.HandleFunc("POST /api/v1/system/backup/import", adminAuth(s.handleImportBackup))
@@ -45,8 +46,9 @@ func (s *Server) handleRunScheduledBackupNow(w http.ResponseWriter, r *http.Requ
 		actor = c.Username
 	}
 	targetDir := strings.TrimSpace(os.Getenv("BACKUP_AUTO_DIR"))
-	if targetDir == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "未配置环境变量 BACKUP_AUTO_DIR，请先配置归档目录或使用手动导出"})
+	s3Enabled := store.LoadBackupS3ConfigFromEnv().Enabled()
+	if targetDir == "" && !s3Enabled {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "未配置 BACKUP_AUTO_DIR 或 BACKUP_S3_*，请先配置归档目录/对象存储或使用手动导出"})
 		return
 	}
 	run, err := s.pg.WriteScheduledLocalBackup(r.Context(), targetDir, actor, s.telemetryEnabled)
@@ -55,6 +57,95 @@ func (s *Server) handleRunScheduledBackupNow(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "run": run})
+}
+
+// handleVerifyBackupDrill runs a non-destructive restore drill (dry-run):
+// - If a backup file (.zip/.json/.zip.enc) is uploaded, verifies that file.
+// - Otherwise builds a live backup snapshot (encrypted if BACKUP_ENCRYPTION_KEY is set) and verifies full round-trip integrity.
+func (s *Server) handleVerifyBackupDrill(w http.ResponseWriter, r *http.Request) {
+	const maxBackupSize = 32 << 20
+	r.Body = http.MaxBytesReader(w, r.Body, maxBackupSize)
+	actor := "admin"
+	if c := ClaimsFromContext(r.Context()); c != nil && c.Username != "" {
+		actor = c.Username
+	}
+	key := strings.TrimSpace(os.Getenv("BACKUP_ENCRYPTION_KEY"))
+
+	var raw []byte
+	sourceLabel := "live_roundtrip_drill"
+	ct := r.Header.Get("Content-Type")
+	if strings.Contains(ct, "multipart/form-data") {
+		if err := r.ParseMultipartForm(maxBackupSize); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid multipart backup file"})
+			return
+		}
+		file, hdr, ferr := r.FormFile("file")
+		if ferr == nil {
+			defer file.Close()
+			sourceLabel = hdr.Filename
+			var readErr error
+			raw, readErr = io.ReadAll(io.LimitReader(file, maxBackupSize))
+			if readErr != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "failed to read uploaded backup file"})
+				return
+			}
+		}
+	} else if r.ContentLength > 0 {
+		body, readErr := io.ReadAll(io.LimitReader(r.Body, maxBackupSize))
+		if readErr == nil && len(body) > 0 && body[0] != '{' {
+			raw = body
+			sourceLabel = "uploaded_payload"
+		}
+	}
+
+	if len(raw) == 0 {
+		zipBytes, err := s.pg.BuildFullBackupZIPBytes(r.Context(), actor, s.telemetryEnabled)
+		if err != nil {
+			s.pg.RecordBackupRun(r.Context(), domain.BackupRun{
+				Mode:         "restore_drill",
+				Actor:        actor,
+				Status:       "failed",
+				ErrorMessage: err.Error(),
+			})
+			writeInternalError(w, "backup.verify_build", err)
+			return
+		}
+		if key != "" {
+			enc, encErr := store.EncryptBackupAESGCM(zipBytes, key)
+			if encErr != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": encErr.Error()})
+				return
+			}
+			raw = enc
+			sourceLabel = "live_encrypted_roundtrip"
+		} else {
+			raw = zipBytes
+		}
+	}
+
+	res, err := store.VerifyBackupPayload(raw, key, sourceLabel)
+	if err != nil {
+		s.pg.RecordBackupRun(r.Context(), domain.BackupRun{
+			Mode:         "restore_drill",
+			Encrypted:    store.IsEncryptedBackup(raw),
+			SizeBytes:    int64(len(raw)),
+			FilePath:     sourceLabel,
+			Actor:        actor,
+			Status:       "failed",
+			ErrorMessage: err.Error(),
+		})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	s.pg.RecordBackupRun(r.Context(), domain.BackupRun{
+		Mode:      "restore_drill",
+		Encrypted: res.Encrypted,
+		SizeBytes: res.SizeBytes,
+		FilePath:  res.Source,
+		Actor:     actor,
+		Status:    "success",
+	})
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleExportBackupZIP(w http.ResponseWriter, r *http.Request) {

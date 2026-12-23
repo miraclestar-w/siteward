@@ -1,7 +1,28 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../api/client'
-import type { SSOProviderConfig } from '../../api/types'
+import type { BackupVerifyResult, SSOProviderConfig } from '../../api/types'
+
+function formatRoleMappingLines(mapping?: Record<string, string>): string {
+  if (!mapping) return ''
+  return Object.entries(mapping)
+    .map(([k, v]) => `${k}=${v}`)
+    .join('\n')
+}
+
+function parseRoleMappingLines(raw: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const line of raw.split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed || trimmed.startsWith('#')) continue
+    const idx = trimmed.indexOf('=')
+    if (idx <= 0) continue
+    const k = trimmed.slice(0, idx).trim()
+    const v = trimmed.slice(idx + 1).trim().toLowerCase()
+    if (k && v) out[k] = v
+  }
+  return out
+}
 
 interface EnterpriseGovernancePanelProps {
   isAdmin: boolean
@@ -24,6 +45,8 @@ const HEALTH_META: Record<string, { label: string; cls: string }> = {
 export function EnterpriseGovernancePanel({ isAdmin, onNotify }: EnterpriseGovernancePanelProps) {
   const qc = useQueryClient()
   const [editingSSO, setEditingSSO] = useState<SSOProviderConfig | null>(null)
+  const [roleMapText, setRoleMapText] = useState('')
+  const [drillRes, setDrillRes] = useState<BackupVerifyResult | null>(null)
 
   const { data: deliveriesData } = useQuery({
     queryKey: ['notification-deliveries'],
@@ -80,6 +103,17 @@ export function EnterpriseGovernancePanel({ isAdmin, onNotify }: EnterpriseGover
     onError: (e) => onNotify(e instanceof Error ? e.message : '归档失败', true),
   })
 
+  const drillMut = useMutation({
+    mutationFn: (file?: File) => api.verifyBackupDrill(file),
+    onSuccess: (res) => {
+      setDrillRes(res)
+      void qc.invalidateQueries({ queryKey: ['backup-health'] })
+      void qc.invalidateQueries({ queryKey: ['backup-runs'] })
+      onNotify(`恢复演练校验通过：共 ${res.total_records} 条记录，SHA-256 完整一致`)
+    },
+    onError: (e) => onNotify(e instanceof Error ? e.message : '恢复演练校验失败', true),
+  })
+
   const healthBadge = HEALTH_META[backupHealth?.status ?? 'never'] ?? HEALTH_META.never
 
   return (
@@ -120,11 +154,17 @@ export function EnterpriseGovernancePanel({ isAdmin, onNotify }: EnterpriseGover
             </div>
           </div>
           <div className="dcim-subcard p-3 space-y-1">
-            <div style={{ color: 'var(--text-3)' }}>定时归档 (BACKUP_AUTO_DIR)</div>
+            <div style={{ color: 'var(--text-3)' }}>定时归档与异地 S3</div>
             <div className="font-mono font-semibold">
               {backupHealth?.auto_backup_enabled
                 ? `已启用（每 ${backupHealth.auto_backup_interval_hours ?? 24}h）`
                 : '未配置目录（仅手动备份）'}
+            </div>
+            <div className="text-[11px]" style={{ color: 'var(--text-3)' }}>
+              异地 S3/MinIO：{backupHealth?.offsite_s3_enabled ? '已开启自动推送' : '未配置'}
+              {backupHealth?.last_drill_at
+                ? ` · 最近演练 ${backupHealth.last_drill_status === 'success' ? '通过' : '失败'}`
+                : ''}
             </div>
           </div>
         </div>
@@ -137,15 +177,48 @@ export function EnterpriseGovernancePanel({ isAdmin, onNotify }: EnterpriseGover
             <a href="/api/v1/system/backup/export.zip?encrypt=1" className="sw-btn-ghost inline-flex items-center">
               下载 AES-256 加密 ZIP
             </a>
+            <button
+              disabled={drillMut.isPending}
+              onClick={() => drillMut.mutate(undefined)}
+              className="sw-btn-ghost"
+            >
+              {drillMut.isPending ? '校验中...' : '执行恢复演练校验（Dry-Run）'}
+            </button>
+            <label className="sw-btn-ghost cursor-pointer inline-flex items-center">
+              校验历史备份包
+              <input
+                type="file"
+                accept=".zip,.json,.enc"
+                className="hidden"
+                disabled={drillMut.isPending}
+                onChange={(e) => {
+                  const f = e.target.files?.[0]
+                  if (f) drillMut.mutate(f)
+                  e.target.value = ''
+                }}
+              />
+            </label>
             {backupHealth?.auto_backup_enabled && (
               <button
                 disabled={runBackupMut.isPending}
                 onClick={() => runBackupMut.mutate()}
                 className="sw-btn-ghost"
               >
-                {runBackupMut.isPending ? '归档中...' : '立即归档到本地目录'}
+                {runBackupMut.isPending ? '归档中...' : '立即归档到本地/S3'}
               </button>
             )}
+          </div>
+        )}
+
+        {drillRes && (
+          <div className="dcim-subcard p-3 space-y-1.5 font-mono text-[11px] border-emerald-500/40">
+            <div className="text-emerald-500 font-semibold">
+              恢复演练通过（未修改生产库）：{drillRes.source} · {drillRes.schema_version} ·{' '}
+              {drillRes.encrypted ? 'AES-256-GCM 已验签解密' : '明文包'} · 共 {drillRes.total_records} 条记录
+            </div>
+            <div className="text-[10px]" style={{ color: 'var(--text-3)' }}>
+              SHA-256: {drillRes.sha256} · 校验时间: {new Date(drillRes.verified_at).toLocaleString()}
+            </div>
           </div>
         )}
 
@@ -291,7 +364,13 @@ export function EnterpriseGovernancePanel({ isAdmin, onNotify }: EnterpriseGover
                     默认角色：{p.default_role} · 自动建号：{p.auto_provision ? '开启' : '关闭'}
                   </div>
                 </div>
-                <button onClick={() => setEditingSSO({ ...p })} className="sw-btn-ghost w-full">
+                <button
+                  onClick={() => {
+                    setEditingSSO({ ...p })
+                    setRoleMapText(formatRoleMappingLines(p.role_mapping))
+                  }}
+                  className="sw-btn-ghost w-full"
+                >
                   编辑配置
                 </button>
               </div>
@@ -402,6 +481,37 @@ export function EnterpriseGovernancePanel({ isAdmin, onNotify }: EnterpriseGover
                     <span>首次登录自动建号</span>
                   </label>
                 </div>
+                <label className="space-y-1">
+                  <span style={{ color: 'var(--text-3)' }}>IdP 组/角色 Claim 字段名（默认 groups）</span>
+                  <input
+                    value={editingSSO.role_claim ?? 'groups'}
+                    onChange={(e) => setEditingSSO({ ...editingSSO, role_claim: e.target.value })}
+                    placeholder="groups"
+                    className="w-full dcim-card px-3 py-1.5 font-mono"
+                    style={{ color: 'var(--text)' }}
+                  />
+                </label>
+                <label className="flex items-end gap-1.5 pb-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(editingSSO.sync_role_on_login)}
+                    onChange={(e) => setEditingSSO({ ...editingSSO, sync_role_on_login: e.target.checked })}
+                  />
+                  <span>每次 SSO 登录按映射自动同步已有账号角色</span>
+                </label>
+                <label className="space-y-1 md:col-span-2">
+                  <span style={{ color: 'var(--text-3)' }}>
+                    Claim 值到平台角色映射（每行一条 <code className="font-mono">组名=角色</code>，多组命中取最高权限）
+                  </span>
+                  <textarea
+                    rows={3}
+                    value={roleMapText}
+                    onChange={(e) => setRoleMapText(e.target.value)}
+                    placeholder={'ops-admins=admin\nnoc-reviewers=reviewer\nsite-leads=site_owner'}
+                    className="w-full dcim-card px-3 py-2 font-mono text-[11px]"
+                    style={{ color: 'var(--text)' }}
+                  />
+                </label>
               </div>
               <div className="flex justify-end gap-2">
                 <button onClick={() => setEditingSSO(null)} className="sw-btn-ghost">
@@ -409,7 +519,12 @@ export function EnterpriseGovernancePanel({ isAdmin, onNotify }: EnterpriseGover
                 </button>
                 <button
                   disabled={saveSSOMut.isPending}
-                  onClick={() => saveSSOMut.mutate(editingSSO)}
+                  onClick={() =>
+                    saveSSOMut.mutate({
+                      ...editingSSO,
+                      role_mapping: parseRoleMappingLines(roleMapText),
+                    })
+                  }
                   className="sw-btn"
                 >
                   {saveSSOMut.isPending ? '保存中...' : '保存 SSO 配置'}

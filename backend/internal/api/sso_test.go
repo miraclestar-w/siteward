@@ -24,3 +24,56 @@ func TestSSOStateSignAndVerify(t *testing.T) {
 		t.Fatal("expected tampered state error")
 	}
 }
+
+func TestAllowedRoomSetRBACScoping(t *testing.T) {
+	// Admin is never restricted even if SiteScopes has entries
+	admin := &Claims{Role: "admin", SiteScopes: []string{"rm-1"}}
+	if _, restricted := admin.AllowedRoomSet(); restricted {
+		t.Fatal("admin should never be room-restricted")
+	}
+
+	// site_owner is always restricted, even when SiteScopes is empty
+	ownerEmpty := &Claims{Role: "site_owner"}
+	if rooms, restricted := ownerEmpty.AllowedRoomSet(); !restricted || len(rooms) != 0 {
+		t.Fatalf("site_owner with empty scopes must be restricted to empty set, got (%v, %v)", rooms, restricted)
+	}
+
+	// reviewer without SiteScopes has global review access
+	revGlobal := &Claims{Role: "reviewer"}
+	if _, restricted := revGlobal.AllowedRoomSet(); restricted {
+		t.Fatal("reviewer without SiteScopes should be unrestricted")
+	}
+
+	// reviewer or viewer WITH explicit SiteScopes must be restricted to assigned rooms
+	revScoped := &Claims{Role: "reviewer", SiteScopes: []string{"rm-bj", "rm-sh"}}
+	rooms, restricted := revScoped.AllowedRoomSet()
+	if !restricted || !rooms["rm-bj"] || !rooms["rm-sh"] || rooms["rm-gz"] {
+		t.Fatalf("scoped reviewer must only allow assigned rooms, got (%v, %v)", rooms, restricted)
+	}
+
+	viewerScoped := &Claims{Role: "viewer", SiteScopes: []string{"rm-sz"}}
+	vRooms, vRestricted := viewerScoped.AllowedRoomSet()
+	if !vRestricted || !vRooms["rm-sz"] || vRooms["rm-bj"] {
+		t.Fatalf("scoped viewer must only allow assigned rooms, got (%v, %v)", vRooms, vRestricted)
+	}
+}
+
+func TestExtractClaimStringSlice(t *testing.T) {
+	claims := map[string]any{
+		"groups":      []any{"ops-viewer", "noc-reviewer"},
+		"roles_csv":   "site-ops, admin-team ",
+		"departments": []any{map[string]any{"name": "beijing-ops"}, map[string]any{"id": "dept-42"}},
+	}
+	g := extractClaimStringSlice(claims, "groups")
+	if len(g) != 2 || g[1] != "noc-reviewer" {
+		t.Fatalf("unexpected array groups: %v", g)
+	}
+	csv := extractClaimStringSlice(claims, "roles_csv")
+	if len(csv) != 2 || csv[0] != "site-ops" || csv[1] != "admin-team" {
+		t.Fatalf("unexpected csv roles: %v", csv)
+	}
+	depts := extractClaimStringSlice(claims, "departments")
+	if len(depts) != 2 || depts[0] != "beijing-ops" || depts[1] != "dept-42" {
+		t.Fatalf("unexpected object array departments: %v", depts)
+	}
+}

@@ -234,6 +234,9 @@ export interface BackupHealthSummary {
   status: 'healthy' | 'warning' | 'overdue' | 'never'
   auto_backup_enabled: boolean
   auto_backup_interval_hours?: number
+  offsite_s3_enabled?: boolean
+  last_drill_at?: string
+  last_drill_status?: string
 }
 
 export interface GovernanceOverview {

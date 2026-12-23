@@ -224,8 +224,9 @@ func (s *Server) handleSSOCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	username, displayName := extractSSOIdentity(r, cfg, tokenResp.AccessToken, tokenResp.IDToken)
-	user, err := s.pg.FindOrProvisionSSOUser(r.Context(), username, displayName, cfg.DefaultRole, cfg.AutoProvision)
+	username, displayName, claimGroups := extractSSOIdentity(r, cfg, tokenResp.AccessToken, tokenResp.IDToken)
+	resolvedRole, mapped := store.ResolveSSORole(claimGroups, cfg.RoleMapping, cfg.DefaultRole)
+	user, err := s.pg.FindOrProvisionSSOUser(r.Context(), username, displayName, resolvedRole, cfg.AutoProvision, cfg.SyncRoleOnLogin && mapped)
 	if err != nil {
 		if s.metrics != nil {
 			s.metrics.RecordAuthAttempt("sso_failed")
@@ -257,7 +258,7 @@ func (s *Server) handleSSOCallback(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
-func extractSSOIdentity(r *http.Request, cfg *domain.SSOProviderConfig, accessToken, idToken string) (string, string) {
+func extractSSOIdentity(r *http.Request, cfg *domain.SSOProviderConfig, accessToken, idToken string) (string, string, []string) {
 	claims := map[string]any{}
 	if cfg.UserInfoURL != "" && accessToken != "" && store.ValidateOutboundURL(cfg.UserInfoURL) == nil {
 		if req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, cfg.UserInfoURL, nil); err == nil {
@@ -295,5 +296,43 @@ func extractSSOIdentity(r *http.Request, cfg *domain.SSOProviderConfig, accessTo
 		username = username[:idx]
 	}
 	displayName := pickStr("name", "nickname", "display_name", "en_name")
-	return username, displayName
+	roleClaim := strings.TrimSpace(cfg.RoleClaim)
+	if roleClaim == "" {
+		roleClaim = "groups"
+	}
+	claimGroups := extractClaimStringSlice(claims, roleClaim)
+	return username, displayName, claimGroups
+}
+
+func extractClaimStringSlice(claims map[string]any, key string) []string {
+	raw, ok := claims[key]
+	if !ok || raw == nil {
+		return nil
+	}
+	out := make([]string, 0)
+	switch v := raw.(type) {
+	case string:
+		for _, p := range strings.Split(v, ",") {
+			if s := strings.TrimSpace(p); s != "" {
+				out = append(out, s)
+			}
+		}
+	case []any:
+		for _, item := range v {
+			switch iv := item.(type) {
+			case string:
+				if s := strings.TrimSpace(iv); s != "" {
+					out = append(out, s)
+				}
+			case map[string]any:
+				for _, field := range []string{"name", "id", "code", "role"} {
+					if s, ok := iv[field].(string); ok && strings.TrimSpace(s) != "" {
+						out = append(out, strings.TrimSpace(s))
+						break
+					}
+				}
+			}
+		}
+	}
+	return out
 }

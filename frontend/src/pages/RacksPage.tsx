@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, ChevronRight, Layers, PencilRuler, Plus, SlidersHorizontal } from 'lucide-react'
+import { ChevronDown, ChevronRight, Layers, PencilRuler, Plus, QrCode, SlidersHorizontal } from 'lucide-react'
 import { api } from '../api/client'
 import type { FloorLayer } from '../app/router'
 import type { Device, Location, Rack } from '../api/types'
@@ -10,6 +10,7 @@ import { DeviceCategoryIcon } from '../components/rack/DeviceCategoryIcon'
 import { PowerRoutingMap } from '../components/rack/PowerRoutingMap'
 import { RackElevationView, type RackMetaSnapshot } from '../components/rack/RackElevationView'
 import { StatusBadge } from '../components/ui/StatusBadge'
+import { QrLabelModal } from '../components/ui/QrLabelModal'
 
 type RackEditOp =
   | {
@@ -105,6 +106,7 @@ export function RacksPage({
   const [sensorsOpen, setSensorsOpen] = useState(false)
   const [mapViewMode, setMapViewMode] = useState<'floorplan' | 'power'>('floorplan')
   const [floorEditorOpen, setFloorEditorOpen] = useState(false)
+  const [qrOpen, setQrOpen] = useState(false)
   const [rackBusy, setRackBusy] = useState(false)
   const [opNotice, setOpNotice] = useState('')
   const [undoStack, setUndoStack] = useState<RackEditOp[]>([])
@@ -765,19 +767,32 @@ export function RacksPage({
                 )}
               </div>
               {racks.length > 0 && (
-                <select
-                  aria-label="选择机柜"
-                  value={activeRack?.id || ''}
-                  onChange={(e) => onSelectRack(e.target.value)}
-                  className="dcim-subcard px-2 py-1 text-xs font-mono cursor-pointer"
-                  style={{ color: 'var(--text)' }}
-                >
-                  {racks.map((rk) => (
-                    <option key={rk.id} value={rk.id}>
-                      {rk.code} · {rk.device_count ?? 0} 台
-                    </option>
-                  ))}
-                </select>
+                <div className="flex items-center gap-1.5">
+                  <select
+                    aria-label="选择机柜"
+                    value={activeRack?.id || ''}
+                    onChange={(e) => onSelectRack(e.target.value)}
+                    className="dcim-subcard px-2 py-1 text-xs font-mono cursor-pointer"
+                    style={{ color: 'var(--text)' }}
+                  >
+                    {racks.map((rk) => (
+                      <option key={rk.id} value={rk.id}>
+                        {rk.code} · {rk.device_count ?? 0} 台
+                      </option>
+                    ))}
+                  </select>
+                  {activeRack && (
+                    <button
+                      type="button"
+                      onClick={() => setQrOpen(true)}
+                      title="生成机柜二维码/NFC直达标签"
+                      className="sw-btn-ghost py-1 px-2 text-xs inline-flex items-center gap-1"
+                    >
+                      <QrCode size={12} />
+                      <span>扫码标签</span>
+                    </button>
+                  )}
+                </div>
               )}
             </div>
 
@@ -918,6 +933,21 @@ export function RacksPage({
           )}
         </div>
       </div>
+
+      {activeRack && (
+        <QrLabelModal
+          open={qrOpen}
+          onClose={() => setQrOpen(false)}
+          code={activeRack.code}
+          title={activeRack.name}
+          subtitle={activeRoom?.name}
+          deepLinkPath={`/rooms/${encodeURIComponent(activeRoomId)}?rack=${encodeURIComponent(activeRack.id)}`}
+          metaLines={[
+            `高度 ${activeRack.u_height}U · 额定 ${(activeRack.rated_power_w / 1000).toFixed(1)} kW`,
+            `已上架 ${activeRack.device_count ?? 0} 台设备`,
+          ]}
+        />
+      )}
 
       {floorEditorOpen && activeRoom && (
         <RoomFloorplanEditor

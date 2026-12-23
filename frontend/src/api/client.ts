@@ -6,6 +6,7 @@ import type {
   BackupHealthSummary,
   BackupRestoreResult,
   BackupRun,
+  BackupVerifyResult,
   Cable,
   ChecklistTemplate,
   Circuit,
@@ -535,6 +536,21 @@ export const api = {
   backupRuns: () => request<{ items: BackupRun[] }>('/api/v1/system/backup/runs'),
   runScheduledBackupNow: () =>
     request<{ status: string; run: BackupRun }>('/api/v1/system/backup/run-now', { method: 'POST' }),
+  verifyBackupDrill: async (file?: File): Promise<BackupVerifyResult> => {
+    if (file) {
+      const fd = new FormData()
+      fd.append('file', file)
+      const resp = await fetch('/api/v1/system/backup/verify', {
+        method: 'POST',
+        credentials: 'include',
+        body: fd,
+      })
+      const data = await resp.json().catch(() => ({}))
+      if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`)
+      return data as BackupVerifyResult
+    }
+    return request<BackupVerifyResult>('/api/v1/system/backup/verify', { method: 'POST' })
+  },
 }
 
 export function formatBps(bps?: number): string {

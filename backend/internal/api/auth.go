@@ -277,12 +277,17 @@ func ClaimsFromContext(ctx context.Context) *Claims {
 }
 
 // AllowedRoomSet returns (allowedRoomIDs, restricted).
-// site_owner users are restricted to their assigned SiteScopes room IDs.
+// - admin is never room-restricted.
+// - site_owner is always restricted to assigned SiteScopes (empty = deny all).
+// - reviewer / viewer are restricted whenever explicit SiteScopes are assigned; empty = global read/review.
 func (c *Claims) AllowedRoomSet() (map[string]bool, bool) {
 	if c == nil {
 		return map[string]bool{}, true
 	}
-	if c.Role == "site_owner" {
+	if c.Role == "admin" {
+		return nil, false
+	}
+	if c.Role == "site_owner" || len(c.SiteScopes) > 0 {
 		m := make(map[string]bool, len(c.SiteScopes))
 		for _, id := range c.SiteScopes {
 			if id != "" {

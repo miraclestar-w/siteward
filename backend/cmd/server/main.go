@@ -51,7 +51,10 @@ func main() {
 	advertiseURL := envOr("NODE_ADVERTISE_URL", "http://127.0.0.1"+listenAddr)
 	peerURLs := strings.Split(envOr("PEER_URLS", ""), ",")
 	dsn := envOr("DATABASE_URL", "postgres://dcim:dcim_dev_password@127.0.0.1:5432/dcim?sslmode=disable")
-	enableTelemetry := envOr("ENABLE_TELEMETRY", "true") == "true"
+	enableTelemetry := telemetryCompiledIn() && envOr("ENABLE_TELEMETRY", "true") == "true"
+	if !telemetryCompiledIn() {
+		slog.Info("pure-governance notelemetry build active: embedded TSDB/poller/simulator disabled", "component", "bootstrap")
+	}
 	vmURL := ""
 	natsURL := ""
 	tsdbDir := envOr("TSDB_DIR", filepath.Join("data", "tsdb"))

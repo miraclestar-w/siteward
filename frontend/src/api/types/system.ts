@@ -197,6 +197,20 @@ export interface BackupRun {
   created_at: string
 }
 
+export interface BackupVerifyResult {
+  verified: boolean
+  source: string
+  encrypted: boolean
+  schema_version: string
+  exported_at: string
+  exported_by: string
+  sha256: string
+  table_counts: Record<string, number>
+  total_records: number
+  size_bytes: number
+  verified_at: string
+}
+
 export interface SSOProviderConfig {
   provider: string
   label: string
@@ -211,6 +225,9 @@ export interface SSOProviderConfig {
   scopes: string
   default_role: string
   auto_provision: boolean
+  role_claim?: string
+  role_mapping?: Record<string, string>
+  sync_role_on_login?: boolean
   updated_by?: string
   updated_at?: string
 }
