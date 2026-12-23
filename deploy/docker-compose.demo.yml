@@ -23,7 +23,7 @@ services:
       args:
         GO_BUILD_TAGS: ""
     container_name: siteward-api
-    mem_limit: 512m
+    mem_limit: 768m
     restart: unless-stopped
     environment:
       ENV: production
