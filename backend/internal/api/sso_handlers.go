@@ -209,7 +209,7 @@ func (s *Server) handleSSOCallback(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "SSO 令牌交换失败: " + err.Error()})
 		return
 	}
-	defer store.DrainAndClose(resp)
+	defer func() { _ = resp.Body.Close() }()
 	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 128<<10))
 	if resp.StatusCode >= 300 {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "SSO 令牌端点返回错误状态"})
@@ -264,11 +264,13 @@ func extractSSOIdentity(r *http.Request, cfg *domain.SSOProviderConfig, accessTo
 			req.Header.Set("Authorization", "Bearer "+accessToken)
 			req.Header.Set("Accept", "application/json")
 			if resp, err := store.OutboundHTTPClient().Do(req); err == nil {
-				defer store.DrainAndClose(resp)
-				if resp.StatusCode < 300 {
-					b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-					_ = json.Unmarshal(b, &claims)
-				}
+				func() {
+					defer func() { _ = resp.Body.Close() }()
+					if resp.StatusCode < 300 {
+						b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+						_ = json.Unmarshal(b, &claims)
+					}
+				}()
 			}
 		}
 	}
