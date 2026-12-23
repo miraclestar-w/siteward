@@ -330,15 +330,15 @@ func (s *PGStore) BuildWikiDocuments(ctx context.Context, role, scopeKey string,
 		for _, w := range ov.Workplaces {
 			siteScopes, _ := s.ExpandLocationScopes(ctx, []string{w.LocationID})
 			var sb strings.Builder
-			sb.WriteString(fmt.Sprintf("# %s · %s（`%s`）职场台账\n\n", w.CityName, w.Name, w.Code))
-			sb.WriteString(fmt.Sprintf("- **综合风险分**：%d（%s）\n- **纳管规模**：%d 间机房 · %d 个机柜 · %d 台设备\n- **最近飞检日期**：%s\n- **排程建议**：%s\n\n",
+			fmt.Fprintf(&sb, "# %s · %s（`%s`）职场台账\n\n", w.CityName, w.Name, w.Code)
+			fmt.Fprintf(&sb, "- **综合风险分**：%d（%s）\n- **纳管规模**：%d 间机房 · %d 个机柜 · %d 台设备\n- **最近飞检日期**：%s\n- **排程建议**：%s\n\n",
 				w.RiskScore, w.RiskTier, maxInt(w.RoomCount, 1), w.RackCount, w.DeviceCount,
 				func() string {
 					if w.LastInspectedDate != nil {
 						return *w.LastInspectedDate
 					}
 					return "暂未检查"
-				}(), w.ScheduleRecommendation))
+				}(), w.ScheduleRecommendation)
 
 			sb.WriteString("## 专线台账\n\n| 专线号 | 运营商 | 角色 | 带宽 | 合同到期 | 状态 |\n| :--- | :--- | :--- | ---: | :--- | :--- |\n")
 			cirCnt := 0
@@ -349,8 +349,8 @@ func (s *PGStore) BuildWikiDocuments(ctx context.Context, role, scopeKey string,
 					if c.ContractExpire != nil && *c.ContractExpire != "" {
 						exp = *c.ContractExpire
 					}
-					sb.WriteString(fmt.Sprintf("| `%s` | %s | %s | %d Mbps | %s | %s |\n",
-						c.CircuitCode, c.Carrier, c.Role, c.BandwidthMbps, exp, c.Status))
+					fmt.Fprintf(&sb, "| `%s` | %s | %s | %d Mbps | %s | %s |\n",
+						c.CircuitCode, c.Carrier, c.Role, c.BandwidthMbps, exp, c.Status)
 				}
 			}
 			if cirCnt == 0 {
@@ -365,13 +365,13 @@ func (s *PGStore) BuildWikiDocuments(ctx context.Context, role, scopeKey string,
 			var sbSOP strings.Builder
 			sbSOP.WriteString("# 02. 职场验收细则与检查表标准库\n\n")
 			for _, tpl := range templates {
-				sbSOP.WriteString(fmt.Sprintf("## %s（`%s` v%d · %s）\n\n", tpl.Name, tpl.Code, tpl.Version, tpl.Status))
+				fmt.Fprintf(&sbSOP, "## %s（`%s` v%d · %s）\n\n", tpl.Name, tpl.Code, tpl.Version, tpl.Status)
 				if tpl.Description != "" {
 					sbSOP.WriteString(tpl.Description + "\n\n")
 				}
 				sbSOP.WriteString("| 序号 | 分类 | 检查项 | 验证方法 | 合格红线 |\n| ---: | :--- | :--- | :--- | :--- |\n")
 				for idx, it := range tpl.Items {
-					sbSOP.WriteString(fmt.Sprintf("| %d | %s | %s | %s | %s |\n", idx+1, it.Category, it.Title, it.Method, it.PassCriteria))
+					fmt.Fprintf(&sbSOP, "| %d | %s | %s | %s | %s |\n", idx+1, it.Category, it.Title, it.Method, it.PassCriteria)
 				}
 				sbSOP.WriteString("\n")
 			}
@@ -396,16 +396,16 @@ func (s *PGStore) BuildWikiDocuments(ctx context.Context, role, scopeKey string,
 				if ins.ScorePct != nil {
 					score = *ins.ScorePct
 				}
-				sbArc.WriteString(fmt.Sprintf("| `%s` | %s | %s | %.1f%% | %s | %s |\n",
-					ins.Code, ins.InspectionType, ins.LocationName, score, ins.Inspector, ct))
+				fmt.Fprintf(&sbArc, "| `%s` | %s | %s | %.1f%% | %s | %s |\n",
+					ins.Code, ins.InspectionType, ins.LocationName, score, ins.Inspector, ct)
 			}
 		}
 		sbArc.WriteString("\n")
 	}
 	sbArc.WriteString("## 整改与复验台账档案\n\n| 整改单号 | 职场 | 问题标题 | 责任方 | 期限 | 状态 | 复验结论 |\n| :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n")
 	for _, r := range rects {
-		sbArc.WriteString(fmt.Sprintf("| `%s` | %s | %s | %s | %s | %s | %s |\n",
-			r.Code, r.LocationName, r.Title, r.OwnerName, r.DueDate, r.Status, strings.ReplaceAll(r.VerifyNotes, "\n", " ")))
+		fmt.Fprintf(&sbArc, "| `%s` | %s | %s | %s | %s | %s | %s |\n",
+			r.Code, r.LocationName, r.Title, r.OwnerName, r.DueDate, r.Status, strings.ReplaceAll(r.VerifyNotes, "\n", " "))
 	}
 	appendPage("03-archive/inspections-rectifications", "03-飞检与整改", "飞检与整改闭环档案", sbArc.String())
 
@@ -414,7 +414,7 @@ func (s *PGStore) BuildWikiDocuments(ctx context.Context, role, scopeKey string,
 	var sbQA strings.Builder
 	sbQA.WriteString("# 04. 运维治理与故障复盘 QA 知识库\n\n")
 	for _, qa := range qas {
-		sbQA.WriteString(fmt.Sprintf("## [%s] %s\n\n", qa.Code, qa.Question))
+		fmt.Fprintf(&sbQA, "## [%s] %s\n\n", qa.Code, qa.Question)
 		metaLine := []string{"分类: `" + qa.Category + "`"}
 		if qa.DeviceModel != "" {
 			metaLine = append(metaLine, "型号: `"+qa.DeviceModel+"`")
@@ -442,7 +442,7 @@ func (s *PGStore) BuildWikiDocuments(ctx context.Context, role, scopeKey string,
 			}
 		} else {
 			for _, sn := range snaps {
-				sbRep.WriteString(fmt.Sprintf("## %s · %s (v%d)\n\n", sn.Month, sn.Title, sn.Version))
+				fmt.Fprintf(&sbRep, "## %s · %s (v%d)\n\n", sn.Month, sn.Title, sn.Version)
 				sbRep.WriteString(sn.Markdown + "\n\n---\n\n")
 			}
 		}
@@ -745,7 +745,7 @@ func BuildWikiZIPBytes(docs []domain.WikiSyncPage) ([]byte, error) {
 		if !strings.HasSuffix(fn, ".md") {
 			fn += ".md"
 		}
-		indexSB.WriteString(fmt.Sprintf("- [%s · %s](./%s)\n", d.Section, d.Title, fn))
+		fmt.Fprintf(&indexSB, "- [%s · %s](./%s)\n", d.Section, d.Title, fn)
 		w, err := zw.Create(fn)
 		if err != nil {
 			return nil, err
