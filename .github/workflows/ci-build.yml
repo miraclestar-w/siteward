@@ -75,7 +75,7 @@ jobs:
 
       - name: Production-mode drill & E2E regression (nodemo binary + live PG16)
         env:
-          DATABASE_URL: postgres://dcim:dcim_ci_password@127.0.0.1:5432/dcim?sslmode=disable
+          DATABASE_URL: postgres://dcim:dcim_ci_password@127.0.0.1:5432/dcim_e2e?sslmode=disable
           ENV: production
           JWT_SECRET: ci_production_jwt_secret_key_32bytes_min
           CLUSTER_PEER_SECRET: ci_cluster_peer_secret_24bytes
@@ -94,6 +94,7 @@ jobs:
           ADMIN_PASS: CiProdAdmin#Password2026
           MODE: api
         run: |
+          PGPASSWORD=dcim_ci_password psql -h 127.0.0.1 -U dcim -d dcim -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS dcim_e2e; CREATE DATABASE dcim_e2e;"
           /tmp/siteward-api-nodemo > /tmp/siteward-ci-e2e.log 2>&1 &
           API_PID=$!
           trap 'kill $API_PID 2>/dev/null || true' EXIT
