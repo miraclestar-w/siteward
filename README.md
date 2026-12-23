@@ -1,73 +1,140 @@
-# SiteWard — 多城市职场基础设施治理与可观测平台
+<p align="center">
+  <img src="docs/showcase/siteward-logo.svg" width="96" height="96" alt="SiteWard Logo">
+</p>
 
-**双核一体架构**：以**多城市职场治理闭环**（验收标准 → 专线/UPS/打印机/线缆台账 → 风险分驱动飞检 & 手机拍照验收 → 供应商隔离整改与复验 → 故障同类排查与月报导出）为主航道，**可插拔挂载** 2D 机房机柜视图、64 位计数器时序监测与多节点防脑裂高可用作为自动化证据底座。
+<h1 align="center">SiteWard</h1>
 
-## 品牌与视觉标识
+<p align="center">多城市职场基础设施治理与可观测工作台。<br><small>Multi-site workplace infrastructure governance, field inspection, and observability platform.</small></p>
 
-**SiteWard** 采用 `#0a0a0c` 深邃碳黑基底、`#121315` 锐角表面、`#222325` 1px 细线分割与 `Host Grotesk` 字体系统；品牌色 `#c8303a` 仅用于关键监控外框后的柔光辉光，全彩数据仅呈现于控制台面板内部。完整规范见 [BRAND_KIT.md](./BRAND_KIT.md)。
+<p align="center">
+  <a href="https://siteward.miracle.us.ci">在线演示</a> ·
+  <a href="#部署与体验">快速上手</a> ·
+  <a href="#ghcr-容器快速启动">Docker 部署</a> ·
+  <a href="FLY_INSPECTION_GUIDE.md">飞检手册</a> ·
+  <a href="https://github.com/miraclestar-w/siteward/issues">反馈问题</a>
+</p>
 
-```svg
-<svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <rect width="36" height="36" fill="#faf8f9" />
-  <rect x="6" y="7" width="14" height="5" fill="#0a0a0c" />
-  <rect x="22" y="7" width="8" height="5" fill="#c8303a" />
-  <rect x="6" y="15" width="24" height="5" fill="#0a0a0c" />
-  <rect x="6" y="23" width="10" height="6" fill="#0a0a0c" />
-  <rect x="19" y="23" width="11" height="6" fill="#0a0a0c" />
-</svg>
+---
+
+SiteWard（Workplace Infrastructure Guard）面向 **企业多城市办公职场、BPO 场地与弱电间运维管理**，把分散在表格、聊天群和个人经验里的现场检查工作，收拢为「标准 → 台账 → 飞检 → 整改 → 复验 → 复盘 → 月报」的一体化治理闭环。
+
+集 **职场风险评分与月度抽检排程**、**手机端现场核验与水印留证**、**供应商权限隔离整改与独立复验**、**机房 2D 空间/机柜端口视图与伪双电核查**、**Wiki 活台账版本沉淀** 与 **可选 64 位 SNMP/Modbus 时序遥测** 于一体，既可仅依赖 PostgreSQL 轻量运行，也可开启内置采集与双节点高可用。
+
+<p align="center">
+  <img src="docs/showcase/01_governance_overview.png" width="1200" alt="SiteWard 治理总览：按城市与职场聚合风险分、未关闭整改项与月度飞检抽样计划">
+</p>
+
+*截图使用模拟演示数据。支持桌面端与手机端自适应访问。*
+
+## 能做什么
+
+- **看清全局风险**：按城市与职场聚合风险分（结合近期故障、逾期整改、专线单线风险与未检天数），自动排出当月优先必检名单与可追溯的随机抽检清单。
+- **现场按标留证**：按网络、供电、门禁、综合布线分类维护带版本评审的检查细则；手机端现场扫码定位机柜与设备，拍照自动叠加时间、职场与单号水印并支持弱网暂存。
+- **闭环供应商整改**：整改单强制限定角色与供应商/职场数据隔离边界，推动「派单 → 供应商提交凭证 → 独立复验/驳回」流转，逾期自动提醒与升级。
+- **查透物理与供电隐患**：可视化编辑 2D 机房布局与机柜正反面 U 位图，直接在交换机面板查看端口状态与对端互联；自动识别「A/B 路接入同一台 UPS」的伪双电配置。
+- **沉淀活台账与月报**：飞检完成、整改闭环或月报存档时自动增量同步至内置 Wiki（保留完整历史修订与运维 QA 手册），一键导出含审计快照的月度报告与整库备份。
+- **按需启用遥测监控**：治理核心仅依赖 PostgreSQL 16；开启遥测后内置 tstorage 时序引擎、并发 SNMP/SSH 采集池与 `IF-MIB` 64 位计数器，不强迫额外维护外部监控组件。
+
+控制面与前后端依赖随双架构容器镜像打包发布；支持全量 Excel 导出/导入与全库 JSON 备份恢复，数据完全保存在自有数据库与存储卷中。
+
+<details>
+<summary><strong>更多界面：机房空间编辑器、整改审计、Wiki 活台账与移动端飞检</strong></summary>
+
+**机房 2D 空间与机柜编辑器**
+
+![机房空间布局与机柜设备编辑](docs/showcase/02_room_spatial_editor.png)
+
+**供应商隔离整改与独立复验**
+
+![供应商整改提交与独立复验流程](docs/showcase/03_rectification_audit.png)
+
+**Wiki 活台账与历史版本追溯**
+
+![Wiki 知识库活台账与修订记录](docs/showcase/04_wiki_versioned_ledger.png)
+
+**全库备份恢复与桌面/移动端现场核验**
+
+![数据备份恢复与跨端视图](docs/showcase/05_backup_restore.png)
+
+![手机端现场检查与拍照留证](docs/showcase/06_mobile_inspection.png)
+
+</details>
+
+## 部署与体验
+
+当前默认分支每次推送均由 GitHub Actions 自动完成测试、校验并构建 `linux/amd64` 与 `linux/arm64` 双架构镜像（见 [构建工作流](.github/workflows/ci-build.yml) 与 [Packages](https://github.com/users/miraclestar-w/packages?repo_name=siteward)）。
+
+| 使用方式 | 适用场景 | 启动说明 |
+| --- | --- | --- |
+| 在线演示 | 直接体验完整流程与移动端视图 | 访问 `https://siteward.miracle.us.ci`（当前启用免登录演示模式） |
+| GHCR 容器 | Linux `amd64` / `arm64` 生产或演示部署 | 拉取 `ghcr.io/miraclestar-w/siteward-{api,web}` 镜像 |
+| 单机全内置 | 仅配 PostgreSQL 16 的轻量部署 | `make up-pg` 后直接运行 Go 单二进制与 Vite 前端 |
+| 高可用遥测 | 双节点防脑裂 + VictoriaMetrics / NATS | 使用 `deploy/docker-compose.yml` `--profile ha` |
+
+### GHCR 容器快速启动
+
+仓库已内置面向容器拉取的 [deploy/docker-compose.demo.yml](deploy/docker-compose.demo.yml)，同目录准备 `.env`（设置 `PG_PASSWORD`、`JWT_SECRET`、`CLUSTER_PEER_SECRET`、`ALLOWED_ORIGINS`，生产环境将 `DEMO_NO_AUTH` 设为 `false`、`SEED_DEMO` 按需设为 `false`）后执行：
+
+```sh
+cd deploy
+docker compose -f docker-compose.demo.yml pull siteward-api siteward-web
+docker compose -f docker-compose.demo.yml up -d
 ```
 
-## 文档导航
+服务将自动拉取 GitHub Actions 构建好的多架构镜像并拉起 PostgreSQL 16、Go 后端与 Nginx 前端；更多环境变量与 NAT 后边缘采集模板见 [运维部署指南](ADMIN_GUIDE.md)。
 
-| 文档 | 内容说明 |
-| :--- | :--- |
-| [GOVERNANCE.md](./GOVERNANCE.md) | **主航道手册**：职场级风险聚合、可审计月度飞检计划、整改状态机、Wiki 知识库同步与不可变月报 |
-| [FLY_INSPECTION_GUIDE.md](./FLY_INSPECTION_GUIDE.md) | **飞检 SOP 与测试脚本**：6 步现场飞检操作指引、Windows/macOS 现场网络测试脚本及工程验收脚本 |
-| [AUDIT_AND_PROOFS.md](./AUDIT_AND_PROOFS.md) | **代码审计与不变量报告**：性能重构实测、基于属性的测试（PBT）、形式化不变量证明与反例修复 |
-| [PORTFOLIO_PITCH.md](./PORTFOLIO_PITCH.md) | **面试展示套件**：面向招聘方的一页核心说明、4 条防走过场设计亮点与 3 分钟演示路线 |
-| [docs/showcase/siteward_portfolio.html](./docs/showcase/siteward_portfolio.html) | **可打印 PDF 展示页**：包含 4 张实拍系统截图的单页作品集概览（浏览器 `Cmd+P` 存 PDF） |
-| [MONITORING.md](./MONITORING.md) | **可选监控手册**：`ENABLE_TELEMETRY=false` 降级模式、64 位 SNMP 采集、边缘认证与多节点 HA |
-| [ARCHITECTURE.md](./ARCHITECTURE.md) | 总体架构、数据表模型、三层物模型回退、HA 容灾与指标规范 |
-| [BRAND_KIT.md](./BRAND_KIT.md) | SiteWard 品牌 Logo、颜色体系、字体与几何规范 |
-| [USER_GUIDE.md](./USER_GUIDE.md) | 日常使用指南（五类角色操作、手机打卡、95 峰值、伪双电核查、月报） |
-| [ADMIN_GUIDE.md](./ADMIN_GUIDE.md) | 部署、三种运行模式、数据库迁移、钉钉推送、NAT 边缘采集与 HA 验证 |
-| [DEVICE_CATALOG.md](./DEVICE_CATALOG.md) | **51 款**标准硬件设备型号库（17 大类 + 支持 NetBox devicetype-library YAML 导入） |
-| [AGENTS.md](./AGENTS.md) | 工程约束、架构红线与新增硬件型号标准流程 |
+### 源码本地开发
 
-## 快速启动
+需本机安装 Go 1.25+、Node.js 22+ 与 Docker（用于启动 PostgreSQL 16）：
 
-### 模式一：单进程全内置模式（仅需 PostgreSQL 16，免额外 TSDB/NATS/Telegraf/Oxidized）
-
-```bash
+```sh
 # 1. 启动 PostgreSQL 16
 make up-pg
 
-# 2. 启动内置 TSDB (tstorage) + 32 并发 SNMP/SSH 采集池 + 本地 Mock 靶机 + PG 微批保护
-cd backend && SEED_DEMO=true ENABLE_TELEMETRY=true ENABLE_POLLER=true go run ./cmd/server
+# 2. 启动后端（内置 TSDB + 并发 SNMP/SSH 采集池 + 演示数据）
+make dev-all
 
-# 3. 启动前端开发服务（工作台: http://localhost:5173/ ，系统门户: http://localhost:5173/welcome）
+# 3. 启动前端开发服务（http://localhost:5173）
 make dev-frontend
 ```
 
-### 模式二：外接 VictoriaMetrics + NATS + 双节点 HA 互检集群
+### 演示账号与角色隔离
 
-```bash
-# 1. 拉起 PG16 + VictoriaMetrics + NATS + 双节点 Go HA 集群 + Nginx(:8080)
-cd deploy && docker compose --profile external-tsdb --profile ha up -d --build
+当后端以 `SEED_DEMO=true` 且非免登录模式启动时，预置以下五类权限账号（在关闭 `DEMO_NO_AUTH` 时生效）：
 
-# 2. 启动前端（代理至 http://127.0.0.1:8080）
-cd frontend && npm run dev
-
-# 3. 验证双节点 10 秒内自动故障切换
-bash deploy/verify-ha.sh
-```
-
-## 演示角色账号（`SEED_DEMO=true` 初始化）
-
-| 角色 | 账号 | 密码 | 权限与隔离范围 |
-| :--- | :--- | :--- | :--- |
-| 管理员 | `admin` | `admin123` | 全局读写、配置告警/维护窗口、演练与全部菜单 |
-| 本部评审 | `reviewer` | `reviewer123` | 评审发布检查模板、复验整改单、导出月报 |
+| 角色 | 账号 | 密码 | 数据范围与权限 |
+| --- | --- | --- | --- |
+| 管理员 | `admin` | `admin123` | 全局配置、模板发布、演练与系统审计 |
+| 本部评审 | `reviewer` | `reviewer123` | 评审标准模板、独立复验整改单、归档月报 |
 | 属地负责人 | `site_owner` | `owner123` | 仅限**北京职场**范围的台账、飞检与整改协作 |
-| 维保供应商 | `vendor_ups` | `vendor123` | 仅显示与可提交**指派给本司的整改单**（隐藏无关菜单） |
-| 只读访客 | `viewer` | `viewer123` | 只读查看视图 |
+| 维保供应商 | `vendor_ups` | `vendor123` | 仅可查看并提交指派给本司的整改单（屏蔽其余数据与菜单） |
+| 只读访客 | `viewer` | `viewer123` | 全局只读浏览 |
+
+## 开始使用
+
+1. **建立标准与台账**：在「检查模板」确认网络、供电、门禁与布线检查细则；在「资产台账」维护专线、UPS、打印机、机柜连线与供应商责任人。
+2. **风险排序与飞检**：在「风险总览」查看各职场风险评分与本月抽检计划，点击发起新飞检或专项验收任务。
+3. **现场核验与整改复验**：通过桌面端或手机端逐项录入实测值与现场水印照片；对不合格项生成整改单派给对应供应商，由评审人员独立复验后方可关闭。
+4. **复盘沉淀与月报导出**：发生故障时结合时间线定位同类设备或同运营商职场隐患；整改与检查结果自动同步至「Wiki 活台账」，月底导出不可变月度报告。
+
+现场检查 SOP 与 Windows / macOS 网络实测脚本见 [飞检操作与测试指南](FLY_INSPECTION_GUIDE.md)。
+
+## 文档与工程说明
+
+| 想了解什么 | 文档 |
+| --- | --- |
+| 主航道治理设计、风险算法与整改状态机 | [治理设计说明](GOVERNANCE.md) |
+| 现场飞检 6 步 SOP 与跨端测速脚本 | [飞检操作与测试指南](FLY_INSPECTION_GUIDE.md) |
+| 五类角色日常操作指引 | [用户使用手册](USER_GUIDE.md) |
+| 生产部署、镜像拉取、迁移、告警与 HA 验证 | [运维部署指南](ADMIN_GUIDE.md) |
+| 总体架构、表结构与三层物模型回退 | [系统架构文档](ARCHITECTURE.md) |
+| 51 款标准硬件 YAML 物模型与资产库 | [设备物模型清单](DEVICE_CATALOG.md) |
+| 性能审计、基于属性的测试（PBT）与不变量证明 | [审计与正确性证明](AUDIT_AND_PROOFS.md) |
+| 可选时序遥测、降级模式与 64 位采集 | [可观测说明](MONITORING.md) |
+| 视觉规范与 Brand Kit | [品牌设计规范](BRAND_KIT.md) |
+| 产品化提案与 3 分钟演示路线 | [项目说明（Pitch）](PORTFOLIO_PITCH.md) |
+| 开发协作规范与架构红线 | [开发者指南](AGENTS.md) |
+
+**项目定位说明：** SiteWard 为面向企业职场基础设施治理的完整功能原型，演示环境中的职场、设备与故障数据均为模拟数据。
+
+欢迎通过 [Issues](https://github.com/miraclestar-w/siteward/issues) 反馈问题或建议；反馈请附运行环境、操作步骤与日志摘要，勿提交真实生产凭证或密钥。
