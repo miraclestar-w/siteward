@@ -17,6 +17,7 @@ services:
       retries: 12
 
   siteward-api:
+    image: ghcr.io/miraclestar-w/siteward-api:latest
     build:
       context: ..
       dockerfile: deploy/Dockerfile.backend
@@ -52,6 +53,7 @@ services:
       - siteward_api_data:/app/data
 
   siteward-web:
+    image: ghcr.io/miraclestar-w/siteward-web:latest
     build:
       context: ..
       dockerfile: deploy/Dockerfile.frontend

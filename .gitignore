@@ -2,11 +2,18 @@
 node_modules/
 frontend/dist/
 frontend/.vite/
+dist/
 backend/server
 backend/bin/
 *.exe
 *.out
 *.test
+coverage.out
+
+# Generated Export Deliverables (keep generated binaries/previews out of Git)
+*.pdf
+*.pptx
+docs/showcase/previews/
 
 # Runtime Data & Logs
 backend/data/
