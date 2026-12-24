@@ -156,6 +156,15 @@ type rackSlotOccupancy struct {
 	both  []bool
 }
 
+func isPowerSupplyCategory(category string) bool {
+	switch strings.ToLower(strings.TrimSpace(category)) {
+	case "ups", "pdu", "ups_battery":
+		return true
+	default:
+		return false
+	}
+}
+
 func computeRackCapacity(rack domain.Rack, roomName string, devs []domain.Device, profMap map[string]domain.DeviceProfile) (RackCapacityItem, rackSlotOccupancy) {
 	uHeight := rack.UHeight
 	if uHeight <= 0 {
@@ -177,7 +186,9 @@ func computeRackCapacity(rack domain.Rack, roomName string, devs []domain.Device
 		}
 		devCount++
 		prof := profMap[d.ProfileID]
-		if prof.RatedPowerW > 0 {
+		// Exclude power distribution/supply infrastructure (UPS/PDU/Battery) whose rated_power_w
+		// represents output capacity rather than IT load consumption.
+		if prof.RatedPowerW > 0 && !isPowerSupplyCategory(prof.Category) {
 			usedPower += prof.RatedPowerW
 		}
 		if d.UPosition == nil || *d.UPosition <= 0 {
