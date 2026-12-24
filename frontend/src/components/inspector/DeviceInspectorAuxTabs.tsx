@@ -180,6 +180,7 @@ export function DeviceConfigTab({
 
 const TIMELINE_KIND_LABEL: Record<DeviceTimelineEvent['kind'], string> = {
   audit: '资产变更',
+  checkin: '现场盘点',
   rectification: '整改工单',
   incident: '故障复盘',
   config: '配置快照',
@@ -212,6 +213,7 @@ export function DeviceTimelineTab({
           {(
             [
               ['all', `全部 (${items.length})`],
+              ['checkin', '现场盘点'],
               ['audit', '资产变更'],
               ['rectification', '整改工单'],
               ['incident', '故障复盘'],

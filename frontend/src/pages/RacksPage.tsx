@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, ChevronRight, Layers, PencilRuler, Plus, QrCode, SlidersHorizontal, Wrench } from 'lucide-react'
-import { api } from '../api/client'
+import { CheckCircle2, ChevronDown, ChevronRight, Layers, PencilRuler, Plus, QrCode, SlidersHorizontal, Wrench } from 'lucide-react'
+import { api, type CheckInCondition } from '../api/client'
 import type { FloorLayer } from '../app/router'
 import type { Device, Location, Rack } from '../api/types'
 import { ProfileEditorModal } from '../components/catalog/ProfileEditorModal'
@@ -52,10 +52,12 @@ interface Props {
   roomId: string
   selectedRackId: string
   layer: FloorLayer
+  scanMode?: boolean
   canEdit: boolean
   onSelectRoom: (roomId: string) => void
   onSelectRack: (rackId: string) => void
   onSelectLayer: (layer: FloorLayer) => void
+  onDismissScan?: () => void
   onOpenDevice: (deviceId: string, initialTab?: 'ports' | 'overview') => void
 }
 
@@ -93,10 +95,12 @@ export function RacksPage({
   roomId,
   selectedRackId,
   layer,
+  scanMode = false,
   canEdit,
   onSelectRoom,
   onSelectRack,
   onSelectLayer,
+  onDismissScan,
   onOpenDevice,
 }: Props) {
   const qc = useQueryClient()
@@ -186,8 +190,19 @@ export function RacksPage({
   const [quickProfileModalOpen, setQuickProfileModalOpen] = useState(false)
 
   const racks = useMemo(() => roomView?.racks ?? [], [roomView?.racks])
-  const sensors = roomView?.sensors ?? []
+  const sensors = useMemo(() => roomView?.sensors ?? [], [roomView?.sensors])
   const unracked = useMemo(() => roomView?.unracked ?? [], [roomView?.unracked])
+  const floorDevices = useMemo(() => {
+    const map = new Map<string, Device>()
+    for (const s of sensors) map.set(s.id, s)
+    for (const u of unracked) {
+      const nonRack = Boolean(u.form_factor && u.form_factor !== 'rack')
+      if (nonRack || u.mount_face === 'room' || u.room_pos_x > 10 || u.room_pos_y > 10) {
+        map.set(u.id, u)
+      }
+    }
+    return Array.from(map.values())
+  }, [sensors, unracked])
   const powerFeeds = roomView?.power_feeds ?? []
   const tempByDev = roomView?.temp_by_dev ?? {}
   const leakByDev = roomView?.leak_by_dev ?? {}
@@ -204,7 +219,46 @@ export function RacksPage({
     }
   }, [racks, unracked])
 
-  const activeRack: Rack | undefined = racks.find((r) => r.id === selectedRackId) ?? racks[0]
+  const activeRack: Rack | undefined =
+    racks.find((r) => r.id === selectedRackId) ??
+    (selectedRackId ? racks.find((r) => r.code.toLowerCase() === selectedRackId.toLowerCase()) : undefined) ??
+    racks[0]
+
+  const rackDetailRef = useRef<HTMLDivElement | null>(null)
+  const [rackCheckInOpen, setRackCheckInOpen] = useState(scanMode)
+  const [rackCheckInCond, setRackCheckInCond] = useState<CheckInCondition>('ok')
+  const [rackCheckInNote, setRackCheckInNote] = useState('')
+  const [rackCheckInMsg, setRackCheckInMsg] = useState('')
+
+  const { data: rackCheckInsData } = useQuery({
+    queryKey: ['rack-check-ins', activeRack?.id],
+    queryFn: () => api.rackCheckIns(activeRack!.id, 5),
+    enabled: Boolean(activeRack?.id),
+  })
+  const latestRackCheckIn = rackCheckInsData?.items?.[0]
+
+  const rackCheckInMut = useMutation({
+    mutationFn: () =>
+      api.rackCheckIn(activeRack!.id, {
+        condition: rackCheckInCond,
+        note: rackCheckInNote.trim(),
+        source: scanMode ? 'qr_scan' : 'manual',
+      }),
+    onSuccess: () => {
+      setRackCheckInMsg('整柜现场盘点已入库 ✓')
+      setRackCheckInNote('')
+      void qc.invalidateQueries({ queryKey: ['rack-check-ins', activeRack?.id] })
+      setTimeout(() => setRackCheckInMsg(''), 3500)
+    },
+    onError: (err: Error) => setRackCheckInMsg(`打卡失败：${err.message}`),
+  })
+
+  useEffect(() => {
+    if (scanMode && activeRack) {
+      setRackCheckInOpen(true)
+      rackDetailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    }
+  }, [scanMode, activeRack])
   const hasLeak = sensors.some((s) => s.category === 'water_leak' && (s.status === 'critical' || (leakByDev[s.id] ?? 0) >= 1))
 
   const avgRoomTemp = (() => {
@@ -936,7 +990,7 @@ export function RacksPage({
                 floorplanCfg={activeRoom?.floorplan_cfg}
                 bgImageUrl={String((activeRoom?.floorplan_cfg as Record<string, unknown>)?.bg_image_url || '')}
                 racks={racks}
-                sensors={sensors}
+                sensors={floorDevices}
                 activeRackId={activeRack?.id}
                 layer={layer}
                 avgRoomTemp={avgRoomTemp}
@@ -1047,7 +1101,108 @@ export function RacksPage({
         </div>
 
         {/* Right 6 Cols: Full 42U Physical Rack Elevation + Drag-Drop & Undo/Redo Editor */}
-        <div className={`xl:col-span-6 dcim-card p-5 space-y-4 ${activeRack && rackWorstStatus(activeRack) === 'critical' ? 'siteward-glow-stage' : ''}`}>
+        <div
+          ref={rackDetailRef}
+          className={`xl:col-span-6 dcim-card p-5 space-y-4 ${activeRack && rackWorstStatus(activeRack) === 'critical' ? 'siteward-glow-stage' : ''}`}
+        >
+          {activeRack && (
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div className="flex flex-wrap items-center gap-2 font-mono" style={{ color: 'var(--text-3)' }}>
+                  {latestRackCheckIn ? (
+                    <span className="px-2 py-0.5 border border-emerald-500/35 bg-emerald-500/10 text-emerald-400">
+                      最近盘点：{new Date(latestRackCheckIn.occurred_at).toLocaleString()} · {latestRackCheckIn.actor} ·{' '}
+                      {latestRackCheckIn.condition === 'ok'
+                        ? '正常'
+                        : latestRackCheckIn.condition === 'mismatch'
+                          ? '铭牌/U位不符'
+                          : latestRackCheckIn.condition === 'missing'
+                            ? '缺失'
+                            : '异常'}
+                    </span>
+                  ) : (
+                    <span>尚无现场盘点打卡记录</span>
+                  )}
+                </div>
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={() => setRackCheckInOpen((v) => !v)}
+                    className={rackCheckInOpen ? 'sw-btn py-1 px-2.5 inline-flex items-center gap-1' : 'sw-btn-ghost py-1 px-2 inline-flex items-center gap-1'}
+                  >
+                    <CheckCircle2 size={12} />
+                    <span>机柜盘点打卡</span>
+                  </button>
+                )}
+              </div>
+
+              {rackCheckInOpen && canEdit && (
+                <div className="dcim-subcard p-3 space-y-2 border border-emerald-500/40 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span className="font-semibold text-emerald-400">
+                      {scanMode ? `扫码定位 · ${activeRack.code} 现场盘点打卡` : `${activeRack.code} 整柜现场盘点打卡`}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {rackCheckInMsg && <span className="font-mono text-emerald-400">{rackCheckInMsg}</span>}
+                      {scanMode && onDismissScan && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRackCheckInOpen(false)
+                            onDismissScan()
+                          }}
+                          className="text-[11px] underline"
+                          style={{ color: 'var(--text-3)' }}
+                        >
+                          关闭扫码条
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px]">
+                    {(
+                      [
+                        ['ok', '✓ 机柜账实相符'],
+                        ['warning', '⚠ 告警/理线异常'],
+                        ['mismatch', '⇄ 资产数量不符'],
+                        ['missing', '✕ 标识缺失'],
+                      ] as const
+                    ).map(([val, lbl]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() => setRackCheckInCond(val)}
+                        className="py-1.5 px-2 border text-center cursor-pointer"
+                        style={{
+                          borderColor: rackCheckInCond === val ? 'var(--accent)' : 'var(--border)',
+                          background: rackCheckInCond === val ? 'var(--accent-soft)' : 'var(--bg)',
+                          color: rackCheckInCond === val ? 'var(--accent)' : 'var(--text-2)',
+                        }}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      value={rackCheckInNote}
+                      onChange={(e) => setRackCheckInNote(e.target.value)}
+                      placeholder="现场备注（如门锁闭锁、冷通道正常、跳线已整理）"
+                      className="sw-input text-xs flex-1"
+                    />
+                    <button
+                      type="button"
+                      disabled={rackCheckInMut.isPending}
+                      onClick={() => rackCheckInMut.mutate()}
+                      className="sw-btn text-xs px-3.5 shrink-0"
+                    >
+                      {rackCheckInMut.isPending ? '提交中...' : '提交整柜打卡'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
           {activeRack ? (
             <RackElevationView
               rack={activeRack}
@@ -1069,10 +1224,10 @@ export function RacksPage({
               onSaveRackMeta={(rId, bef, aft) => void handleSaveRackMeta(rId, bef, aft)}
               onDeleteRack={(rId) => deleteRackMut.mutate(rId)}
               onOpenDevice={(did, initTab) => onOpenDevice(did, initTab)}
-              onQuickMountU={(uPos) => {
+              onQuickMountU={(uPos, face) => {
                 setDvRackId(activeRack.id)
                 setDvUPos(uPos)
-                setDvFace('front')
+                setDvFace(face === 'rear' ? 'rear' : 'front')
                 setDvProfileId(profData?.items[0]?.id || '')
                 setPanelMode('new_device')
               }}
@@ -1093,7 +1248,7 @@ export function RacksPage({
             code={activeRack.code}
             title={activeRack.name}
             subtitle={activeRoom?.name}
-            deepLinkPath={`/rooms/${encodeURIComponent(activeRoomId)}?rack=${encodeURIComponent(activeRack.id)}`}
+            deepLinkPath={`/rooms/${encodeURIComponent(activeRoomId)}?rack=${encodeURIComponent(activeRack.id)}&scan=1`}
             metaLines={[
               `高度 ${activeRack.u_height}U · 额定 ${(activeRack.rated_power_w / 1000).toFixed(1)} kW`,
               `已上架 ${activeRack.device_count ?? 0} 台设备`,
@@ -1149,7 +1304,7 @@ export function RacksPage({
           <RoomFloorplanEditor
             room={activeRoom}
             racks={racks}
-            sensors={sensors}
+            sensors={floorDevices}
             onClose={() => setFloorEditorOpen(false)}
             onSaved={async () => {
               setFormMsg('机房形状、面积与设备空间位置已保存')

@@ -37,6 +37,7 @@ export interface UrlState {
   windowDays: number
   kiosk: boolean
   playlistSec: number
+  scan: boolean
 }
 
 const VALID_WINDOWS = new Set([7, 30, 90, 180])
@@ -106,6 +107,9 @@ export function parseUrl(
   const rawPlaylist = Number(sp.get('playlist'))
   const playlistSec = Number.isFinite(rawPlaylist) && rawPlaylist >= 10 && rawPlaylist <= 300 ? Math.floor(rawPlaylist) : 0
 
+  const rawScan = sp.get('scan')
+  const scan = rawScan === '1' || rawScan === 'true'
+
   return {
     page,
     roomId,
@@ -121,6 +125,7 @@ export function parseUrl(
     windowDays,
     kiosk,
     playlistSec,
+    scan,
   }
 }
 
@@ -186,6 +191,7 @@ export function buildUrl(next: UrlState): string {
   if (next.windowDays !== 30) sp.set('days', String(next.windowDays))
   if (next.kiosk) sp.set('kiosk', '1')
   if (next.playlistSec > 0) sp.set('playlist', String(next.playlistSec))
+  if (next.scan) sp.set('scan', '1')
 
   const qs = sp.toString()
   return qs ? `${pathname}?${qs}` : pathname

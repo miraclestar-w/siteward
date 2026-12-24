@@ -592,10 +592,12 @@ export function App() {
                 roomId={state.roomId}
                 selectedRackId={state.rackId}
                 layer={state.layer}
+                scanMode={state.scan}
                 canEdit={canWrite}
-                onSelectRoom={(rid) => navigate({ page: 'room', roomId: rid, rackId: '' })}
+                onSelectRoom={(rid) => navigate({ page: 'room', roomId: rid, rackId: '', scan: false })}
                 onSelectRack={(rkId) => navigate({ rackId: rkId }, true)}
                 onSelectLayer={(layer) => navigate({ layer }, true)}
+                onDismissScan={() => navigate({ scan: false }, true)}
                 onOpenDevice={(did, tab) => {
                   setInspectorInitialTab(tab)
                   navigate({ deviceId: did, portId: '' })
@@ -641,6 +643,7 @@ export function App() {
               deviceId={state.deviceId}
               selectedPortId={state.portId}
               initialTab={inspectorInitialTab}
+              scanMode={state.scan}
               isDark={isDark}
               canEdit={canWrite}
               telemetryEnabled={telemetryEnabled}
@@ -651,7 +654,7 @@ export function App() {
               onSelectPort={(pid) => navigate({ portId: pid }, true)}
               onClose={() => {
                 setInspectorInitialTab(undefined)
-                navigate({ deviceId: '', portId: '' })
+                navigate({ deviceId: '', portId: '', scan: false })
               }}
               onLocateRoom={(rid, rkId) => navigate({ page: 'room', roomId: rid, rackId: rkId || '' })}
             />

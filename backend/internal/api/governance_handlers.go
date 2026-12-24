@@ -36,6 +36,10 @@ func (s *Server) registerGovernanceRoutes() {
 
 	s.mux.HandleFunc("GET /api/v1/governance/checklists", anyAuth(s.handleListChecklists))
 	s.mux.HandleFunc("POST /api/v1/governance/checklists", reviewAuth(s.handleCreateChecklist))
+	s.mux.HandleFunc("PATCH /api/v1/governance/checklists/{id}", reviewAuth(s.handleUpdateChecklist))
+	s.mux.HandleFunc("DELETE /api/v1/governance/checklists/{id}", reviewAuth(s.handleDeleteChecklist))
+	s.mux.HandleFunc("POST /api/v1/governance/checklists/{id}/clone", reviewAuth(s.handleCloneChecklist))
+	s.mux.HandleFunc("POST /api/v1/governance/checklists/{id}/archive", reviewAuth(s.handleArchiveChecklist))
 	s.mux.HandleFunc("POST /api/v1/governance/checklists/import-builtin", reviewAuth(s.handleImportBuiltinChecklists))
 	s.mux.HandleFunc("POST /api/v1/governance/checklists/{id}/approve", reviewAuth(s.handleApproveChecklist))
 

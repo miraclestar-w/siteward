@@ -6,6 +6,16 @@ import { DeviceTimelineTab } from './DeviceInspectorAuxTabs'
 
 const itemsFixture: DeviceTimelineEvent[] = [
   {
+    id: 'checkin-1',
+    kind: 'checkin',
+    severity: 'success',
+    title: '现场盘点打卡 · 正常在位',
+    detail: '扫码核验 U 位与铭牌一致',
+    actor: 'field-ops',
+    status: 'ok',
+    occurred_at: '2026-04-12T12:00:00Z',
+  },
+  {
     id: 'audit-1',
     kind: 'audit',
     severity: 'info',
@@ -42,6 +52,7 @@ describe('DeviceTimelineTab', () => {
     })
 
     expect(container.textContent).toContain('资产变更：update_device')
+    expect(container.textContent).toContain('现场盘点打卡 · 正常在位')
     expect(container.textContent).toContain('REC-202604-001')
 
     const rectFilterBtn = Array.from(container.querySelectorAll('button')).find((b) =>

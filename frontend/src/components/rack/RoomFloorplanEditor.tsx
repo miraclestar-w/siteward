@@ -519,10 +519,16 @@ export function RoomFloorplanEditor({ room, racks, sensors, onClose, onSaved }: 
                 )
               })}
 
-              {/* Sensors / Door Access / Cameras / AP */}
+              {/* Sensors / Door Access / Cameras / AP / Standalone Floor Equipment */}
               {sensors.map((s) => {
                 const pos = sensorPos[s.id] ?? { x: 340, y: 200 }
                 const isSel = selected?.kind === 'sensor' && selected.id === s.id
+                const isStandalone =
+                  s.category !== 'water_leak' &&
+                  s.category !== 'temp_humi' &&
+                  s.category !== 'access_control' &&
+                  s.category !== 'camera' &&
+                  s.category !== 'ap'
                 const shortLabel =
                   s.category === 'water_leak'
                     ? '漏水'
@@ -534,7 +540,19 @@ export function RoomFloorplanEditor({ room, racks, sensors, onClose, onSaved }: 
                           ? '监控'
                           : s.category === 'ap'
                             ? 'AP'
-                            : 'IoT'
+                            : s.category === 'ac'
+                              ? '精密空调'
+                              : s.category === 'ups'
+                                ? '落地UPS'
+                                : s.category === 'battery'
+                                  ? '电池柜'
+                                  : s.form_factor === 'tower'
+                                    ? '塔式机'
+                                    : s.form_factor === 'floor_cabinet'
+                                      ? '落地柜'
+                                      : '独立设备'
+                const boxW = isStandalone ? 66 : 48
+                const boxH = isStandalone ? 30 : 20
                 return (
                   <g
                     key={s.id}
@@ -543,18 +561,30 @@ export function RoomFloorplanEditor({ room, racks, sensors, onClose, onSaved }: 
                     style={{ cursor: 'move' }}
                   >
                     <rect
-                      x={pos.x - 24}
-                      y={pos.y - 10}
-                      width="48"
-                      height="20"
+                      x={pos.x - boxW / 2}
+                      y={pos.y - boxH / 2}
+                      width={boxW}
+                      height={boxH}
                       rx="3"
-                      fill={isSel ? '#312e81' : '#0f172a'}
-                      stroke={isSel ? '#faf8f9' : '#fbbf24'}
+                      fill={isSel ? '#312e81' : isStandalone ? '#0a1f18' : '#0f172a'}
+                      stroke={isSel ? '#faf8f9' : isStandalone ? '#10b981' : '#fbbf24'}
                       strokeWidth={isSel ? 2 : 1.2}
                     />
-                    <text x={pos.x} y={pos.y + 3} textAnchor="middle" fill="#fef08a" fontSize="8.5" fontFamily="ui-monospace,monospace">
+                    <text
+                      x={pos.x}
+                      y={isStandalone ? pos.y - 2 : pos.y + 3}
+                      textAnchor="middle"
+                      fill={isStandalone ? '#6ee7b7' : '#fef08a'}
+                      fontSize="8"
+                      fontFamily="ui-monospace,monospace"
+                    >
                       {shortLabel}
                     </text>
+                    {isStandalone && (
+                      <text x={pos.x} y={pos.y + 9} textAnchor="middle" fill="#cbd5e1" fontSize="7" fontFamily="ui-monospace,monospace">
+                        {s.name.length > 8 ? `${s.name.slice(0, 7)}…` : s.name}
+                      </text>
+                    )}
                   </g>
                 )
               })}

@@ -18,18 +18,183 @@ func (s *Server) handleListChecklists(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
+func normalizeAndValidateChecklist(tpl *domain.ChecklistTemplate) error {
+	tpl.Code = strings.TrimSpace(tpl.Code)
+	tpl.Name = strings.TrimSpace(tpl.Name)
+	tpl.Description = strings.TrimSpace(tpl.Description)
+	if tpl.Name == "" {
+		return fmt.Errorf("模板名称不能为空")
+	}
+	if tpl.Code == "" {
+		tpl.Code = fmt.Sprintf("CHK-%d", len(tpl.Items))
+	}
+	switch tpl.Category {
+	case "network", "power", "access", "cabling", "comprehensive":
+	case "":
+		tpl.Category = "comprehensive"
+	default:
+		return fmt.Errorf("不支持的模板分类: %s", tpl.Category)
+	}
+	if len(tpl.Items) == 0 {
+		return fmt.Errorf("验收标准模板至少需要 1 条检查项")
+	}
+	seenKeys := make(map[string]bool, len(tpl.Items))
+	for i := range tpl.Items {
+		it := &tpl.Items[i]
+		it.Title = strings.TrimSpace(it.Title)
+		it.Target = strings.TrimSpace(it.Target)
+		it.Method = strings.TrimSpace(it.Method)
+		it.PassCriteria = strings.TrimSpace(it.PassCriteria)
+		it.MetricUnit = strings.TrimSpace(it.MetricUnit)
+		if it.Title == "" {
+			return fmt.Errorf("第 %d 条检查项标题不能为空", i+1)
+		}
+		if strings.TrimSpace(it.Category) == "" {
+			it.Category = tpl.Category
+		}
+		key := strings.TrimSpace(it.Key)
+		if key == "" || seenKeys[key] {
+			key = fmt.Sprintf("%02d", i+1)
+			for seenKeys[key] {
+				key = fmt.Sprintf("%02d-%d", i+1, len(seenKeys)+1)
+			}
+		}
+		it.Key = key
+		seenKeys[key] = true
+	}
+	return nil
+}
+
 func (s *Server) handleCreateChecklist(w http.ResponseWriter, r *http.Request) {
 	var tpl domain.ChecklistTemplate
 	if err := json.NewDecoder(r.Body).Decode(&tpl); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
 		return
 	}
-	tpl.CreatedBy = ClaimsFromContext(r.Context()).Username
+	if err := normalizeAndValidateChecklist(&tpl); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	c := ClaimsFromContext(r.Context())
+	tpl.CreatedBy = c.Username
 	if err := s.pg.CreateChecklist(r.Context(), &tpl); err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") || strings.Contains(strings.ToLower(err.Error()), "duplicate") {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": fmt.Sprintf("模板编号 %s (v%d) 已存在，请更换编号或派生新版本", tpl.Code, tpl.Version)})
+			return
+		}
 		writeInternalError(w, "governance_workflow", err)
 		return
 	}
+	s.pg.RecordAudit(r.Context(), c.Username, "create_checklist", "checklist_template", tpl.ID, map[string]any{
+		"code": tpl.Code, "version": tpl.Version, "item_count": len(tpl.Items),
+	})
 	writeJSON(w, http.StatusCreated, tpl)
+}
+
+func (s *Server) handleUpdateChecklist(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var tpl domain.ChecklistTemplate
+	if err := json.NewDecoder(r.Body).Decode(&tpl); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	if err := normalizeAndValidateChecklist(&tpl); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	updated, err := s.pg.UpdateChecklistDraft(r.Context(), id, &tpl)
+	if err != nil {
+		msg := err.Error()
+		if strings.Contains(msg, "no rows") {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "checklist template not found"})
+			return
+		}
+		if strings.Contains(msg, "cannot be modified") || strings.Contains(strings.ToLower(msg), "unique") || strings.Contains(strings.ToLower(msg), "duplicate") {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": msg})
+			return
+		}
+		writeInternalError(w, "governance_workflow.update_checklist", err)
+		return
+	}
+	c := ClaimsFromContext(r.Context())
+	s.pg.RecordAudit(r.Context(), c.Username, "update_checklist", "checklist_template", updated.ID, map[string]any{
+		"code": updated.Code, "version": updated.Version, "item_count": len(updated.Items),
+	})
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleCloneChecklist(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req struct {
+		Mode string `json:"mode"` // "new_version" (default) or "copy"
+		Code string `json:"code"`
+		Name string `json:"name"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	c := ClaimsFromContext(r.Context())
+	cloned, err := s.pg.CloneChecklist(r.Context(), id, strings.TrimSpace(req.Mode), req.Code, req.Name, c.Username)
+	if err != nil {
+		msg := err.Error()
+		if strings.Contains(msg, "no rows") {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "source checklist template not found"})
+			return
+		}
+		if strings.Contains(strings.ToLower(msg), "unique") || strings.Contains(strings.ToLower(msg), "duplicate") {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "目标模板编号已存在，请更换编号"})
+			return
+		}
+		writeInternalError(w, "governance_workflow.clone_checklist", err)
+		return
+	}
+	s.pg.RecordAudit(r.Context(), c.Username, "clone_checklist", "checklist_template", cloned.ID, map[string]any{
+		"source_id": id, "mode": req.Mode, "code": cloned.Code, "version": cloned.Version,
+	})
+	writeJSON(w, http.StatusCreated, cloned)
+}
+
+func (s *Server) handleArchiveChecklist(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var req struct {
+		Archived bool `json:"archived"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		req.Archived = true
+	}
+	updated, err := s.pg.SetChecklistArchive(r.Context(), id, req.Archived)
+	if err != nil {
+		if strings.Contains(err.Error(), "no rows") {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "checklist template not found"})
+			return
+		}
+		writeInternalError(w, "governance_workflow.archive_checklist", err)
+		return
+	}
+	c := ClaimsFromContext(r.Context())
+	s.pg.RecordAudit(r.Context(), c.Username, "archive_checklist", "checklist_template", updated.ID, map[string]any{
+		"archived": req.Archived, "status": updated.Status,
+	})
+	s.autoSyncWikiAsync(c, "checklist_archived")
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleDeleteChecklist(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := s.pg.DeleteChecklistDraft(r.Context(), id); err != nil {
+		msg := err.Error()
+		if strings.Contains(msg, "no rows") {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "checklist template not found"})
+			return
+		}
+		if strings.Contains(msg, "only draft") || strings.Contains(msg, "referenced") {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": msg})
+			return
+		}
+		writeInternalError(w, "governance_workflow.delete_checklist", err)
+		return
+	}
+	c := ClaimsFromContext(r.Context())
+	s.pg.RecordAudit(r.Context(), c.Username, "delete_checklist", "checklist_template", id, nil)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted_id": id})
 }
 
 func (s *Server) handleApproveChecklist(w http.ResponseWriter, r *http.Request) {

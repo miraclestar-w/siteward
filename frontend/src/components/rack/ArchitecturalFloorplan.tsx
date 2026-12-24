@@ -88,6 +88,14 @@ export function ArchitecturalFloorplan({
   const accSensors = sensors.filter((s) => s.category === 'access_control')
   const camSensors = sensors.filter((s) => s.category === 'camera')
   const apSensors = sensors.filter((s) => s.category === 'ap')
+  const standaloneItems = sensors.filter(
+    (s) =>
+      s.category !== 'temp_humi' &&
+      s.category !== 'water_leak' &&
+      s.category !== 'access_control' &&
+      s.category !== 'camera' &&
+      s.category !== 'ap',
+  )
 
   const resolveSensorXY = (s: Device) => {
     const custom = (cfg.use_custom_coords && (s.room_pos_x > 0 || s.room_pos_y > 0)) || s.room_pos_x > 10 || s.room_pos_y > 10
@@ -361,6 +369,48 @@ export function ArchitecturalFloorplan({
               <text x={ax} y={ay + 2.8} textAnchor="middle" fill="#99f6e4" fontSize="7.5" fontWeight="700" fontFamily="ui-monospace,monospace">
                 AP{idx + 1}
               </text>
+            </g>
+          )
+        })}
+
+        {/* Standalone / Non-Rack Floor-Standing / Tower / Wall Equipment */}
+        {standaloneItems.slice(0, 16).map((d) => {
+          const { x: dx, y: dy } = resolveSensorXY(d)
+          const isCrit = d.status === 'critical'
+          const isWarn = d.status === 'warning'
+          const isCooling = d.category === 'ac'
+          const isPower = d.category === 'ups' || d.category === 'battery' || d.category === 'pdu'
+          const stroke = isCrit ? '#f43f5e' : isWarn ? '#f59e0b' : isCooling ? '#38bdf8' : isPower ? '#10b981' : '#a855f7'
+          const fill = isCrit ? '#3b0a14' : isCooling ? '#0b1826' : isPower ? '#0a1f18' : '#181126'
+          const badge = isCooling
+            ? '精密空调'
+            : d.category === 'ups'
+              ? '落地UPS'
+              : d.category === 'battery'
+                ? '电池柜'
+                : d.form_factor === 'tower'
+                  ? '塔式机'
+                  : d.form_factor === 'floor_cabinet'
+                    ? '落地柜'
+                    : d.form_factor === 'wall_ceiling'
+                      ? '壁挂'
+                      : '独立设备'
+          const shortName = d.name.length > 10 ? `${d.name.slice(0, 9)}…` : d.name
+          return (
+            <g key={d.id} onClick={() => onOpenDevice(d.id)} style={{ cursor: 'pointer' }}>
+              <title>{`${d.name} · ${badge}${d.rated_power_w ? ` (${d.rated_power_w}W)` : ''}`}</title>
+              <rect x={dx - 34} y={dy - 18} width="68" height="36" rx="3" fill={fill} stroke={stroke} strokeWidth={isCrit ? 2 : 1.3} />
+              <text x={dx} y={dy - 5} textAnchor="middle" fill={stroke} fontSize="7.5" fontWeight="700" fontFamily="ui-monospace,monospace">
+                {badge}
+              </text>
+              <text x={dx} y={dy + 7} textAnchor="middle" fill="#e2e8f0" fontSize="8" fontFamily="ui-monospace,monospace">
+                {shortName}
+              </text>
+              {d.rated_power_w ? (
+                <text x={dx} y={dy + 15} textAnchor="middle" fill="#94a3b8" fontSize="6.8" fontFamily="ui-monospace,monospace">
+                  {(d.rated_power_w / 1000).toFixed(1)}kW
+                </text>
+              ) : null}
             </g>
           )
         })}

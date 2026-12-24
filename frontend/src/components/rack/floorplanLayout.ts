@@ -230,13 +230,24 @@ export function computeDefaultSensorPositions(sensors: Device[]): Record<string,
     [180, 198],
     [600, 198],
   ]
+  const floorPins = [
+    [690, 96],
+    [690, 174],
+    [690, 252],
+    [690, 326],
+    [80, 96],
+    [80, 174],
+    [80, 252],
+    [80, 326],
+  ]
   let thI = 0
   let wlI = 0
   let accI = 0
   let camI = 0
   let apI = 0
+  let floorI = 0
   for (const s of sensors) {
-    let pt = [340, 200]
+    let pt: number[]
     if (s.category === 'temp_humi') {
       pt = thPins[thI % thPins.length]
       thI++
@@ -252,6 +263,9 @@ export function computeDefaultSensorPositions(sensors: Device[]): Record<string,
     } else if (s.category === 'ap') {
       pt = apPins[apI % apPins.length]
       apI++
+    } else {
+      pt = floorPins[floorI % floorPins.length]
+      floorI++
     }
     out[s.id] = { x: pt[0], y: pt[1] }
   }

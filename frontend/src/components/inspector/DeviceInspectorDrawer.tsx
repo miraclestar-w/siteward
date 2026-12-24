@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, ChevronLeft, ChevronRight, Copy, Layers, MapPin, Pencil, QrCode, X } from 'lucide-react'
-import { api } from '../../api/client'
+import { Check, CheckCircle2, ChevronLeft, ChevronRight, Copy, Layers, MapPin, Pencil, QrCode, X } from 'lucide-react'
+import { api, type CheckInCondition } from '../../api/client'
 import type { InterfaceItem, JSONMap } from '../../api/types'
 import { DynamicFaceplateSVG } from '../catalog/DynamicFaceplateSVG'
 import { DeviceCategoryIcon, categoryMeta, formFactorMeta } from '../rack/DeviceCategoryIcon'
@@ -15,6 +15,7 @@ interface Props {
   deviceId: string
   selectedPortId: string
   initialTab?: 'ports' | 'overview'
+  scanMode?: boolean
   isDark: boolean
   canEdit: boolean
   telemetryEnabled?: boolean
@@ -28,6 +29,7 @@ export function DeviceInspectorDrawer({
   deviceId,
   selectedPortId,
   initialTab,
+  scanMode = false,
   isDark,
   canEdit,
   telemetryEnabled = false,
@@ -46,6 +48,10 @@ export function DeviceInspectorDrawer({
   const [telStepSec, setTelStepSec] = useState<5 | 15 | 60>(60)
   const [stackUnifiedView, setStackUnifiedView] = useState(false)
   const [qrOpen, setQrOpen] = useState(false)
+  const [checkInOpen, setCheckInOpen] = useState(scanMode)
+  const [checkInCond, setCheckInCond] = useState<CheckInCondition>('ok')
+  const [checkInNote, setCheckInNote] = useState('')
+  const [checkInMsg, setCheckInMsg] = useState('')
 
   const { data, isLoading } = useQuery({
     queryKey: ['device-view', deviceId],
@@ -233,6 +239,27 @@ export function DeviceInspectorDrawer({
     },
   })
 
+  const checkInMut = useMutation({
+    mutationFn: () =>
+      api.deviceCheckIn(deviceId, {
+        condition: checkInCond,
+        note: checkInNote.trim(),
+        source: scanMode ? 'qr_scan' : 'manual',
+        verified_u: dev?.u_position,
+      }),
+    onSuccess: () => {
+      setCheckInMsg('现场盘点已记入生命周期轨迹 ✓')
+      setCheckInNote('')
+      void qc.invalidateQueries({ queryKey: ['device-timeline', deviceId] })
+      setTimeout(() => setCheckInMsg(''), 3500)
+    },
+    onError: (err: Error) => setCheckInMsg(`打卡失败：${err.message}`),
+  })
+
+  useEffect(() => {
+    if (scanMode) setCheckInOpen(true)
+  }, [scanMode, deviceId])
+
   if (!deviceId) return null
 
   const copyText = (key: string, text: string) => {
@@ -329,6 +356,17 @@ export function DeviceInspectorDrawer({
                   <span>编辑参数</span>
                 </button>
               )}
+              {dev && canEdit && (
+                <button
+                  type="button"
+                  onClick={() => setCheckInOpen((v) => !v)}
+                  className={checkInOpen ? 'sw-btn py-1 px-2.5 inline-flex items-center gap-1' : 'sw-btn-ghost py-1 px-2 inline-flex items-center gap-1'}
+                  title="扫码或现场核验后提交盘点打卡记录"
+                >
+                  <CheckCircle2 size={12} />
+                  <span>盘点打卡</span>
+                </button>
+              )}
               {dev && (
                 <button
                   type="button"
@@ -358,6 +396,58 @@ export function DeviceInspectorDrawer({
               </button>
             </div>
           </div>
+
+          {dev && checkInOpen && canEdit && (
+            <div className="dcim-subcard p-3 space-y-2.5 border border-emerald-500/40">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div className="flex items-center gap-2 font-semibold text-emerald-400">
+                  <CheckCircle2 size={13} />
+                  <span>{scanMode ? '二维码扫码定位 · 现场资产盘点打卡' : '现场资产盘点打卡'}</span>
+                </div>
+                {checkInMsg && <span className="font-mono text-emerald-400">{checkInMsg}</span>}
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px]">
+                {(
+                  [
+                    ['ok', '✓ 正常在位'],
+                    ['warning', '⚠ 状态异常'],
+                    ['mismatch', '⇄ U位/铭牌不符'],
+                    ['missing', '✕ 缺失失联'],
+                  ] as const
+                ).map(([val, lbl]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => setCheckInCond(val)}
+                    className="py-1.5 px-2 border text-center cursor-pointer font-medium"
+                    style={{
+                      borderColor: checkInCond === val ? 'var(--accent)' : 'var(--border)',
+                      background: checkInCond === val ? 'var(--accent-soft)' : 'var(--bg)',
+                      color: checkInCond === val ? 'var(--accent)' : 'var(--text-2)',
+                    }}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  value={checkInNote}
+                  onChange={(e) => setCheckInNote(e.target.value)}
+                  placeholder="可选备注：如指示灯绿常亮、理线已核验、标签略有翘边..."
+                  className="sw-input text-xs flex-1"
+                />
+                <button
+                  type="button"
+                  disabled={checkInMut.isPending}
+                  onClick={() => checkInMut.mutate()}
+                  className="sw-btn text-xs px-3.5 shrink-0"
+                >
+                  {checkInMut.isPending ? '提交中...' : '提交现场打卡'}
+                </button>
+              </div>
+            </div>
+          )}
 
           {dev && (
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
@@ -591,7 +681,7 @@ export function DeviceInspectorDrawer({
           code={dev.asset_tag || dev.name}
           title={dev.name}
           subtitle={`${dev.vendor} · ${dev.model}`}
-          deepLinkPath={`/rooms/${encodeURIComponent(dev.room_id)}?rack=${encodeURIComponent(dev.rack_id || '')}&device=${encodeURIComponent(dev.id)}`}
+          deepLinkPath={`/rooms/${encodeURIComponent(dev.room_id)}?rack=${encodeURIComponent(dev.rack_id || '')}&device=${encodeURIComponent(dev.id)}&scan=1`}
           metaLines={[
             currentRack ? `${currentRack.code} · ${uLabel}` : uLabel,
             dev.mgmt_ip ? `IP: ${dev.mgmt_ip}` : '无管理 IP',

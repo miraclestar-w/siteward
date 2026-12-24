@@ -310,9 +310,11 @@ export interface CapacityRecommendResponse {
   recommendations: RackPlacementRecommendation[]
 }
 
+export type CheckInCondition = 'ok' | 'warning' | 'mismatch' | 'missing'
+
 export interface DeviceTimelineEvent {
   id: string
-  kind: 'audit' | 'rectification' | 'incident' | 'config' | 'event'
+  kind: 'audit' | 'checkin' | 'rectification' | 'incident' | 'config' | 'event'
   severity: 'info' | 'warning' | 'critical' | 'success'
   title: string
   detail?: string
@@ -321,6 +323,45 @@ export interface DeviceTimelineEvent {
   status?: string
   occurred_at: string
   meta?: Record<string, unknown>
+}
+
+export interface RackCheckInRecord {
+  id: string
+  rack_id: string
+  actor: string
+  condition: CheckInCondition
+  note?: string
+  source?: string
+  occurred_at: string
+}
+
+export interface LinkTraceHop {
+  hop: number
+  device_id: string
+  device_name: string
+  device_category: string
+  room_id: string
+  rack_code?: string
+  interface_id: string
+  interface_name: string
+  port_category: string
+  speed_mbps: number
+  oper_status: string
+  peer_label?: string
+  cable_type?: string
+  cable_color?: string
+  is_passive: boolean
+  step_kind: 'origin' | 'cable' | 'passive_pass_through' | 'terminal'
+}
+
+export interface LinkTraceResult {
+  origin_interface_id: string
+  complete: boolean
+  loop_detected: boolean
+  passive_hops: number
+  total_hops: number
+  summary: string
+  hops: LinkTraceHop[]
 }
 
 let unauthorizedHandler: ((path: string) => void) | null = null
@@ -590,6 +631,25 @@ export const api = {
   checklists: () => request<{ items: ChecklistTemplate[] }>('/api/v1/governance/checklists'),
   createChecklist: (body: Partial<ChecklistTemplate>) =>
     request<ChecklistTemplate>('/api/v1/governance/checklists', { method: 'POST', body: JSON.stringify(body) }),
+  updateChecklist: (id: string, body: Partial<ChecklistTemplate>) =>
+    request<ChecklistTemplate>(`/api/v1/governance/checklists/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  cloneChecklist: (id: string, body?: { mode?: 'new_version' | 'copy'; code?: string; name?: string }) =>
+    request<ChecklistTemplate>(`/api/v1/governance/checklists/${encodeURIComponent(id)}/clone`, {
+      method: 'POST',
+      body: JSON.stringify(body ?? { mode: 'new_version' }),
+    }),
+  archiveChecklist: (id: string, archived: boolean) =>
+    request<ChecklistTemplate>(`/api/v1/governance/checklists/${encodeURIComponent(id)}/archive`, {
+      method: 'POST',
+      body: JSON.stringify({ archived }),
+    }),
+  deleteChecklist: (id: string) =>
+    request<{ ok: boolean; deleted_id: string }>(`/api/v1/governance/checklists/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
   approveChecklist: (id: string) =>
     request<{ status: string }>(`/api/v1/governance/checklists/${encodeURIComponent(id)}/approve`, { method: 'POST' }),
   importBuiltinChecklists: () =>
@@ -965,6 +1025,25 @@ export const api = {
     request<{ device_id: string; total: number; items: DeviceTimelineEvent[] }>(
       `/api/v1/devices/${encodeURIComponent(deviceId)}/timeline?limit=${limit}`,
     ),
+  deviceCheckIn: (
+    deviceId: string,
+    payload: { condition: CheckInCondition; note?: string; source?: string; verified_u?: number },
+  ) =>
+    request<DeviceTimelineEvent>(`/api/v1/devices/${encodeURIComponent(deviceId)}/check-in`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  rackCheckIns: (rackId: string, limit = 10) =>
+    request<{ rack_id: string; total: number; items: RackCheckInRecord[] }>(
+      `/api/v1/racks/${encodeURIComponent(rackId)}/check-ins?limit=${limit}`,
+    ),
+  rackCheckIn: (rackId: string, payload: { condition: CheckInCondition; note?: string; source?: string }) =>
+    request<RackCheckInRecord>(`/api/v1/racks/${encodeURIComponent(rackId)}/check-in`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  interfaceTrace: (interfaceId: string, maxHops = 12) =>
+    request<LinkTraceResult>(`/api/v1/interfaces/${encodeURIComponent(interfaceId)}/trace?max_hops=${maxHops}`),
 }
 
 export function formatBps(bps?: number): string {

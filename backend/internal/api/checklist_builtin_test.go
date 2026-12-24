@@ -3,6 +3,7 @@ package api
 import (
 	"testing"
 
+	"dcim/internal/domain"
 	"dcim/internal/store"
 )
 
@@ -56,5 +57,41 @@ func TestBuiltinChecklistTemplatesStructure(t *testing.T) {
 		if !seenCategories[reqCat] {
 			t.Fatalf("missing required starter category %q", reqCat)
 		}
+	}
+}
+
+func TestNormalizeAndValidateChecklist(t *testing.T) {
+	tpl := &domain.ChecklistTemplate{
+		Code:     "  STD-CUSTOM-01  ",
+		Name:     " 机房季度专项检查 ",
+		Category: "power",
+		Items: []domain.ChecklistItemSpec{
+			{Key: "", Title: "UPS 负载检查", Target: "UPS", Method: "面板核对", PassCriteria: "<70%", RequirePhoto: true},
+			{Key: "01", Title: "蓄电池巡检", Target: "电池组", Method: "内阻仪", PassCriteria: "无鼓包", RequirePhoto: true},
+		},
+	}
+	if err := normalizeAndValidateChecklist(tpl); err != nil {
+		t.Fatalf("expected valid checklist, got %v", err)
+	}
+	if tpl.Code != "STD-CUSTOM-01" || tpl.Name != "机房季度专项检查" {
+		t.Fatalf("expected trimmed metadata, got %+v", tpl)
+	}
+	if tpl.Items[0].Key == tpl.Items[1].Key || tpl.Items[0].Key == "" || tpl.Items[1].Key == "" {
+		t.Fatalf("expected deduplicated non-empty keys, got %+v", tpl.Items)
+	}
+
+	emptyItems := &domain.ChecklistTemplate{Code: "X", Name: "空条目", Category: "network"}
+	if err := normalizeAndValidateChecklist(emptyItems); err == nil {
+		t.Fatalf("expected error for empty items")
+	}
+
+	badCat := &domain.ChecklistTemplate{
+		Code:     "X",
+		Name:     "非法分类",
+		Category: "unknown_cat",
+		Items:    []domain.ChecklistItemSpec{{Title: "检查项"}},
+	}
+	if err := normalizeAndValidateChecklist(badCat); err == nil {
+		t.Fatalf("expected error for invalid category")
 	}
 }

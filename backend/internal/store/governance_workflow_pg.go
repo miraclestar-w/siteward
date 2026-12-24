@@ -36,12 +36,144 @@ func (s *PGStore) ListChecklists(ctx context.Context) ([]domain.ChecklistTemplat
 	return out, rows.Err()
 }
 
+func (s *PGStore) GetChecklist(ctx context.Context, id string) (*domain.ChecklistTemplate, error) {
+	var t domain.ChecklistTemplate
+	var raw []byte
+	err := s.Pool.QueryRow(ctx, `
+		SELECT id, code, name, category, version, status, description, items, created_by, approved_by, approved_at, created_at
+		FROM checklist_templates WHERE id = $1`, id).Scan(
+		&t.ID, &t.Code, &t.Name, &t.Category, &t.Version, &t.Status, &t.Description,
+		&raw, &t.CreatedBy, &t.ApprovedBy, &t.ApprovedAt, &t.CreatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	_ = json.Unmarshal(raw, &t.Items)
+	return &t, nil
+}
+
 func (s *PGStore) CreateChecklist(ctx context.Context, t *domain.ChecklistTemplate) error {
 	raw, _ := json.Marshal(t.Items)
+	t.Status = "draft"
+	if t.Version <= 0 {
+		t.Version = 1
+	}
 	return s.Pool.QueryRow(ctx, `
 		INSERT INTO checklist_templates (code, name, category, version, status, description, items, created_by)
-		VALUES ($1,$2,$3,COALESCE(NULLIF($4,0),1),'draft',$5,$6,$7) RETURNING id, created_at`,
+		VALUES ($1,$2,$3,$4,'draft',$5,$6,$7) RETURNING id, created_at`,
 		t.Code, t.Name, t.Category, t.Version, t.Description, raw, t.CreatedBy).Scan(&t.ID, &t.CreatedAt)
+}
+
+func (s *PGStore) UpdateChecklistDraft(ctx context.Context, id string, t *domain.ChecklistTemplate) (*domain.ChecklistTemplate, error) {
+	existing, err := s.GetChecklist(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if existing.Status != "draft" {
+		return nil, fmt.Errorf("checklist %s is %s and cannot be modified in place; clone a new version instead", existing.Code, existing.Status)
+	}
+	raw, _ := json.Marshal(t.Items)
+	code := strings.TrimSpace(t.Code)
+	if code == "" {
+		code = existing.Code
+	}
+	cat := strings.TrimSpace(t.Category)
+	if cat == "" {
+		cat = existing.Category
+	}
+	var out domain.ChecklistTemplate
+	var outRaw []byte
+	err = s.Pool.QueryRow(ctx, `
+		UPDATE checklist_templates
+		SET code = $2, name = $3, category = $4, description = $5, items = $6
+		WHERE id = $1 AND status = 'draft'
+		RETURNING id, code, name, category, version, status, description, items, created_by, approved_by, approved_at, created_at`,
+		id, code, strings.TrimSpace(t.Name), cat, strings.TrimSpace(t.Description), raw,
+	).Scan(
+		&out.ID, &out.Code, &out.Name, &out.Category, &out.Version, &out.Status, &out.Description,
+		&outRaw, &out.CreatedBy, &out.ApprovedBy, &out.ApprovedAt, &out.CreatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	_ = json.Unmarshal(outRaw, &out.Items)
+	return &out, nil
+}
+
+func (s *PGStore) CloneChecklist(ctx context.Context, sourceID, mode, newCode, newName, createdBy string) (*domain.ChecklistTemplate, error) {
+	src, err := s.GetChecklist(ctx, sourceID)
+	if err != nil {
+		return nil, err
+	}
+	targetCode := strings.TrimSpace(newCode)
+	targetVersion := 1
+	targetName := strings.TrimSpace(newName)
+	if mode == "copy" {
+		if targetCode == "" {
+			targetCode = fmt.Sprintf("%s-COPY-%d", src.Code, time.Now().Unix()%10000)
+		}
+		if targetName == "" {
+			targetName = src.Name + "（副本）"
+		}
+	} else {
+		// Default: new_version under the same template code with MAX(version) + 1
+		targetCode = src.Code
+		if err := s.Pool.QueryRow(ctx, `SELECT COALESCE(MAX(version), 0) + 1 FROM checklist_templates WHERE code = $1`, targetCode).Scan(&targetVersion); err != nil {
+			return nil, err
+		}
+		if targetName == "" {
+			targetName = src.Name
+		}
+	}
+	clone := &domain.ChecklistTemplate{
+		Code:        targetCode,
+		Name:        targetName,
+		Category:    src.Category,
+		Version:     targetVersion,
+		Status:      "draft",
+		Description: src.Description,
+		Items:       src.Items,
+		CreatedBy:   createdBy,
+	}
+	if err := s.CreateChecklist(ctx, clone); err != nil {
+		return nil, err
+	}
+	return clone, nil
+}
+
+func (s *PGStore) SetChecklistArchive(ctx context.Context, id string, archived bool) (*domain.ChecklistTemplate, error) {
+	existing, err := s.GetChecklist(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	nextStatus := "archived"
+	if !archived {
+		if existing.ApprovedBy != nil && *existing.ApprovedBy != "" {
+			nextStatus = "approved"
+		} else {
+			nextStatus = "draft"
+		}
+	}
+	if _, err := s.Pool.Exec(ctx, `UPDATE checklist_templates SET status = $2 WHERE id = $1`, id, nextStatus); err != nil {
+		return nil, err
+	}
+	return s.GetChecklist(ctx, id)
+}
+
+func (s *PGStore) DeleteChecklistDraft(ctx context.Context, id string) error {
+	existing, err := s.GetChecklist(ctx, id)
+	if err != nil {
+		return err
+	}
+	if existing.Status != "draft" {
+		return fmt.Errorf("only draft checklists can be deleted; archive approved templates instead")
+	}
+	var refs int
+	if err := s.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM inspections WHERE template_id = $1`, id).Scan(&refs); err == nil && refs > 0 {
+		return fmt.Errorf("checklist is referenced by %d inspection(s) and cannot be deleted", refs)
+	}
+	_, err = s.Pool.Exec(ctx, `DELETE FROM checklist_templates WHERE id = $1 AND status = 'draft'`, id)
+	return err
 }
 
 func (s *PGStore) ApproveChecklist(ctx context.Context, id, approver string) error {

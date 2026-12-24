@@ -11,6 +11,7 @@ describe('router parseUrl / buildUrl', () => {
     expect(root.windowDays).toBe(30)
     expect(root.kiosk).toBe(false)
     expect(root.playlistSec).toBe(0)
+    expect(root.scan).toBe(false)
 
     expect(parseUrl('/unknown/path', '').page).toBe('governance')
   })
@@ -30,10 +31,10 @@ describe('router parseUrl / buildUrl', () => {
     expect(buildUrl(st)).toBe('/snapshot/tok_abc123')
   })
 
-  it('parses room route with rack, device, port, layer, range, and Grafana variables', () => {
+  it('parses room route with rack, device, port, scan, layer, range, and Grafana variables', () => {
     const st = parseUrl(
       '/rooms/room-bj-01',
-      '?rack=rk-1&device=dev-9&port=ge-0-1&layer=power&range=120&city=%E4%B8%8A%E6%B5%B7&risk=priority&days=90&kiosk=1&playlist=30',
+      '?rack=rk-1&device=dev-9&port=ge-0-1&layer=power&range=120&city=%E4%B8%8A%E6%B5%B7&risk=priority&days=90&kiosk=1&playlist=30&scan=1',
     )
     expect(st).toEqual<UrlState>({
       page: 'room',
@@ -50,11 +51,12 @@ describe('router parseUrl / buildUrl', () => {
       windowDays: 90,
       kiosk: true,
       playlistSec: 30,
+      scan: true,
     })
 
     const built = buildUrl(st)
     expect(built).toBe(
-      '/rooms/room-bj-01?rack=rk-1&device=dev-9&port=ge-0-1&layer=power&range=120&city=%E4%B8%8A%E6%B5%B7&risk=priority&days=90&kiosk=1&playlist=30',
+      '/rooms/room-bj-01?rack=rk-1&device=dev-9&port=ge-0-1&layer=power&range=120&city=%E4%B8%8A%E6%B5%B7&risk=priority&days=90&kiosk=1&playlist=30&scan=1',
     )
   })
 

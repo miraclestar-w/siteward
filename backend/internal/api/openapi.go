@@ -9,8 +9,8 @@ func (s *Server) buildOpenAPISpec() map[string]any {
 		"openapi": "3.1.0",
 		"info": map[string]any{
 			"title":       "SiteWard DCIM & Multi-Site Governance API",
-			"version":     "1.0.1",
-			"description": "Lightweight workplace & computer-room governance API: asset/rack ledger, Device Model Hub, mobile offline inspection, four-eyes rectification, incident review, monthly PDF reports, read-only snapshots, SSO, encrypted backups, and audit logs.",
+			"version":     "1.1.0",
+			"description": "Lightweight workplace & computer-room governance API: asset/rack ledger, dual-face rack & floorplan layout, multi-hop ODF link tracing, QR field check-in, Device Model Hub, checklist versioning, mobile offline inspection, four-eyes rectification, incident review, monthly PDF reports, read-only snapshots, SSO, encrypted backups, and audit logs.",
 		},
 		"servers": []map[string]any{
 			{"url": "/", "description": "Current SiteWard instance"},
@@ -140,6 +140,23 @@ func (s *Server) buildOpenAPISpec() map[string]any {
 			"/api/v1/governance/overview": map[string]any{
 				"get": map[string]any{"tags": []string{"Governance"}, "summary": "Executive governance dashboard KPIs, SLA health, and backup freshness", "responses": map[string]any{"200": map[string]any{"description": "Governance overview"}}},
 			},
+			"/api/v1/governance/checklists": map[string]any{
+				"get":  map[string]any{"tags": []string{"Governance"}, "summary": "List checklist templates (filter by category, status)", "responses": map[string]any{"200": map[string]any{"description": "Checklist template list"}}},
+				"post": map[string]any{"tags": []string{"Governance"}, "summary": "Create multi-item draft checklist template", "responses": map[string]any{"201": map[string]any{"description": "Created draft template"}}},
+			},
+			"/api/v1/governance/checklists/{id}": map[string]any{
+				"patch":  map[string]any{"tags": []string{"Governance"}, "summary": "Edit draft checklist template metadata and items", "responses": map[string]any{"200": map[string]any{"description": "Updated draft template"}}},
+				"delete": map[string]any{"tags": []string{"Governance"}, "summary": "Delete unreferenced draft checklist template", "responses": map[string]any{"200": map[string]any{"description": "Deleted"}}},
+			},
+			"/api/v1/governance/checklists/{id}/approve": map[string]any{
+				"post": map[string]any{"tags": []string{"Governance"}, "summary": "Approve draft checklist template for field inspections", "responses": map[string]any{"200": map[string]any{"description": "Approved"}}},
+			},
+			"/api/v1/governance/checklists/{id}/clone": map[string]any{
+				"post": map[string]any{"tags": []string{"Governance"}, "summary": "Derive v+1 draft (mode=new_version) or copy template (mode=copy)", "responses": map[string]any{"201": map[string]any{"description": "Cloned draft template"}}},
+			},
+			"/api/v1/governance/checklists/{id}/archive": map[string]any{
+				"post": map[string]any{"tags": []string{"Governance"}, "summary": "Archive or restore a checklist template", "responses": map[string]any{"200": map[string]any{"description": "Updated archive status"}}},
+			},
 			"/api/v1/governance/checklists/import-builtin": map[string]any{
 				"post": map[string]any{"tags": []string{"Governance"}, "summary": "Idempotently import the 4 built-in approved starter checklist templates (network, power, access, cabling)", "responses": map[string]any{"200": map[string]any{"description": "Import summary with inserted/skipped counts"}}},
 			},
@@ -160,7 +177,19 @@ func (s *Server) buildOpenAPISpec() map[string]any {
 				"get": map[string]any{"tags": []string{"Capacity"}, "summary": "Smart rack placement recommendation by U height, power budget, mount face, and depth", "responses": map[string]any{"200": map[string]any{"description": "Ranked placement recommendations"}}},
 			},
 			"/api/v1/devices/{id}/timeline": map[string]any{
-				"get": map[string]any{"tags": []string{"Devices"}, "summary": "Unified device lifecycle timeline (audits, rectifications, incidents, config snapshots, and events)", "responses": map[string]any{"200": map[string]any{"description": "Lifecycle timeline events"}}},
+				"get": map[string]any{"tags": []string{"Devices"}, "summary": "Unified device lifecycle timeline (audits, field check-ins, rectifications, incidents, config snapshots, and events)", "responses": map[string]any{"200": map[string]any{"description": "Lifecycle timeline events"}}},
+			},
+			"/api/v1/devices/{id}/check-in": map[string]any{
+				"post": map[string]any{"tags": []string{"Devices"}, "summary": "Record QR-scan or on-site physical inventory check-in for a device", "responses": map[string]any{"201": map[string]any{"description": "Recorded check-in event"}}},
+			},
+			"/api/v1/racks/{id}/check-in": map[string]any{
+				"post": map[string]any{"tags": []string{"Assets"}, "summary": "Record QR-scan or on-site physical inventory check-in for a rack", "responses": map[string]any{"201": map[string]any{"description": "Recorded rack check-in"}}},
+			},
+			"/api/v1/racks/{id}/check-ins": map[string]any{
+				"get": map[string]any{"tags": []string{"Assets"}, "summary": "List recent field check-in history for a rack", "responses": map[string]any{"200": map[string]any{"description": "Rack check-in list"}}},
+			},
+			"/api/v1/interfaces/{id}/trace": map[string]any{
+				"get": map[string]any{"tags": []string{"Assets"}, "summary": "Trace multi-hop end-to-end physical connectivity through passive ODF and patch panels", "responses": map[string]any{"200": map[string]any{"description": "Ordered link trace hops"}}},
 			},
 			"/api/v1/governance/rectifications": map[string]any{
 				"get":  map[string]any{"tags": []string{"Rectifications"}, "summary": "List rectification tickets (site & vendor scoped)", "responses": map[string]any{"200": map[string]any{"description": "Rectification list"}}},

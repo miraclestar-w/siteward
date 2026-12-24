@@ -5,6 +5,23 @@ All notable changes to **SiteWard** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-24
+
+### Added
+- **Checklist Template Multi-Item Editor & Versioning**:
+  - Full draft-to-version lifecycle APIs: `PATCH /api/v1/governance/checklists/{id}` (edit draft metadata & items), `DELETE /api/v1/governance/checklists/{id}` (delete unreferenced draft), `POST /api/v1/governance/checklists/{id}/clone` (`mode=new_version` derives `v+1` draft or `mode=copy` clones as new template), and `POST /api/v1/governance/checklists/{id}/archive` (archive/restore).
+  - Visual `ChecklistEditorModal` with drag/reorder, item duplication, metric-unit & photo-evidence flags, category/status filters, and JSON export on `ChecklistsPage`.
+- **QR Code Deep-Link Navigation & On-Site Inventory Check-In**:
+  - Added `?scan=1` QR deep-link support in router (`frontend/src/app/router.ts`), asset QR labels, `DeviceInspectorDrawer`, and `RacksPage` (supports rack lookup by UUID or code and auto-expands the check-in bar on scan).
+  - Added `POST /api/v1/devices/{id}/check-in`, `POST /api/v1/racks/{id}/check-in`, and `GET /api/v1/racks/{id}/check-ins` persisted via `audit_logs` so field inventory check-ins (`ok` / `warning` / `mismatch` / `missing`) appear seamlessly in the device lifecycle timeline (`现场盘点` filter) and compliance audit exports.
+- **Dual-Sided Rack View, 2D Floorplan Standalone Placement & Multi-Hop Link Tracing**:
+  - Upgraded `RackElevationView` with **Front / Rear / Dual** view switcher, depth-aware back-to-back placement (half-depth front + rear devices share U slots independently while full-depth equipment renders pass-through indicators on the opposite face), face-aware drag-and-drop & quick mount, and one-click front/rear face flip.
+  - Upgraded `ArchitecturalFloorplan` and `RoomFloorplanEditor` to display and drag-position non-rack / floor-standing equipment (CRAC precision cooling, floor UPS, battery cabinets, tower servers, wall/ceiling gear) alongside racks and sensors.
+  - Added `GET /api/v1/interfaces/{id}/trace` and end-to-end visual trace chains in `DevicePortsTab` that automatically traverse passive ODF / patch-panel / fiber-tray pass-through ports with cycle detection.
+- **OpenAPI & E2E Smoke Coverage**:
+  - Updated `/api/v1/openapi.json` to `1.1.0` covering checklist versioning, field check-in, and interface link tracing APIs.
+  - Fixed Device Model Hub smoke payload fields and expanded `scripts/e2e_smoke.mjs` with end-to-end tests for checklist versioning, rack/device QR check-ins, and multi-hop interface tracing.
+
 ## [1.0.1] - 2026-12-24
 
 ### Added

@@ -188,7 +188,7 @@ func (s *Server) routes() {
 	s.registerSearchRoutes(anyAuth)
 	s.registerCapacityRoutes(anyAuth)
 	s.registerEvidenceBundleRoutes(anyAuth)
-	s.registerDeviceTimelineRoutes(anyAuth)
+	s.registerDeviceTimelineRoutes(anyAuth, opAuth)
 	s.registerDiagnosticsRoutes(adminAuth)
 	s.registerAssetAndSettingsRoutes()
 	s.registerIngestAndScaleRoutes()
@@ -220,6 +220,7 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("PATCH /api/v1/interfaces/{id}", opAuth(s.handleUpdateInterface))
 	s.mux.HandleFunc("GET /api/v1/interfaces/{id}/telemetry", anyAuth(s.handleInterfaceTelemetry))
+	s.mux.HandleFunc("GET /api/v1/interfaces/{id}/trace", anyAuth(s.handleInterfaceTrace))
 
 	s.mux.HandleFunc("GET /api/v1/events", anyAuth(s.handleEvents))
 	s.mux.HandleFunc("POST /api/v1/events/{id}/ack", opAuth(s.handleAckEvent))

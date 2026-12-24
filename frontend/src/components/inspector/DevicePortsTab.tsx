@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { ArrowRight, Layers, Network, RefreshCw } from 'lucide-react'
-import { formatBps } from '../../api/client'
+import { useQuery } from '@tanstack/react-query'
+import { ArrowRight, GitBranch, Layers, Network, RefreshCw } from 'lucide-react'
+import { api, formatBps } from '../../api/client'
 import type { Device, EventItem, InterfaceItem, ProfilePortSyncResult, TelemetrySeries } from '../../api/types'
 import { DeviceCategoryIcon } from '../rack/DeviceCategoryIcon'
 import { EChartsAreaChart } from '../telemetry/EChartsAreaChart'
@@ -73,6 +74,13 @@ export function DevicePortsTab({
   const [ifAdmin, setIfAdmin] = useState<'up' | 'down'>('up')
   const [syncingPorts, setSyncingPorts] = useState(false)
   const [syncNotice, setSyncNotice] = useState('')
+  const [traceOpen, setTraceOpen] = useState(false)
+
+  const { data: traceData, isFetching: traceFetching, refetch: refetchTrace } = useQuery({
+    queryKey: ['interface-trace', activeIf?.id],
+    queryFn: () => api.interfaceTrace(activeIf!.id),
+    enabled: Boolean(activeIf?.id && traceOpen),
+  })
 
   const handleSyncPorts = async () => {
     if (!onSyncMissingPorts) return
@@ -639,6 +647,69 @@ export function DevicePortsTab({
                   </div>
                 </div>
               )}
+
+              {/* End-to-End Multi-Hop Path Trace (ODF / Patch Panel Pass-Through) */}
+              <div className="dcim-subcard p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-semibold inline-flex items-center gap-1.5">
+                    <GitBranch size={12} className="text-emerald-400" />
+                    <span>端到端多跳追踪 (ODF / 配线架穿透)</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!traceOpen) {
+                        setTraceOpen(true)
+                      } else {
+                        void refetchTrace()
+                      }
+                    }}
+                    className="sw-btn-ghost py-0.5 px-2 text-[11px] font-mono"
+                  >
+                    {traceFetching ? '追踪中...' : traceOpen ? '刷新链路' : '追踪全链路'}
+                  </button>
+                </div>
+
+                {traceOpen && traceData && (
+                  <div className="space-y-2 text-[11px]">
+                    <div className="font-mono" style={{ color: 'var(--text-3)' }}>
+                      {traceData.summary}
+                      {traceData.loop_detected ? ' · 检测到环路已中止' : ''}
+                    </div>
+                    <div className="space-y-1.5">
+                      {traceData.hops.map((hop, idx) => (
+                        <div key={`${hop.interface_id}-${idx}`} className="flex items-center gap-2">
+                          <span className="w-5 text-center font-mono text-[10px] px-1 py-0.5 border border-slate-700 text-slate-400 shrink-0">
+                            {hop.hop}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => onSelectDevice?.(hop.device_id, hop.interface_id)}
+                            className={`flex-1 min-w-0 px-2 py-1 border text-left flex items-center justify-between gap-2 cursor-pointer transition ${
+                              hop.is_passive
+                                ? 'border-amber-500/40 bg-amber-500/10 hover:border-amber-400'
+                                : 'border-slate-700/80 bg-slate-900/40 hover:border-sky-400'
+                            }`}
+                          >
+                            <div className="min-w-0 truncate">
+                              <span className="font-semibold">{hop.device_name}</span>
+                              <span className="font-mono text-sky-400 ml-1.5">{hop.interface_name}</span>
+                              {hop.rack_code && (
+                                <span className="font-mono text-[10px] ml-1.5" style={{ color: 'var(--text-3)' }}>
+                                  [{hop.rack_code}]
+                                </span>
+                              )}
+                            </div>
+                            <span className="font-mono text-[10px] shrink-0" style={{ color: hop.is_passive ? '#fbbf24' : 'var(--text-3)' }}>
+                              {hop.is_passive ? '无源跳接' : hop.step_kind === 'origin' ? '起点' : '终点'}
+                            </span>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
 
             {activeIf.peer_device_id && onSelectDevice && (

@@ -346,6 +346,27 @@ func (s *Server) handleUpdateInterface(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
 }
 
+func (s *Server) handleInterfaceTrace(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	ifID := r.PathValue("id")
+	ifc, err := s.pg.GetInterfaceByID(ctx, ifID)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "interface not found"})
+		return
+	}
+	if roomID, rErr := s.pg.GetDeviceRoomID(ctx, ifc.DeviceID); rErr != nil || !s.canAccessRoom(ctx, ClaimsFromContext(ctx), roomID) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权查看该机房链路追踪"})
+		return
+	}
+	maxHops, _ := strconv.Atoi(r.URL.Query().Get("max_hops"))
+	res, err := s.pg.TraceInterfacePath(ctx, ifID, maxHops)
+	if err != nil {
+		writeInternalError(w, "interface.trace", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 func (s *Server) handleInterfaceTelemetry(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	ifID := r.PathValue("id")

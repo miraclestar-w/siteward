@@ -8,10 +8,10 @@ import (
 	"time"
 )
 
-// DeviceTimelineEvent unifies lifecycle audit, rectification, incident, config snapshot and alert records for one device.
+// DeviceTimelineEvent unifies lifecycle audit, check-in, rectification, incident, config snapshot and alert records for one device.
 type DeviceTimelineEvent struct {
 	ID         string         `json:"id"`
-	Kind       string         `json:"kind"`     // audit | rectification | incident | config | event
+	Kind       string         `json:"kind"`     // audit | checkin | rectification | incident | config | event
 	Severity   string         `json:"severity"` // info | warning | critical | success
 	Title      string         `json:"title"`
 	Detail     string         `json:"detail,omitempty"`
@@ -20,6 +20,32 @@ type DeviceTimelineEvent struct {
 	Status     string         `json:"status,omitempty"`
 	OccurredAt time.Time      `json:"occurred_at"`
 	Meta       map[string]any `json:"meta,omitempty"`
+}
+
+// RackCheckInRecord captures a field QR scan / physical verification check-in on a rack.
+type RackCheckInRecord struct {
+	ID         string    `json:"id"`
+	RackID     string    `json:"rack_id"`
+	Actor      string    `json:"actor"`
+	Condition  string    `json:"condition"` // ok | warning | mismatch | missing
+	Note       string    `json:"note,omitempty"`
+	Source     string    `json:"source,omitempty"`
+	OccurredAt time.Time `json:"occurred_at"`
+}
+
+func checkInConditionMeta(cond string) (label, severity string) {
+	switch cond {
+	case "ok":
+		return "正常在位", "success"
+	case "warning":
+		return "现场状态异常", "warning"
+	case "mismatch":
+		return "U位/铭牌不符", "warning"
+	case "missing":
+		return "缺失或失联", "critical"
+	default:
+		return "已盘点", "info"
+	}
 }
 
 func (s *PGStore) GetDeviceTimeline(ctx context.Context, deviceID string, limit int) ([]DeviceTimelineEvent, error) {
@@ -53,6 +79,23 @@ func (s *PGStore) GetDeviceTimeline(ctx context.Context, deviceID string, limit 
 			}
 			var diff map[string]any
 			_ = json.Unmarshal(diffRaw, &diff)
+			if action == "field_check_in" {
+				cond, _ := diff["condition"].(string)
+				note, _ := diff["note"].(string)
+				label, sev := checkInConditionMeta(cond)
+				timeline = append(timeline, DeviceTimelineEvent{
+					ID:         fmt.Sprintf("checkin-%d", id),
+					Kind:       "checkin",
+					Severity:   sev,
+					Title:      "现场盘点打卡 · " + label,
+					Detail:     note,
+					Actor:      actor,
+					Status:     cond,
+					OccurredAt: occurredAt,
+					Meta:       diff,
+				})
+				continue
+			}
 			timeline = append(timeline, DeviceTimelineEvent{
 				ID:         fmt.Sprintf("audit-%d", id),
 				Kind:       "audit",
@@ -218,4 +261,120 @@ func (s *PGStore) GetDeviceTimeline(ctx context.Context, deviceID string, limit 
 		timeline = []DeviceTimelineEvent{}
 	}
 	return timeline, nil
+}
+
+// RecordDeviceCheckIn persists a field QR/manual inventory check-in into audit_logs
+// so it surfaces both in the device lifecycle timeline and compliance audit exports.
+func (s *PGStore) RecordDeviceCheckIn(ctx context.Context, deviceID, actor, condition, note, source string, verifiedU *int) (DeviceTimelineEvent, error) {
+	diff := map[string]any{
+		"condition": condition,
+		"source":    source,
+	}
+	if note != "" {
+		diff["note"] = note
+	}
+	if verifiedU != nil && *verifiedU > 0 {
+		diff["verified_u"] = *verifiedU
+	}
+	b, _ := json.Marshal(diff)
+	var id int64
+	var occurredAt time.Time
+	err := s.Pool.QueryRow(ctx, `
+		INSERT INTO audit_logs (actor, action, entity_type, entity_id, diff)
+		VALUES ($1, 'field_check_in', 'device', $2, $3)
+		RETURNING id, occurred_at`,
+		actor, deviceID, b,
+	).Scan(&id, &occurredAt)
+	if err != nil {
+		return DeviceTimelineEvent{}, err
+	}
+	label, sev := checkInConditionMeta(condition)
+	return DeviceTimelineEvent{
+		ID:         fmt.Sprintf("checkin-%d", id),
+		Kind:       "checkin",
+		Severity:   sev,
+		Title:      "现场盘点打卡 · " + label,
+		Detail:     note,
+		Actor:      actor,
+		Status:     condition,
+		OccurredAt: occurredAt,
+		Meta:       diff,
+	}, nil
+}
+
+// RecordRackCheckIn persists a rack-level QR/manual field inventory check-in.
+func (s *PGStore) RecordRackCheckIn(ctx context.Context, rackID, actor, condition, note, source string) (RackCheckInRecord, error) {
+	diff := map[string]any{
+		"condition": condition,
+		"source":    source,
+	}
+	if note != "" {
+		diff["note"] = note
+	}
+	b, _ := json.Marshal(diff)
+	var id int64
+	var occurredAt time.Time
+	err := s.Pool.QueryRow(ctx, `
+		INSERT INTO audit_logs (actor, action, entity_type, entity_id, diff)
+		VALUES ($1, 'rack_check_in', 'rack', $2, $3)
+		RETURNING id, occurred_at`,
+		actor, rackID, b,
+	).Scan(&id, &occurredAt)
+	if err != nil {
+		return RackCheckInRecord{}, err
+	}
+	return RackCheckInRecord{
+		ID:         fmt.Sprintf("rack-checkin-%d", id),
+		RackID:     rackID,
+		Actor:      actor,
+		Condition:  condition,
+		Note:       note,
+		Source:     source,
+		OccurredAt: occurredAt,
+	}, nil
+}
+
+// ListRackCheckIns returns recent rack-level field inventory check-in records.
+func (s *PGStore) ListRackCheckIns(ctx context.Context, rackID string, limit int) ([]RackCheckInRecord, error) {
+	if limit <= 0 || limit > 50 {
+		limit = 10
+	}
+	rows, err := s.Pool.Query(ctx, `
+		SELECT id, occurred_at, actor, diff
+		FROM audit_logs
+		WHERE entity_type = 'rack' AND entity_id = $1 AND action = 'rack_check_in'
+		ORDER BY occurred_at DESC
+		LIMIT $2`, rackID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]RackCheckInRecord, 0, limit)
+	for rows.Next() {
+		var id int64
+		var occurredAt time.Time
+		var actor string
+		var diffRaw []byte
+		if err := rows.Scan(&id, &occurredAt, &actor, &diffRaw); err != nil {
+			continue
+		}
+		var diff map[string]any
+		_ = json.Unmarshal(diffRaw, &diff)
+		cond, _ := diff["condition"].(string)
+		if cond == "" {
+			cond = "ok"
+		}
+		note, _ := diff["note"].(string)
+		source, _ := diff["source"].(string)
+		out = append(out, RackCheckInRecord{
+			ID:         fmt.Sprintf("rack-checkin-%d", id),
+			RackID:     rackID,
+			Actor:      actor,
+			Condition:  cond,
+			Note:       note,
+			Source:     source,
+			OccurredAt: occurredAt,
+		})
+	}
+	return out, nil
 }

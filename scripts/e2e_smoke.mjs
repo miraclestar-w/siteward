@@ -660,33 +660,36 @@ async function runClosureFlow(token) {
   console.log(`  [PASS] Oversized JSON body limit enforced (HTTP ${bodyLimitRes.status}) & X-Request-ID echo verified`)
 
   // 10. Device Model Hub (Wave 1/2): CRUD, clone, NetBox YAML import, export YAML & archive/delete lifecycle
-  const customProfileId = 'e2e-custom-edge-sw-24p'
+  const customSlug = 'e2e-custom-edge-sw-24p'
   const createProf = await apiReq(
     '/api/v1/profiles',
     {
       method: 'POST',
       body: JSON.stringify({
-        id: customProfileId,
+        slug: customSlug,
         vendor: 'E2E-Vendor',
         model: 'Edge-SW-24P',
         category: 'switch',
         form_factor: 'rack',
         u_size: 1,
-        depth_mm: 280,
         weight_kg: 4.6,
         is_full_depth: false,
-        power_w: 65,
+        rated_power_w: 65,
         power_inputs: 2,
-        airflow: 'front-to-back',
+        airflow: 'front_to_rear',
         port_layout: [
-          { group: 'Access GE', type: 'RJ45', count: 24, speed_mbps: 1000, prefix: 'GE0/0/', start: 1, rows: 2 },
-          { group: 'Uplink SFP+', type: 'SFP+', count: 4, speed_mbps: 10000, prefix: 'XGE0/0/', start: 1, rows: 1 },
+          { group: 'Access GE', type: 'rj45', count: 24, speed_mbps: 1000, prefix: 'GE0/0/', start: 1, rows: 2 },
+          { group: 'Uplink SFP+', type: 'sfp+', count: 4, speed_mbps: 10000, prefix: 'XGE0/0/', start: 1, rows: 1 },
         ],
       }),
     },
     token,
   )
-  assert(createProf.status === 201 && createProf.json?.id === customProfileId, `create profile failed: ${createProf.status} ${createProf.text}`)
+  assert(
+    createProf.status === 201 && createProf.json?.id && createProf.json?.slug === customSlug,
+    `create profile failed: ${createProf.status} ${createProf.text}`,
+  )
+  const customProfileId = createProf.json.id
 
   const exportProf = await fetch(`${API_BASE}/api/v1/profiles/${encodeURIComponent(customProfileId)}/export-yaml`, {
     headers: refreshedCookieHeader,
@@ -696,10 +699,14 @@ async function runClosureFlow(token) {
 
   const cloneProf = await apiReq(
     `/api/v1/profiles/${encodeURIComponent(customProfileId)}/clone`,
-    { method: 'POST', body: JSON.stringify({ new_id: `${customProfileId}-clone`, model: 'Edge-SW-24P-Clone' }) },
+    { method: 'POST', body: JSON.stringify({ slug: `${customSlug}-clone`, vendor: 'E2E-Vendor', model: 'Edge-SW-24P-Clone' }) },
     token,
   )
-  assert(cloneProf.status === 201 && cloneProf.json?.id === `${customProfileId}-clone`, `clone profile failed: ${cloneProf.status} ${cloneProf.text}`)
+  assert(
+    cloneProf.status === 201 && cloneProf.json?.id && cloneProf.json?.slug === `${customSlug}-clone`,
+    `clone profile failed: ${cloneProf.status} ${cloneProf.text}`,
+  )
+  const cloneProfileId = cloneProf.json.id
 
   const netboxYaml = [
     'manufacturer: E2E-NetBox',
@@ -716,23 +723,124 @@ async function runClosureFlow(token) {
   ].join('\n')
   const nbImport = await apiReq(
     '/api/v1/catalog/import-netbox',
-    { method: 'POST', body: JSON.stringify({ yaml: netboxYaml, category: 'ups', form_factor: 'tower', overwrite: true }) },
+    { method: 'POST', body: JSON.stringify({ yaml_text: netboxYaml, category: 'ups' }) },
     token,
   )
   assert(
-    nbImport.status === 201 && nbImport.json?.profile?.form_factor === 'tower' && nbImport.json?.profile?.u_size === 0,
+    nbImport.status === 201 && nbImport.json?.profile?.id && nbImport.json?.profile?.u_size === 0,
     `netbox import failed: ${nbImport.status} ${nbImport.text}`,
   )
   const nbId = nbImport.json.profile.id
 
   const profDevices = await apiReq(`/api/v1/profiles/${encodeURIComponent(customProfileId)}/devices`, {}, token)
-  assert(profDevices.status === 200 && Array.isArray(profDevices.json?.devices), `profile devices drilldown failed: ${profDevices.status}`)
+  assert(profDevices.status === 200 && Array.isArray(profDevices.json?.items), `profile devices drilldown failed: ${profDevices.status}`)
 
-  for (const pid of [customProfileId, `${customProfileId}-clone`, nbId]) {
+  for (const pid of [customProfileId, cloneProfileId, nbId]) {
     const del = await apiReq(`/api/v1/profiles/${encodeURIComponent(pid)}`, { method: 'DELETE' }, token)
     assert(del.status === 200, `cleanup delete profile ${pid} failed: ${del.status} ${del.text}`)
   }
   console.log('  [PASS] Device Model Hub lifecycle verified (CRUD, YAML export, clone, NetBox import, drilldown, delete)')
+
+  // 11. Checklist multi-item draft CRUD + v1 -> v2 clone + archive + delete draft
+  const customTpl = await apiReq(
+    '/api/v1/governance/checklists',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        code: 'STD-E2E-MULTI',
+        name: 'E2E 弱电间多条目验收模板',
+        category: 'comprehensive',
+        description: 'E2E automated checklist draft',
+        items: [
+          { key: '01', category: 'comprehensive', title: '机柜接地检测', target: '主配线柜', method: '万用表测阻', pass_criteria: '<1Ω', require_photo: true },
+          { key: '02', category: 'comprehensive', title: '理线槽标签核验', target: '桥架', method: '目视核对', pass_criteria: '清晰完整', require_photo: false },
+        ],
+      }),
+    },
+    token,
+  )
+  assert(customTpl.status === 201 && customTpl.json?.id && customTpl.json?.items?.length === 2, `create checklist draft failed: ${customTpl.status} ${customTpl.text}`)
+
+  const updTpl = await apiReq(
+    `/api/v1/governance/checklists/${customTpl.json.id}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({
+        code: 'STD-E2E-MULTI',
+        name: 'E2E 弱电间多条目验收模板（修订）',
+        category: 'comprehensive',
+        description: 'Updated draft',
+        items: [
+          { key: '01', category: 'comprehensive', title: '机柜接地检测', target: '主配线柜', method: '万用表测阻', pass_criteria: '<1Ω', require_photo: true },
+          { key: '02', category: 'comprehensive', title: '理线槽标签核验', target: '桥架', method: '目视核对', pass_criteria: '清晰完整', require_photo: false },
+          { key: '03', category: 'comprehensive', title: '空调回风温度', target: '精密空调', method: '温湿度计', pass_criteria: '20-25℃', require_photo: true, metric_unit: '℃' },
+        ],
+      }),
+    },
+    token,
+  )
+  assert(updTpl.status === 200 && updTpl.json?.items?.length === 3, `update checklist draft failed: ${updTpl.status} ${updTpl.text}`)
+
+  const appTpl = await apiReq(`/api/v1/governance/checklists/${customTpl.json.id}/approve`, { method: 'POST' }, token)
+  assert(appTpl.status === 200, `approve checklist failed: ${appTpl.status}`)
+
+  const clonedV2 = await apiReq(
+    `/api/v1/governance/checklists/${customTpl.json.id}/clone`,
+    { method: 'POST', body: JSON.stringify({ mode: 'new_version' }) },
+    token,
+  )
+  assert(clonedV2.status === 201 && clonedV2.json?.version === 2 && clonedV2.json?.status === 'draft', `clone checklist v2 failed: ${clonedV2.status} ${clonedV2.text}`)
+
+  const delV2 = await apiReq(`/api/v1/governance/checklists/${clonedV2.json.id}`, { method: 'DELETE' }, token)
+  assert(delV2.status === 200, `delete checklist v2 draft failed: ${delV2.status}`)
+
+  const archV1 = await apiReq(
+    `/api/v1/governance/checklists/${customTpl.json.id}/archive`,
+    { method: 'POST', body: JSON.stringify({ archived: true }) },
+    token,
+  )
+  assert(archV1.status === 200 && archV1.json?.status === 'archived', `archive checklist v1 failed: ${archV1.status}`)
+  console.log('  [PASS] Checklist multi-item draft CRUD, v1->v2 clone, archive & delete draft verified')
+
+  // 12. Field QR Check-in (Rack + Device) & Multi-hop Link Trace
+  const roomView = await apiReq(`/api/v1/views/room/${encodeURIComponent(roomId)}`, {}, token)
+  assert(roomView.status === 200, `room view failed: ${roomView.status}`)
+  const firstRack = (roomView.json?.racks || [])[0]
+  let sampleDevice = firstRack?.devices?.[0] || (roomView.json?.unracked || [])[0]
+  if (firstRack?.id) {
+    const rCi = await apiReq(
+      `/api/v1/racks/${encodeURIComponent(firstRack.id)}/check-in`,
+      { method: 'POST', body: JSON.stringify({ condition: 'ok', note: 'E2E 机柜扫码盘点核验', source: 'qr_scan' }) },
+      token,
+    )
+    assert(rCi.status === 201 && rCi.json?.condition === 'ok', `rack check-in failed: ${rCi.status} ${rCi.text}`)
+    const rCis = await apiReq(`/api/v1/racks/${encodeURIComponent(firstRack.id)}/check-ins?limit=5`, {}, token)
+    assert(rCis.status === 200 && Array.isArray(rCis.json?.items) && rCis.json.items.length >= 1, `list rack check-ins failed: ${rCis.status}`)
+  }
+  if (sampleDevice?.id) {
+    const dCi = await apiReq(
+      `/api/v1/devices/${encodeURIComponent(sampleDevice.id)}/check-in`,
+      { method: 'POST', body: JSON.stringify({ condition: 'ok', note: 'E2E 设备扫码盘点在位', source: 'qr_scan' }) },
+      token,
+    )
+    assert(dCi.status === 201 && dCi.json?.kind === 'checkin', `device check-in failed: ${dCi.status} ${dCi.text}`)
+    const dTl = await apiReq(`/api/v1/devices/${encodeURIComponent(sampleDevice.id)}/timeline?limit=15`, {}, token)
+    assert(
+      dTl.status === 200 && (dTl.json?.items || []).some((e) => e.kind === 'checkin'),
+      `device timeline missing checkin event: ${dTl.status}`,
+    )
+
+    const devView = await apiReq(`/api/v1/views/device/${encodeURIComponent(sampleDevice.id)}`, {}, token)
+    const sampleIf = (devView.json?.interfaces || [])[0]
+    if (sampleIf?.id) {
+      const traceRes = await apiReq(`/api/v1/interfaces/${encodeURIComponent(sampleIf.id)}/trace`, {}, token)
+      assert(
+        traceRes.status === 200 && traceRes.json?.origin_interface_id === sampleIf.id && Array.isArray(traceRes.json?.hops) && traceRes.json.hops.length >= 1,
+        `interface trace failed: ${traceRes.status} ${traceRes.text}`,
+      )
+    }
+  }
+  console.log('  [PASS] QR field check-in (rack & device timeline) & multi-hop interface link trace verified')
 
   return { shareToken }
 }
