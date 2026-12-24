@@ -132,7 +132,7 @@ func (s *Server) handleCollectors(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleClusterStatus(w http.ResponseWriter, r *http.Request) {
 	st, err := s.pg.GetClusterStatus(r.Context(), s.cluster.NodeID())
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "telemetry_cluster", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, st)

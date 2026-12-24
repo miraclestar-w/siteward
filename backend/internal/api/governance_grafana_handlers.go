@@ -52,7 +52,7 @@ func (s *Server) handleGovernanceAnalytics(w http.ResponseWriter, r *http.Reques
 	scope := s.resolveGovernanceScope(r.Context(), ClaimsFromContext(r.Context()))
 	data, err := s.pg.GetGovernanceAnalytics(r.Context(), s.telemetryEnabled, scope, city, days)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeInternalError(w, "governance_grafana", err)
 		return
 	}
 	writeJSON(w, 200, data)
@@ -61,7 +61,7 @@ func (s *Server) handleGovernanceAnalytics(w http.ResponseWriter, r *http.Reques
 func (s *Server) handleGetEscalationPolicy(w http.ResponseWriter, r *http.Request) {
 	p, err := s.pg.GetEscalationPolicy(r.Context())
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeInternalError(w, "governance_grafana", err)
 		return
 	}
 	writeJSON(w, 200, p)
@@ -78,7 +78,7 @@ func (s *Server) handleSaveEscalationPolicy(w http.ResponseWriter, r *http.Reque
 		body.UpdatedBy = c.Username
 	}
 	if err := s.pg.SaveEscalationPolicy(r.Context(), &body); err != nil {
-		writeErr(w, 500, err.Error())
+		writeInternalError(w, "governance_grafana", err)
 		return
 	}
 	saved, _ := s.pg.GetEscalationPolicy(r.Context())
@@ -89,7 +89,7 @@ func (s *Server) handleListEscalations(w http.ResponseWriter, r *http.Request) {
 	scope := s.resolveGovernanceScope(r.Context(), ClaimsFromContext(r.Context()))
 	items, summary, err := s.pg.EvaluateRectificationEscalations(r.Context(), scope)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeInternalError(w, "governance_grafana", err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{
@@ -101,7 +101,7 @@ func (s *Server) handleListEscalations(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleListGovernanceSnapshots(w http.ResponseWriter, r *http.Request) {
 	items, err := s.pg.ListGovernanceSnapshots(r.Context(), 30)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeInternalError(w, "governance_grafana", err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"items": items})
@@ -125,12 +125,12 @@ func (s *Server) handleCreateGovernanceSnapshot(w http.ResponseWriter, r *http.R
 	scope := s.resolveGovernanceScope(r.Context(), ClaimsFromContext(r.Context()))
 	ov, err := s.pg.BuildGovernanceOverview(r.Context(), s.telemetryEnabled, scope)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeInternalError(w, "governance_grafana", err)
 		return
 	}
 	analytics, err := s.pg.GetGovernanceAnalytics(r.Context(), s.telemetryEnabled, scope, req.City, req.WindowDays)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeInternalError(w, "governance_grafana", err)
 		return
 	}
 
@@ -160,7 +160,7 @@ func (s *Server) handleCreateGovernanceSnapshot(w http.ResponseWriter, r *http.R
 		},
 	}
 	if err := s.pg.CreateGovernanceSnapshot(r.Context(), snap); err != nil {
-		writeErr(w, 500, err.Error())
+		writeInternalError(w, "governance_grafana", err)
 		return
 	}
 	writeJSON(w, 201, snap)
@@ -178,7 +178,7 @@ func (s *Server) handleGetPublicSnapshot(w http.ResponseWriter, r *http.Request)
 			writeErr(w, 404, "snapshot not found")
 			return
 		}
-		writeErr(w, 500, err.Error())
+		writeInternalError(w, "governance_grafana", err)
 		return
 	}
 	if snap.ExpiresAt != nil && time.Now().UTC().After(*snap.ExpiresAt) {
@@ -195,7 +195,7 @@ func (s *Server) handleDeleteGovernanceSnapshot(w http.ResponseWriter, r *http.R
 		return
 	}
 	if err := s.pg.DeleteGovernanceSnapshot(r.Context(), id); err != nil {
-		writeErr(w, 500, err.Error())
+		writeInternalError(w, "governance_grafana", err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"deleted": true, "id": id})
@@ -208,7 +208,7 @@ func (s *Server) handleExportProvisioning(w http.ResponseWriter, r *http.Request
 	}
 	bundle, err := s.pg.ExportProvisioningBundle(r.Context(), actor)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeInternalError(w, "governance_grafana", err)
 		return
 	}
 	if r.URL.Query().Get("download") == "1" {

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Copy, KeyRound, Plus, Trash2 } from 'lucide-react'
 import { api } from '../../api/client'
@@ -20,6 +20,7 @@ export function ApiTokensPanel({ isAdmin }: Props) {
   const [name, setName] = useState('')
   const [role, setRole] = useState('viewer')
   const [expiresInDays, setExpiresInDays] = useState(90)
+  const [selectedScopes, setSelectedScopes] = useState<string[]>([])
   const [created, setCreated] = useState<APITokenCreateResult | null>(null)
   const [copied, setCopied] = useState(false)
   const [errMsg, setErrMsg] = useState('')
@@ -30,16 +31,27 @@ export function ApiTokensPanel({ isAdmin }: Props) {
     enabled: isAdmin,
   })
 
+  const { data: locData } = useQuery({
+    queryKey: ['locations-tree'],
+    queryFn: api.locationsTree,
+    enabled: isAdmin,
+  })
+
+  const rooms = useMemo(() => locData?.rooms ?? [], [locData])
+  const roomNameById = useMemo(() => new Map(rooms.map((r) => [r.id, r.name])), [rooms])
+
   const createMut = useMutation({
     mutationFn: () =>
       api.createApiToken({
         name: name.trim(),
         role,
+        site_scopes: selectedScopes.length > 0 ? selectedScopes : undefined,
         expires_in_days: expiresInDays,
       }),
     onSuccess: (res) => {
       setCreated(res)
       setName('')
+      setSelectedScopes([])
       setErrMsg('')
       setCopied(false)
       void qc.invalidateQueries({ queryKey: ['system-api-tokens'] })
@@ -114,6 +126,43 @@ export function ApiTokensPanel({ isAdmin }: Props) {
         </button>
       </div>
 
+      {rooms.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+          <span style={{ color: 'var(--text-3)' }}>机房作用域（不选=全机房）：</span>
+          {rooms.map((rm) => {
+            const active = selectedScopes.includes(rm.id)
+            return (
+              <button
+                key={rm.id}
+                type="button"
+                onClick={() =>
+                  setSelectedScopes((prev) =>
+                    prev.includes(rm.id) ? prev.filter((id) => id !== rm.id) : [...prev, rm.id]
+                  )
+                }
+                className={`px-2 py-0.5 border transition cursor-pointer ${
+                  active
+                    ? 'border-sky-500/60 bg-sky-500/15 text-sky-300'
+                    : 'border-white/10 text-slate-400 hover:border-white/25'
+                }`}
+              >
+                {rm.name}
+              </button>
+            )
+          })}
+          {selectedScopes.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setSelectedScopes([])}
+              className="text-[10px] underline ml-1 cursor-pointer"
+              style={{ color: 'var(--text-3)' }}
+            >
+              清空（恢复全机房）
+            </button>
+          )}
+        </div>
+      )}
+
       {errMsg && (
         <div className="px-3 py-2 border border-rose-500/40 bg-rose-500/10 text-rose-400 font-mono text-[11px]">
           {errMsg}
@@ -166,6 +215,11 @@ export function ApiTokensPanel({ isAdmin }: Props) {
                   </span>
                   <span className="px-1.5 py-0.5 dcim-card text-[10px] text-sky-400">
                     {ROLE_LABELS[t.role] || t.role}
+                  </span>
+                  <span className="px-1.5 py-0.5 dcim-card text-[10px]" style={{ color: 'var(--text-2)' }}>
+                    {t.site_scopes && t.site_scopes.length > 0
+                      ? `限定机房: ${t.site_scopes.map((id) => roomNameById.get(id) || id.slice(0, 8)).join('、')}`
+                      : '全机房作用域'}
                   </span>
                   {isRevoked ? (
                     <span className="text-rose-400">已吊销</span>

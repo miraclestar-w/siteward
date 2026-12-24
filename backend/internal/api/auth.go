@@ -26,7 +26,14 @@ type Claims struct {
 	Role        string   `json:"role"`
 	VendorID    string   `json:"vendor_id,omitempty"`
 	SiteScopes  []string `json:"site_scopes,omitempty"`
+	IssuedAtMs  int64    `json:"iat_ms,omitempty"`
 	jwt.RegisteredClaims
+}
+
+type userSessionState struct {
+	active     bool
+	validAfter time.Time
+	cachedAt   time.Time
 }
 
 type wsTicketEntry struct {
@@ -43,11 +50,13 @@ type AuthManager struct {
 	secret     []byte
 	peerSecret []byte
 
-	mu               sync.Mutex
-	demoClaims       *Claims
-	wsTickets        map[string]wsTicketEntry
-	loginRate        map[string]rateWindow
-	apiTokenResolver func(ctx context.Context, rawToken string) (*Claims, error)
+	mu                 sync.Mutex
+	demoClaims         *Claims
+	wsTickets          map[string]wsTicketEntry
+	loginRate          map[string]rateWindow
+	apiTokenResolver   func(ctx context.Context, rawToken string) (*Claims, error)
+	userSessionChecker func(ctx context.Context, userID string) (active bool, validAfter time.Time, err error)
+	userSessionCache   map[string]userSessionState
 }
 
 // SetAPITokenResolver registers a callback that resolves sw_pat_ API keys into RBAC Claims.
@@ -55,6 +64,67 @@ func (a *AuthManager) SetAPITokenResolver(fn func(ctx context.Context, rawToken 
 	a.mu.Lock()
 	a.apiTokenResolver = fn
 	a.mu.Unlock()
+}
+
+// SetUserSessionChecker registers a callback verifying account active state and token_valid_after timestamp.
+func (a *AuthManager) SetUserSessionChecker(fn func(ctx context.Context, userID string) (active bool, validAfter time.Time, err error)) {
+	a.mu.Lock()
+	a.userSessionChecker = fn
+	a.mu.Unlock()
+}
+
+// InvalidateUserSessionCache immediately evicts cached revocation state for a user on logout/password/role changes.
+func (a *AuthManager) InvalidateUserSessionCache(userID string) {
+	if userID == "" {
+		return
+	}
+	a.mu.Lock()
+	delete(a.userSessionCache, userID)
+	a.mu.Unlock()
+}
+
+func (a *AuthManager) verifyUserSession(ctx context.Context, c *Claims) error {
+	if c == nil || c.UserID == "" || strings.HasPrefix(c.UserID, "api_token:") || c.UserID == "demo-admin" {
+		return nil
+	}
+	a.mu.Lock()
+	checker := a.userSessionChecker
+	cached, ok := a.userSessionCache[c.UserID]
+	a.mu.Unlock()
+	if checker == nil {
+		return nil
+	}
+
+	now := time.Now()
+	const sessionCacheTTL = 15 * time.Second
+	if !ok || now.Sub(cached.cachedAt) > sessionCacheTTL {
+		active, validAfter, err := checker(ctx, c.UserID)
+		if err != nil {
+			// Reject on user lookup failure (e.g., deleted user)
+			return jwt.ErrTokenInvalidClaims
+		}
+		cached = userSessionState{active: active, validAfter: validAfter, cachedAt: now}
+		a.mu.Lock()
+		if len(a.userSessionCache) > 2048 {
+			a.userSessionCache = make(map[string]userSessionState)
+		}
+		a.userSessionCache[c.UserID] = cached
+		a.mu.Unlock()
+	}
+
+	if !cached.active {
+		return jwt.ErrTokenInvalidClaims
+	}
+	if !cached.validAfter.IsZero() {
+		if c.IssuedAtMs > 0 {
+			if time.UnixMilli(c.IssuedAtMs).Before(cached.validAfter) {
+				return jwt.ErrTokenInvalidClaims
+			}
+		} else if c.IssuedAt != nil && c.IssuedAt.Time.Before(cached.validAfter.Truncate(time.Second)) {
+			return jwt.ErrTokenInvalidClaims
+		}
+	}
+	return nil
 }
 
 // AuthenticateToken validates either a signed JWT session token or a scoped sw_pat_ API key.
@@ -76,7 +146,14 @@ func (a *AuthManager) AuthenticateToken(ctx context.Context, tokenStr string) (*
 		}
 		return claims, nil
 	}
-	return a.ParseToken(tokenStr)
+	claims, err := a.ParseToken(tokenStr)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.verifyUserSession(ctx, claims); err != nil {
+		return nil, err
+	}
+	return claims, nil
 }
 
 // SetDemoNoAuth enables or disables passwordless demo session fallback.
@@ -95,14 +172,16 @@ func (a *AuthManager) DemoClaims() *Claims {
 
 func NewAuthManager(secret, peerSecret string) *AuthManager {
 	return &AuthManager{
-		secret:     []byte(secret),
-		peerSecret: []byte(peerSecret),
-		wsTickets:  make(map[string]wsTicketEntry),
-		loginRate:  make(map[string]rateWindow),
+		secret:           []byte(secret),
+		peerSecret:       []byte(peerSecret),
+		wsTickets:        make(map[string]wsTicketEntry),
+		loginRate:        make(map[string]rateWindow),
+		userSessionCache: make(map[string]userSessionState),
 	}
 }
 
 func (a *AuthManager) SignToken(uid, username, displayName, role, vendorID string, siteScopes []string) (string, error) {
+	now := time.Now()
 	claims := Claims{
 		UserID:      uid,
 		Username:    username,
@@ -110,9 +189,10 @@ func (a *AuthManager) SignToken(uid, username, displayName, role, vendorID strin
 		Role:        role,
 		VendorID:    vendorID,
 		SiteScopes:  siteScopes,
+		IssuedAtMs:  now.UnixMilli(),
 		RegisteredClaims: jwt.RegisteredClaims{
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(8 * time.Hour)),
-			IssuedAt:  jwt.NewNumericDate(time.Now()),
+			ExpiresAt: jwt.NewNumericDate(now.Add(8 * time.Hour)),
+			IssuedAt:  jwt.NewNumericDate(now),
 		},
 	}
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(a.secret)

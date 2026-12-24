@@ -281,7 +281,7 @@ func (s *Server) handleIngestExternalIncident(w http.ResponseWriter, r *http.Req
 		CreatedBy:            c.Username,
 	}
 	if err := s.pg.CreateIncident(ctx, inc); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "governance", err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, inc)

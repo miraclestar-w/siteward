@@ -79,7 +79,7 @@ func (s *Server) handleMonthlyReport(w http.ResponseWriter, r *http.Request) {
 	scope := s.resolveGovernanceScope(ctx, c)
 	rep, err := s.pg.BuildMonthlyReport(ctx, r.URL.Query().Get("month"), scope)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "governance_report", err)
 		return
 	}
 	rep.ScopeKey = s.reportScopeKey(c)
@@ -109,7 +109,7 @@ func (s *Server) handleArchiveMonthlyReport(w http.ResponseWriter, r *http.Reque
 	scope := s.resolveGovernanceScope(ctx, c)
 	snap, err := s.pg.ArchiveMonthlyReport(ctx, body.Month, c.Username, s.reportScopeKey(c), scope)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "governance_report", err)
 		return
 	}
 	s.autoSyncWikiAsync(c, "monthly_report_archived")
@@ -125,7 +125,7 @@ func (s *Server) handleListReportSnapshots(w http.ResponseWriter, r *http.Reques
 	}
 	items, err := s.pg.ListMonthlyReportSnapshots(ctx, scopeKey)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "governance_report", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -136,7 +136,7 @@ func (s *Server) handleListInspectionPlans(w http.ResponseWriter, r *http.Reques
 	scope := s.resolveGovernanceScope(ctx, ClaimsFromContext(ctx))
 	items, err := s.pg.ListInspectionPlans(ctx, scope)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "governance_report", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -154,7 +154,7 @@ func (s *Server) handleGenerateInspectionPlan(w http.ResponseWriter, r *http.Req
 	scope := s.resolveGovernanceScope(ctx, c)
 	plan, err := s.pg.GenerateInspectionPlan(ctx, body.Month, c.Username, body.TargetCoveragePct, body.RandomSeed, scope)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "governance_report", err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, plan)
@@ -174,7 +174,7 @@ func (s *Server) handleSaveGovernanceSettings(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if err := s.pg.SaveGovernanceRiskWeights(r.Context(), ClaimsFromContext(r.Context()).Username, body.RiskWeights); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "governance_report", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "saved"})
@@ -196,7 +196,7 @@ func (s *Server) handleImportNetBoxProfile(w http.ResponseWriter, r *http.Reques
 	}
 	dest := filepath.Join(s.catalogDir, "profiles", slug+".yaml")
 	if err := os.WriteFile(dest, []byte(outYAML), 0o644); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "governance_report", err)
 		return
 	}
 	if reg, loadErr := profile.LoadDir(filepath.Join(s.catalogDir, "profiles")); loadErr == nil {

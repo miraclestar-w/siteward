@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { BellOff, ShieldAlert } from 'lucide-react'
+import { BellOff, Download, ShieldAlert } from 'lucide-react'
 import { api } from '../api/client'
 import type { RectificationEscalationItem } from '../api/types'
 import { StatusBadge } from '../components/ui/StatusBadge'
@@ -141,7 +141,17 @@ export function RectificationsPage({ role, onOpenDevice }: Props) {
 
       <div className="dcim-card p-4 sm:p-6 space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
-        <h2 className="text-sm font-semibold">整改单{role === 'vendor' ? '（本司负责）' : ''}</h2>
+        <div className="flex items-center gap-3">
+          <h2 className="text-sm font-semibold">整改单{role === 'vendor' ? '（本司负责）' : ''}</h2>
+          <a
+            href={api.rectificationsExportUrl({ status: filter || undefined })}
+            download
+            className="sw-btn-ghost py-1 px-2 text-[11px] inline-flex items-center gap-1"
+          >
+            <Download size={12} />
+            导出 CSV
+          </a>
+        </div>
         <div className="sw-scroll-tabs text-xs pb-0.5">
           {(
             [

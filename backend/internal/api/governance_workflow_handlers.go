@@ -11,7 +11,7 @@ import (
 func (s *Server) handleListChecklists(w http.ResponseWriter, r *http.Request) {
 	items, err := s.pg.ListChecklists(r.Context())
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "governance_workflow", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -25,7 +25,7 @@ func (s *Server) handleCreateChecklist(w http.ResponseWriter, r *http.Request) {
 	}
 	tpl.CreatedBy = ClaimsFromContext(r.Context()).Username
 	if err := s.pg.CreateChecklist(r.Context(), &tpl); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "governance_workflow", err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, tpl)
@@ -34,7 +34,7 @@ func (s *Server) handleCreateChecklist(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleApproveChecklist(w http.ResponseWriter, r *http.Request) {
 	c := ClaimsFromContext(r.Context())
 	if err := s.pg.ApproveChecklist(r.Context(), r.PathValue("id"), c.Username); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "governance_workflow", err)
 		return
 	}
 	s.autoSyncWikiAsync(c, "checklist_approved")
@@ -52,7 +52,7 @@ func (s *Server) handleListInspections(w http.ResponseWriter, r *http.Request) {
 	}
 	items, err := s.pg.ListInspections(ctx, locID, scope)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "governance_workflow", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -74,7 +74,7 @@ func (s *Server) handleCreateInspection(w http.ResponseWriter, r *http.Request) 
 		ins.Inspector = c.Username
 	}
 	if err := s.pg.CreateInspection(ctx, &ins); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "governance_workflow", err)
 		return
 	}
 	det, _ := s.pg.GetInspectionDetail(ctx, ins.ID)
@@ -168,7 +168,7 @@ func (s *Server) handleListRectifications(w http.ResponseWriter, r *http.Request
 	}
 	items, err := s.pg.ListRectifications(ctx, r.URL.Query().Get("status"), r.URL.Query().Get("location_id"), vendorFilter, scope)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "governance_workflow", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})

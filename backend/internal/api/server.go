@@ -76,6 +76,7 @@ func NewServer(pg *store.PGStore, vm *store.VMClient, bus *store.Bus, cm *cluste
 	}
 	if auth != nil && pg != nil {
 		auth.SetAPITokenResolver(s.resolveAPITokenClaims)
+		auth.SetUserSessionChecker(pg.GetUserTokenState)
 	}
 	s.wsHub.SetRoomAuthorizer(s.canAccessRoom)
 	if bus != nil {
@@ -179,11 +180,13 @@ func (s *Server) routes() {
 	s.registerEnhancementRoutes()
 	s.registerSSORoutes()
 	s.registerAPITokenRoutes()
+	s.registerExportCSVRoutes()
 	s.registerAssetAndSettingsRoutes()
 	s.registerIngestAndScaleRoutes()
 
-	// Public / internal health, metrics & auth
+	// Public / internal health, readiness, metrics & auth
 	s.mux.HandleFunc("GET /healthz", s.handleHealth)
+	s.mux.HandleFunc("GET /readyz", s.handleReady)
 	s.mux.HandleFunc("GET /metrics", s.handleMetrics)
 	s.mux.HandleFunc("GET /api/v1/internal/peer-health", s.auth.RequirePeerSecret(s.handlePeerHealth))
 	s.mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
@@ -253,6 +256,25 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handlePeerHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.cluster.SelfHealth(r.Context()))
+}
+
+func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if s.pg == nil || s.pg.Pool == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ready": false, "db": "uninitialized"})
+		return
+	}
+	if err := s.pg.Pool.Ping(ctx); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ready": false, "db": "unreachable"})
+		return
+	}
+	resp := map[string]any{"ready": true, "db": "ok"}
+	if s.cluster != nil {
+		resp["node_id"] = s.cluster.NodeID()
+		resp["leader"] = s.cluster.IsLeader()
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func isHTTPSRequest(r *http.Request) bool {
@@ -327,12 +349,21 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if tok := extractBearerOrCookie(r); tok != "" && !strings.HasPrefix(tok, "sw_pat_") {
+		if c, err := s.auth.ParseToken(tok); err == nil && c != nil && c.UserID != "" {
+			if s.pg != nil {
+				_ = s.pg.RevokeUserTokens(r.Context(), c.UserID)
+			}
+			s.auth.InvalidateUserSessionCache(c.UserID)
+		}
+	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     "dcim_token",
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
 		Secure:   isHTTPSRequest(r),
+		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 	})
 	writeJSON(w, http.StatusOK, map[string]string{"status": "logged_out"})

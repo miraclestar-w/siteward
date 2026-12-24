@@ -169,7 +169,15 @@ export function LedgerPage({ canWrite, onOpenRoom, onOpenDevice }: Props) {
               >
                 导入 CSV
               </button>
+              <a href={api.circuitsExportUrl()} download className="sw-btn-ghost inline-flex items-center">
+                导出 CSV
+              </a>
             </>
+          )}
+          {tab === 'circuits' && !canWrite && (
+            <a href={api.circuitsExportUrl()} download className="sw-btn-ghost inline-flex items-center">
+              导出 CSV
+            </a>
           )}
           {canWrite && (
             <button

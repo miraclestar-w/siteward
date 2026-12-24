@@ -43,9 +43,17 @@ func (s *Server) buildOpenAPISpec() map[string]any {
 			"/healthz": map[string]any{
 				"get": map[string]any{
 					"tags":      []string{"System"},
-					"summary":   "Liveness & PostgreSQL readiness check",
+					"summary":   "Liveness check & node status",
 					"security":  []any{},
-					"responses": map[string]any{"200": map[string]any{"description": "Healthy"}, "503": map[string]any{"description": "Database unavailable"}},
+					"responses": map[string]any{"200": map[string]any{"description": "Alive"}},
+				},
+			},
+			"/readyz": map[string]any{
+				"get": map[string]any{
+					"tags":      []string{"System"},
+					"summary":   "Readiness probe verifying active PostgreSQL connectivity",
+					"security":  []any{},
+					"responses": map[string]any{"200": map[string]any{"description": "Ready"}, "503": map[string]any{"description": "Database unavailable"}},
 				},
 			},
 			"/api/v1/auth/login": map[string]any{
@@ -80,6 +88,15 @@ func (s *Server) buildOpenAPISpec() map[string]any {
 			"/api/v1/devices": map[string]any{
 				"get":  map[string]any{"tags": []string{"Assets"}, "summary": "List devices (filter by room_id, rack_id, category, q)", "responses": map[string]any{"200": map[string]any{"description": "Device list"}}},
 				"post": map[string]any{"tags": []string{"Assets"}, "summary": "Create device asset", "responses": map[string]any{"201": map[string]any{"description": "Created"}}},
+			},
+			"/api/v1/devices/export.csv": map[string]any{
+				"get": map[string]any{"tags": []string{"Assets"}, "summary": "Export RBAC-scoped device inventory as formula-safe UTF-8 CSV", "responses": map[string]any{"200": map[string]any{"description": "CSV download"}}},
+			},
+			"/api/v1/governance/rectifications/export.csv": map[string]any{
+				"get": map[string]any{"tags": []string{"Governance"}, "summary": "Export RBAC-scoped rectification tickets as formula-safe UTF-8 CSV", "responses": map[string]any{"200": map[string]any{"description": "CSV download"}}},
+			},
+			"/api/v1/governance/circuits/export.csv": map[string]any{
+				"get": map[string]any{"tags": []string{"Governance"}, "summary": "Export RBAC-scoped carrier circuit ledger as formula-safe UTF-8 CSV", "responses": map[string]any{"200": map[string]any{"description": "CSV download"}}},
 			},
 			"/api/v1/profiles": map[string]any{
 				"get": map[string]any{"tags": []string{"Catalog"}, "summary": "List YAML device catalog profiles (ETag cached)", "responses": map[string]any{"200": map[string]any{"description": "Profile list"}, "304": map[string]any{"description": "Not modified"}}},

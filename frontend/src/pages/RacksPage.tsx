@@ -457,6 +457,16 @@ export function RacksPage({
           <span className="hidden md:inline text-[11px] font-mono shrink-0" style={{ color: 'var(--text-3)' }}>
             {rooms.length} 机房
           </span>
+          {activeRoomId && (
+            <a
+              href={api.devicesExportUrl(activeRoomId)}
+              download
+              className="sw-btn-ghost py-1 px-2 text-[11px] shrink-0 hidden sm:inline-flex items-center"
+              title="导出当前机房设备资产台账（CSV）"
+            >
+              导出设备 CSV
+            </a>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">

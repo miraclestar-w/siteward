@@ -100,6 +100,7 @@ var DefaultMigrationFiles = []string{
 	"014_sso_role_mapping.sql",
 	"015_performance_indexes.sql",
 	"016_api_tokens.sql",
+	"017_user_token_revocation.sql",
 }
 
 // RunMigrations acquires a dedicated single connection for pg_advisory_lock so session locks

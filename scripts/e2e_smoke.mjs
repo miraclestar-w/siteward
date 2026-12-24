@@ -53,10 +53,12 @@ async function apiReq(path, opts = {}, auth = '') {
 async function runProdDrill() {
   console.log(`\n[E2E] === Part 1: Strict Production API & Security Drill (${API_BASE}) ===`)
 
-  // 1. Healthz
+  // 1. Healthz & Readyz
   const hz = await apiReq('/healthz')
   assert(hz.status === 200, `/healthz expected 200, got ${hz.status}`)
-  console.log('  [PASS] GET /healthz -> 200')
+  const rz = await apiReq('/readyz')
+  assert(rz.status === 200 && rz.json?.ready === true && rz.json?.db === 'ok', `/readyz failed: ${rz.status} ${rz.text}`)
+  console.log('  [PASS] GET /healthz & GET /readyz (PG ping ready=true) -> 200')
 
   // 2. Unauthenticated governance overview must be 401 when DEMO_NO_AUTH=false
   const unauth = await apiReq('/api/v1/governance/overview')
@@ -392,6 +394,44 @@ async function runClosureFlow(token) {
   })
   const auditCsvText = await auditCsv.text()
   assert(auditCsv.status === 200 && auditCsvText.includes('occurred_at,actor,action'), `audit-logs CSV export failed: ${auditCsv.status}`)
+
+  // 7b2. Rectifications, Circuits & Devices formula-safe CSV exports
+  const cookieHeader = token.startsWith('Cookie:') ? { Cookie: token.slice('Cookie:'.length).trim() } : { Authorization: `Bearer ${token}` }
+  for (const [ep, expectCol] of [
+    ['/api/v1/governance/rectifications/export.csv', '工单编号'],
+    ['/api/v1/governance/circuits/export.csv', '电路编号'],
+    ['/api/v1/devices/export.csv', '设备名称'],
+  ]) {
+    const csvRes = await fetch(`${API_BASE}${ep}`, { headers: cookieHeader })
+    const csvBody = await csvRes.text()
+    assert(csvRes.status === 200 && csvBody.includes(expectCol), `${ep} failed: HTTP ${csvRes.status}`)
+  }
+  console.log('  [PASS] Rectifications / Circuits / Devices formula-safe UTF-8 CSV exports -> 200')
+
+  // 7b3. Server-side JWT logout revocation & immediate re-login within same second
+  const revLogin1 = await apiReq('/api/v1/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ username: ADMIN_USER, password: ADMIN_PASS }),
+  })
+  const revM1 = (revLogin1.headers.get('set-cookie') || '').match(/dcim_token=([^;]+)/)
+  assert(revLogin1.status === 200 && revM1 && revM1[1], 'revocation test login1 failed')
+  const revCookie1 = `Cookie: dcim_token=${revM1[1]}`
+  const revLogout = await apiReq('/api/v1/auth/logout', { method: 'POST' }, revCookie1)
+  assert(revLogout.status === 200, `logout failed: ${revLogout.status}`)
+  const revAfter = await apiReq('/api/v1/auth/me', {}, revCookie1)
+  assert(revAfter.status === 401, `expected 401 replaying logged-out JWT, got ${revAfter.status}`)
+  // Re-login immediately within the same second to verify millisecond IssuedAtMs succeeds & refresh token for step 9
+  await new Promise((r) => setTimeout(r, 15))
+  const revLogin2 = await apiReq('/api/v1/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ username: ADMIN_USER, password: ADMIN_PASS }),
+  })
+  const revM2 = (revLogin2.headers.get('set-cookie') || '').match(/dcim_token=([^;]+)/)
+  assert(revLogin2.status === 200 && revM2 && revM2[1], 'immediate re-login after logout failed')
+  token = `Cookie: dcim_token=${revM2[1]}`
+  const revMe2 = await apiReq('/api/v1/auth/me', {}, token)
+  assert(revMe2.status === 200, `expected 200 with fresh JWT right after logout, got ${revMe2.status}`)
+  console.log('  [PASS] Server-side JWT revocation: logged-out cookie -> 401 & immediate re-login -> 200')
   console.log('  [PASS] OpenAPI 3.1, security headers, conditional ETag 304, and audit log filter/CSV export verified')
 
   // 8. Auth rate-limiting verification (isolated disposable username so admin stays clean)

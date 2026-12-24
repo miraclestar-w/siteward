@@ -188,23 +188,22 @@ func (h *WSHub) removeClient(client *wsClient) {
 }
 
 func (h *WSHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// Require single-use WS ticket OR valid session cookie/bearer token
+	// Require single-use WS ticket OR valid session cookie/bearer/API key.
+	// If an explicit credential was supplied and fails validation, never fall back to demo mode.
 	ticket := r.URL.Query().Get("ticket")
+	tok := extractBearerOrCookie(r)
 	var claims *Claims
 	var ok bool
 	if ticket != "" {
 		claims, ok = h.auth.ConsumeWSTicket(ticket)
-	} else if tok := extractBearerOrCookie(r); tok != "" {
-		if parsed, err := h.auth.ParseToken(tok); err == nil {
+	} else if tok != "" {
+		if parsed, err := h.auth.AuthenticateToken(r.Context(), tok); err == nil {
 			claims = parsed
 			ok = true
 		}
-	}
-	if !ok {
-		if demo := h.auth.DemoClaims(); demo != nil {
-			claims = demo
-			ok = true
-		}
+	} else if demo := h.auth.DemoClaims(); demo != nil {
+		claims = demo
+		ok = true
 	}
 	if !ok || claims == nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "valid ws ticket required"})

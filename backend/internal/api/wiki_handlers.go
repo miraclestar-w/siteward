@@ -72,7 +72,7 @@ func (s *Server) handleListWikiPageVersions(w http.ResponseWriter, r *http.Reque
 	}
 	pages, err := s.pg.BuildWikiDocuments(ctx, role, s.reportScopeKey(c), scope, s.telemetryEnabled)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "wiki", err)
 		return
 	}
 	allowed := false
@@ -88,7 +88,7 @@ func (s *Server) handleListWikiPageVersions(w http.ResponseWriter, r *http.Reque
 	}
 	items, err := s.pg.ListWikiPageVersions(ctx, docKey)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "wiki", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -104,17 +104,17 @@ func (s *Server) handleWikiOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	pages, err := s.pg.BuildWikiDocuments(ctx, role, s.reportScopeKey(c), scope, s.telemetryEnabled)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "wiki", err)
 		return
 	}
 	qas, err := s.pg.ListQAs(ctx, "", "", "", "")
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "wiki", err)
 		return
 	}
 	runs, err := s.pg.ListWikiRuns(ctx, 15)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "wiki", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, domain.WikiOverviewPayload{
@@ -134,12 +134,12 @@ func (s *Server) handleWikiExportZIP(w http.ResponseWriter, r *http.Request) {
 	}
 	pages, err := s.pg.BuildWikiDocuments(ctx, role, s.reportScopeKey(c), scope, s.telemetryEnabled)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "wiki", err)
 		return
 	}
 	rawZip, err := store.BuildWikiZIPBytes(pages)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "wiki", err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/zip")
@@ -161,7 +161,7 @@ func (s *Server) handleWikiSync(w http.ResponseWriter, r *http.Request) {
 	}
 	run, err := s.pg.SyncWiki(ctx, role, s.reportScopeKey(c), scope, actor, "manual", s.telemetryEnabled)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "wiki", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, run)
@@ -216,7 +216,7 @@ func (s *Server) handleResetManualWikiPage(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	if err := s.pg.ResetManualWikiPage(ctx, body.DocKey, role, s.reportScopeKey(c), actor, scope, s.telemetryEnabled); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "wiki", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "reset"})
@@ -225,7 +225,7 @@ func (s *Server) handleResetManualWikiPage(w http.ResponseWriter, r *http.Reques
 func (s *Server) handleGetWikiConfig(w http.ResponseWriter, r *http.Request) {
 	cfg, err := s.pg.GetWikiConfig(r.Context())
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "wiki", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, store.MaskWikiConfig(cfg))
@@ -241,7 +241,7 @@ func (s *Server) handleSaveWikiConfig(w http.ResponseWriter, r *http.Request) {
 		body.UpdatedBy = c.Username
 	}
 	if err := s.pg.SaveWikiConfig(r.Context(), &body); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "wiki", err)
 		return
 	}
 	cfg, err := s.pg.GetWikiConfig(r.Context())
@@ -256,7 +256,7 @@ func (s *Server) handleListQAs(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	items, err := s.pg.ListQAs(r.Context(), q.Get("category"), q.Get("q"), q.Get("device_model"), q.Get("carrier"))
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "wiki", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -277,7 +277,7 @@ func (s *Server) handleCreateQA(w http.ResponseWriter, r *http.Request) {
 		body.UpdatedBy = c.Username
 	}
 	if err := s.pg.CreateQA(r.Context(), &body); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "wiki", err)
 		return
 	}
 	s.autoSyncWikiAsync(ClaimsFromContext(r.Context()), "qa_created")
@@ -304,7 +304,7 @@ func (s *Server) handleUpdateQA(w http.ResponseWriter, r *http.Request) {
 		actor = c.Username
 	}
 	if err := s.pg.UpdateQA(r.Context(), id, body.Category, body.Question, body.AnswerMD, body.DeviceModel, body.Carrier, body.Tags, actor); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "wiki", err)
 		return
 	}
 	s.autoSyncWikiAsync(c, "qa_updated")

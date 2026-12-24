@@ -185,7 +185,7 @@ func (s *Server) observeAndServe(w http.ResponseWriter, r *http.Request, next ht
 		slog.Error("http request failed", attrs...)
 	case status >= 400:
 		slog.Warn("http request client error", attrs...)
-	case r.URL.Path == "/healthz" || r.URL.Path == "/metrics" || route == "/static/*":
+	case r.URL.Path == "/healthz" || r.URL.Path == "/readyz" || r.URL.Path == "/metrics" || route == "/static/*":
 		slog.Debug("http request completed", attrs...)
 	default:
 		slog.Info("http request completed", attrs...)

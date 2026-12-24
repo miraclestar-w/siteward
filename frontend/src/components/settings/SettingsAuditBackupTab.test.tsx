@@ -4,10 +4,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SettingsAuditBackupTab } from './SettingsAuditBackupTab'
 
-const { mockAuditLogs, mockTelemetryRuntime, mockApiTokens } = vi.hoisted(() => ({
+const { mockAuditLogs, mockTelemetryRuntime, mockApiTokens, mockLocationsTree } = vi.hoisted(() => ({
   mockAuditLogs: vi.fn(),
   mockTelemetryRuntime: vi.fn(),
   mockApiTokens: vi.fn(),
+  mockLocationsTree: vi.fn(),
 }))
 
 vi.mock('../../api/client', () => ({
@@ -18,6 +19,7 @@ vi.mock('../../api/client', () => ({
     apiTokens: mockApiTokens,
     createApiToken: vi.fn(),
     revokeApiToken: vi.fn(),
+    locationsTree: mockLocationsTree,
   },
 }))
 
@@ -44,6 +46,10 @@ describe('SettingsAuditBackupTab', () => {
       ],
     })
     mockTelemetryRuntime.mockResolvedValue({})
+    mockLocationsTree.mockResolvedValue({
+      tree: [],
+      rooms: [{ id: 'room-sh-1', name: '上海核心机房', code: 'SH-DC1', type: 'room' }],
+    })
     mockApiTokens.mockResolvedValue({
       items: [
         {
@@ -84,10 +90,11 @@ describe('SettingsAuditBackupTab', () => {
     expect(mockTelemetryRuntime).not.toHaveBeenCalled()
     expect(mockAuditLogs).toHaveBeenCalledWith({ q: undefined, action: undefined, limit: 120 })
 
-    // OpenAPI 3.1 link, Scoped API Token panel & CSV export link exist
+    // OpenAPI 3.1 link, Scoped API Token panel (with room scope picker) & CSV export link exist
     const openapiLink = container.querySelector('a[href="/api/v1/openapi.json"]')
     expect(openapiLink).not.toBeNull()
     expect(container.textContent).toContain('CMDB Sync Bot')
+    expect(container.textContent).toContain('上海核心机房')
     expect(container.textContent).toContain('sw_pat_a1b2c3d4')
     const csvLink = container.querySelector('a[href*="/api/v1/system/audit-logs/export.csv"]')
     expect(csvLink).not.toBeNull()

@@ -24,12 +24,12 @@ func (s *Server) handleRoomView(w http.ResponseWriter, r *http.Request) {
 	}
 	racks, err := s.pg.ListRacks(ctx, roomID)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "room_device", err)
 		return
 	}
 	allDevs, err := s.pg.ListDevices(ctx, roomID, "")
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "room_device", err)
 		return
 	}
 	sensors := make([]domain.Device, 0)
@@ -155,7 +155,7 @@ func (s *Server) handleLocationsTree(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	roots, rooms, err := s.pg.ListLocationsTree(ctx)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "room_device", err)
 		return
 	}
 	if allowed, restricted := s.resolveAllowedRooms(ctx, ClaimsFromContext(ctx)); restricted {
@@ -182,7 +182,7 @@ func (s *Server) handleRacks(w http.ResponseWriter, r *http.Request) {
 	}
 	racks, err := s.pg.ListRacks(ctx, roomID)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "room_device", err)
 		return
 	}
 	if restricted && roomID == "" {
@@ -217,7 +217,7 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 	}
 	devs, err := s.pg.ListDevices(ctx, roomID, rackID)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "room_device", err)
 		return
 	}
 	if restricted {
@@ -290,7 +290,7 @@ func (s *Server) handleDeviceConfigs(w http.ResponseWriter, r *http.Request) {
 	}
 	snaps, err := s.pg.ListConfigSnapshots(ctx, id)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "room_device", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": snaps})

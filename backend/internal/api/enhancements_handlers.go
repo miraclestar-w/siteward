@@ -72,7 +72,7 @@ func (s *Server) handleUpdateProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.pg.UpdateUserProfile(r.Context(), c.UserID, body.DisplayName, body.NotifyPhone); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "enhancements", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
@@ -81,7 +81,7 @@ func (s *Server) handleUpdateProfile(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleGetAlertConfig(w http.ResponseWriter, r *http.Request) {
 	cfg, err := s.pg.GetAlertRulesConfig(r.Context())
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "enhancements", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, cfg)
@@ -95,7 +95,7 @@ func (s *Server) handleSaveAlertConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg.UpdatedBy = ClaimsFromContext(r.Context()).Username
 	if err := s.pg.SaveAlertRulesConfig(r.Context(), &cfg); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "enhancements", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "saved"})
@@ -249,7 +249,7 @@ func (s *Server) handleArchiveEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	moved, err := s.pg.ArchiveOldResolvedEvents(r.Context(), days)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "enhancements", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"archived_count": moved})
@@ -259,7 +259,7 @@ func (s *Server) handleListISPSummaries(w http.ResponseWriter, r *http.Request) 
 	scope := s.resolveGovernanceScope(r.Context(), ClaimsFromContext(r.Context()))
 	items, err := s.pg.ListISPMinuteSummaries(r.Context(), 50, scope)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "enhancements", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -328,7 +328,7 @@ func (s *Server) handleMonthlyDurations(w http.ResponseWriter, r *http.Request) 
 func (s *Server) handleListSyncJobs(w http.ResponseWriter, r *http.Request) {
 	items, err := s.pg.ListSyncJobRuns(r.Context(), 30)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "enhancements", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -361,7 +361,7 @@ func (s *Server) handleTriggerExternalSync(w http.ResponseWriter, r *http.Reques
 	}
 	run, err := s.pg.RecordSyncJobRun(r.Context(), body.JobKey, body.Source, body.Status, body.RecordsOK, body.RecordsFailed, body.Message)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "enhancements", err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, run)
@@ -371,7 +371,7 @@ func (s *Server) handleListCables(w http.ResponseWriter, r *http.Request) {
 	scope := s.resolveGovernanceScope(r.Context(), ClaimsFromContext(r.Context()))
 	items, err := s.pg.ListCables(r.Context(), scope)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "enhancements", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -414,7 +414,7 @@ func (s *Server) handleVerifyCable(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	if err := s.pg.VerifyCable(ctx, r.PathValue("id"), body.Verified); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "enhancements", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
@@ -424,7 +424,7 @@ func (s *Server) handleListPatchPorts(w http.ResponseWriter, r *http.Request) {
 	scope := s.resolveGovernanceScope(r.Context(), ClaimsFromContext(r.Context()))
 	items, err := s.pg.ListPatchPorts(r.Context(), scope)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "enhancements", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -456,7 +456,7 @@ func (s *Server) handleAuditPowerRedundancy(w http.ResponseWriter, r *http.Reque
 	scope := s.resolveGovernanceScope(r.Context(), ClaimsFromContext(r.Context()))
 	items, err := s.pg.AuditPowerRedundancy(r.Context(), scope)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "enhancements", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -466,7 +466,7 @@ func (s *Server) handleListPrinters(w http.ResponseWriter, r *http.Request) {
 	scope := s.resolveGovernanceScope(r.Context(), ClaimsFromContext(r.Context()))
 	items, err := s.pg.ListPrinters(r.Context(), scope)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "enhancements", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -485,7 +485,7 @@ func (s *Server) handleCreatePrinter(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.pg.CreatePrinter(ctx, &p); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "enhancements", err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, p)
@@ -559,7 +559,7 @@ func (s *Server) handleEdgeConfigPush(w http.ResponseWriter, r *http.Request) {
 		snap.Source = "edge_oxidized"
 	}
 	if err := s.pg.InsertConfigSnapshot(r.Context(), *snap); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeInternalError(w, "enhancements", err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, snap)

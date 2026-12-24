@@ -103,5 +103,7 @@ describe('RectificationsPage', () => {
     expect(container.textContent).toContain('RECT-2026-001')
     expect(container.textContent).toContain('机柜接地铜排松动')
     expect(container.textContent).toContain('上海总部机房')
+    const exportLink = container.querySelector('a[href="/api/v1/governance/rectifications/export.csv"]')
+    expect(exportLink).not.toBeNull()
   })
 })

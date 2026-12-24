@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/csv"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -238,6 +237,19 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	s.auth.InvalidateUserSessionCache(c.UserID)
+	// Re-issue fresh cookie for the caller so other devices/sessions are immediately revoked
+	if freshTok, signErr := s.auth.SignToken(c.UserID, c.Username, c.DisplayName, c.Role, c.VendorID, c.SiteScopes); signErr == nil {
+		http.SetCookie(w, &http.Cookie{
+			Name:     "dcim_token",
+			Value:    freshTok,
+			Path:     "/",
+			HttpOnly: true,
+			Secure:   isHTTPSRequest(r),
+			SameSite: http.SameSiteLaxMode,
+			MaxAge:   8 * 3600,
+		})
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
 }
 
@@ -287,10 +299,12 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor := ClaimsFromContext(r.Context()).Username
-	if err := s.pg.UpdateUserAdmin(r.Context(), actor, r.PathValue("id"), body.DisplayName, body.Role, body.VendorID, body.SiteScopes, body.IsActive, body.NewPassword); err != nil {
+	targetID := r.PathValue("id")
+	if err := s.pg.UpdateUserAdmin(r.Context(), actor, targetID, body.DisplayName, body.Role, body.VendorID, body.SiteScopes, body.IsActive, body.NewPassword); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	s.auth.InvalidateUserSessionCache(targetID)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
 }
 
@@ -310,19 +324,6 @@ func parseAuditLogFilter(r *http.Request, defaultLimit int) store.AuditLogFilter
 	}
 }
 
-// sanitizeCSVCell neutralizes spreadsheet formula injection (=, +, -, @, tab, CR) on exported CSV cells.
-func sanitizeCSVCell(s string) string {
-	if s == "" {
-		return ""
-	}
-	switch s[0] {
-	case '=', '+', '-', '@', '\t', '\r':
-		return "'" + s
-	default:
-		return s
-	}
-}
-
 func (s *Server) handleListAuditLogs(w http.ResponseWriter, r *http.Request) {
 	items, err := s.pg.ListAuditLogsFiltered(r.Context(), parseAuditLogFilter(r, 100))
 	if err != nil {
@@ -338,24 +339,18 @@ func (s *Server) handleExportAuditLogsCSV(w http.ResponseWriter, r *http.Request
 		writeInternalError(w, "audit_logs.export_csv", err)
 		return
 	}
-	fn := "siteward-audit-logs-" + time.Now().Format("20060102-1504") + ".csv"
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+fn+`"`)
-	w.Header().Set("Cache-Control", "no-store")
-	// UTF-8 BOM for direct Microsoft Excel compatibility
-	_, _ = w.Write([]byte{0xEF, 0xBB, 0xBF})
-	cw := csv.NewWriter(w)
-	_ = cw.Write([]string{"occurred_at", "actor", "action", "entity_type", "entity_id", "diff_json"})
+	rows := make([][]string, 0, len(items))
 	for _, it := range items {
 		diffBytes, _ := json.Marshal(it.Diff)
-		_ = cw.Write([]string{
+		rows = append(rows, []string{
 			it.OccurredAt.Format(time.RFC3339),
-			sanitizeCSVCell(it.Actor),
-			sanitizeCSVCell(it.Action),
-			sanitizeCSVCell(it.EntityType),
-			sanitizeCSVCell(it.EntityID),
-			sanitizeCSVCell(string(diffBytes)),
+			it.Actor,
+			it.Action,
+			it.EntityType,
+			it.EntityID,
+			string(diffBytes),
 		})
 	}
-	cw.Flush()
+	fn := "siteward-audit-logs-" + time.Now().Format("20060102-1504") + ".csv"
+	writeCSVDownload(w, fn, []string{"occurred_at", "actor", "action", "entity_type", "entity_id", "diff_json"}, rows)
 }

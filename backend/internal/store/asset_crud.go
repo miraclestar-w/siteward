@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"dcim/internal/domain"
 	"github.com/jackc/pgx/v5"
@@ -287,8 +288,25 @@ func (s *PGStore) ChangePassword(ctx context.Context, userID, oldPassword, newPa
 	if err != nil {
 		return err
 	}
-	_, err = s.Pool.Exec(ctx, `UPDATE users SET password_hash = $2 WHERE id = $1`, userID, string(nextHash))
+	_, err = s.Pool.Exec(ctx, `UPDATE users SET password_hash = $2, token_valid_after = NOW() WHERE id = $1`, userID, string(nextHash))
 	return err
+}
+
+// RevokeUserTokens advances token_valid_after to NOW() so all prior JWT sessions for this user become invalid.
+func (s *PGStore) RevokeUserTokens(ctx context.Context, userID string) error {
+	if strings.TrimSpace(userID) == "" || strings.HasPrefix(userID, "api_token:") || userID == "demo-admin" {
+		return nil
+	}
+	_, err := s.Pool.Exec(ctx, `UPDATE users SET token_valid_after = NOW() WHERE id = $1`, userID)
+	return err
+}
+
+// GetUserTokenState returns whether a user account is active and the timestamp before which JWTs are revoked.
+func (s *PGStore) GetUserTokenState(ctx context.Context, userID string) (bool, time.Time, error) {
+	var isActive bool
+	var validAfter time.Time
+	err := s.Pool.QueryRow(ctx, `SELECT is_active, token_valid_after FROM users WHERE id = $1`, userID).Scan(&isActive, &validAfter)
+	return isActive, validAfter, err
 }
 
 func (s *PGStore) ListUsers(ctx context.Context) ([]domain.User, error) {
@@ -423,6 +441,11 @@ func (s *PGStore) UpdateUserAdmin(ctx context.Context, actor, userID string, dis
 					return err
 				}
 			}
+		}
+	}
+	if (newPassword != nil && *newPassword != "") || role != nil || isActive != nil || vendorID != nil || siteScopes != nil {
+		if _, err := tx.Exec(ctx, `UPDATE users SET token_valid_after = NOW() WHERE id = $1`, userID); err != nil {
+			return err
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {

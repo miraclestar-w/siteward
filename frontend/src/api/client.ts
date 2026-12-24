@@ -571,6 +571,17 @@ export const api = {
     request<{ status: string; id: string }>(`/api/v1/system/api-tokens/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
+  rectificationsExportUrl: (params?: { status?: string; location_id?: string }) => {
+    const sp = new URLSearchParams()
+    if (params?.status) sp.set('status', params.status)
+    if (params?.location_id) sp.set('location_id', params.location_id)
+    const qs = sp.toString()
+    return `/api/v1/governance/rectifications/export.csv${qs ? `?${qs}` : ''}`
+  },
+  circuitsExportUrl: (locationId?: string) =>
+    `/api/v1/governance/circuits/export.csv${locationId ? `?location_id=${encodeURIComponent(locationId)}` : ''}`,
+  devicesExportUrl: (roomId?: string) =>
+    `/api/v1/devices/export.csv${roomId ? `?room_id=${encodeURIComponent(roomId)}` : ''}`,
 }
 
 export function formatBps(bps?: number): string {
