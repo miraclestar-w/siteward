@@ -468,3 +468,11 @@ type MonthlyDurationStat struct {
 	TotalMinutes     int    `json:"total_minutes"`
 	MaxSingleMinutes int    `json:"max_single_minutes"`
 }
+
+// BuiltinChecklistImportResult summarizes an idempotent import of starter checklist templates.
+type BuiltinChecklistImportResult struct {
+	InsertedCount int                 `json:"inserted_count"`
+	SkippedCount  int                 `json:"skipped_count"`
+	TotalBuiltin  int                 `json:"total_builtin"`
+	Items         []ChecklistTemplate `json:"items"`
+}

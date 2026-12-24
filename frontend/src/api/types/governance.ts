@@ -66,6 +66,13 @@ export interface ChecklistTemplate {
   approved_at?: string
 }
 
+export interface BuiltinChecklistImportResult {
+  inserted_count: number
+  skipped_count: number
+  total_builtin: number
+  items: ChecklistTemplate[]
+}
+
 export interface InspectionItem {
   id: string
   inspection_id: string

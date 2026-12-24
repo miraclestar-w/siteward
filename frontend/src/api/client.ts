@@ -9,6 +9,7 @@ import type {
   BackupRestoreResult,
   BackupRun,
   BackupVerifyResult,
+  BuiltinChecklistImportResult,
   Cable,
   ChecklistTemplate,
   Circuit,
@@ -492,6 +493,8 @@ export const api = {
     request<ChecklistTemplate>('/api/v1/governance/checklists', { method: 'POST', body: JSON.stringify(body) }),
   approveChecklist: (id: string) =>
     request<{ status: string }>(`/api/v1/governance/checklists/${encodeURIComponent(id)}/approve`, { method: 'POST' }),
+  importBuiltinChecklists: () =>
+    request<BuiltinChecklistImportResult>('/api/v1/governance/checklists/import-builtin', { method: 'POST' }),
   inspections: (locationId?: string) =>
     request<{ items: Inspection[] }>(`/api/v1/governance/inspections${locationId ? `?location_id=${encodeURIComponent(locationId)}` : ''}`),
   inspectionDetail: (id: string) => request<Inspection>(`/api/v1/governance/inspections/${encodeURIComponent(id)}`),

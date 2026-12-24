@@ -3,10 +3,9 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { api } from '../api/client'
 import type { AuthUser, Location } from '../api/types'
 import { GovernancePolicyPanel } from '../components/settings/GovernancePolicyPanel'
-import { EnterpriseGovernancePanel } from '../components/settings/EnterpriseGovernancePanel'
 import { SettingsAlertsTab } from '../components/settings/SettingsAlertsTab'
 import { SettingsUsersTab } from '../components/settings/SettingsUsersTab'
-import { SettingsAuditBackupTab } from '../components/settings/SettingsAuditBackupTab'
+import { SettingsAdvancedTab } from '../components/settings/SettingsAdvancedTab'
 
 interface Props {
   user: AuthUser
@@ -43,7 +42,7 @@ export function SettingsPage({
 }: Props) {
   const isAdmin = user.role === 'admin'
   const canAudit = user.role === 'admin' || user.role === 'reviewer' || user.role === 'site_owner'
-  const [tab, setTab] = useState<'account' | 'alerts' | 'governance' | 'enterprise' | 'users' | 'audit'>('account')
+  const [tab, setTab] = useState<'account' | 'governance' | 'alerts' | 'users' | 'advanced'>('account')
   const [msg, setMsg] = useState('')
   const [errMsg, setErrMsg] = useState('')
 
@@ -101,11 +100,10 @@ export function SettingsPage({
           {(
             [
               ['account', '个人与偏好'],
-              ['governance', '升级策略与规则包'],
-              ['alerts', '告警与维护'],
-              ...(canAudit ? [['enterprise', '投递审计·SSO·灾备'] as const] : []),
-              ...(isAdmin ? [['users', '账号与权限范围'] as const] : []),
-              ...(canAudit ? [['audit', '系统状态与审计'] as const] : []),
+              ['governance', '治理策略'],
+              ['alerts', '通知与维护'],
+              ...(isAdmin ? [['users', '账号与权限'] as const] : []),
+              ...(canAudit ? [['advanced', '高级运维与集成'] as const] : []),
             ] as const
           ).map(([k, label]) => (
             <button key={k} onClick={() => setTab(k)} className={`sw-tab ${tab === k ? 'sw-tab-active' : ''}`}>
@@ -120,8 +118,6 @@ export function SettingsPage({
       </div>
 
       {tab === 'governance' && <GovernancePolicyPanel isAdmin={isAdmin} />}
-
-      {tab === 'enterprise' && canAudit && <EnterpriseGovernancePanel isAdmin={isAdmin} onNotify={flashMsg} />}
 
       {tab === 'account' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -251,8 +247,13 @@ export function SettingsPage({
 
       {tab === 'users' && isAdmin && <SettingsUsersTab currentUser={user} rooms={rooms} onNotify={flashMsg} />}
 
-      {tab === 'audit' && canAudit && (
-        <SettingsAuditBackupTab isAdmin={isAdmin} telemetryEnabled={telemetryEnabled} simulatorEnabled={simulatorEnabled} />
+      {tab === 'advanced' && canAudit && (
+        <SettingsAdvancedTab
+          isAdmin={isAdmin}
+          telemetryEnabled={telemetryEnabled}
+          simulatorEnabled={simulatorEnabled}
+          onNotify={flashMsg}
+        />
       )}
     </div>
   )

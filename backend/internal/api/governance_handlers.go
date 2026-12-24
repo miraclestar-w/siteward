@@ -36,6 +36,7 @@ func (s *Server) registerGovernanceRoutes() {
 
 	s.mux.HandleFunc("GET /api/v1/governance/checklists", anyAuth(s.handleListChecklists))
 	s.mux.HandleFunc("POST /api/v1/governance/checklists", reviewAuth(s.handleCreateChecklist))
+	s.mux.HandleFunc("POST /api/v1/governance/checklists/import-builtin", reviewAuth(s.handleImportBuiltinChecklists))
 	s.mux.HandleFunc("POST /api/v1/governance/checklists/{id}/approve", reviewAuth(s.handleApproveChecklist))
 
 	s.mux.HandleFunc("GET /api/v1/governance/inspections", anyAuth(s.handleListInspections))

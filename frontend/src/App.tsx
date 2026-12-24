@@ -68,7 +68,7 @@ const MENU_GROUPS: NavGroup[] = [
   },
   {
     id: 'workflow',
-    title: '巡检与整改',
+    title: '职场治理',
     items: [
       { key: 'checklists', label: '验收标准', icon: BookCheck },
       { key: 'inspections', label: '现场飞检', icon: ClipboardCheck },
@@ -79,7 +79,7 @@ const MENU_GROUPS: NavGroup[] = [
   },
   {
     id: 'assets',
-    title: '资产与机房',
+    title: '机房 DCIM',
     items: [
       { key: 'room', label: '机房与机柜', icon: Server },
       { key: 'ledger', label: '专线与供应商', icon: FolderKanban },
@@ -88,7 +88,7 @@ const MENU_GROUPS: NavGroup[] = [
   },
   {
     id: 'ops',
-    title: '运维',
+    title: '系统设置',
     items: [
       { key: 'alarms', label: '告警', icon: Activity, requiresTelemetry: true },
       { key: 'system', label: '节点与采集', icon: ShieldCheck, requiresTelemetry: true },
@@ -484,6 +484,7 @@ export function App() {
             {state.page === 'governance' && (
               <GovernanceOverviewPage
                 canWrite={canWrite}
+                canApprove={canApprove}
                 refreshSec={refreshSec}
                 telemetryEnabled={telemetryEnabled}
                 cityFilter={state.city}
@@ -493,6 +494,8 @@ export function App() {
                 playlistSec={state.playlistSec}
                 onChangeFilters={(patch) => navigate(patch, true)}
                 onOpenRoom={(rid) => navigate({ page: 'room', roomId: rid, rackId: '' })}
+                onOpenRooms={() => navigate({ page: 'room', rackId: '' })}
+                onOpenInspections={() => navigate({ page: 'inspections', inspectionId: '' })}
                 onOpenDevice={(did) => navigate({ deviceId: did, portId: '' })}
                 onStartMobileInspect={(insId) => navigate({ page: 'mobile_inspect', inspectionId: insId })}
                 onOpenRectifications={() => navigate({ page: 'rectifications' })}

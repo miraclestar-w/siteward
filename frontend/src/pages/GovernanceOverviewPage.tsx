@@ -23,6 +23,7 @@ import {
   GovernanceSnapshotModal,
   type PulseModalPayload,
 } from '../components/governance/GovernanceOverviewModals'
+import { QuickStartOnboardingCard } from '../components/governance/QuickStartOnboardingCard'
 import { StatusBadge } from '../components/ui/StatusBadge'
 import {
   ComplianceThresholdGauge,
@@ -34,6 +35,7 @@ import {
 
 interface Props {
   canWrite: boolean
+  canApprove: boolean
   refreshSec: number
   telemetryEnabled: boolean
   cityFilter: string
@@ -49,6 +51,8 @@ interface Props {
     playlistSec?: number
   }) => void
   onOpenRoom: (roomId: string) => void
+  onOpenRooms: () => void
+  onOpenInspections: () => void
   onOpenDevice: (deviceId: string) => void
   onStartMobileInspect: (inspectionId: string) => void
   onOpenRectifications: () => void
@@ -73,6 +77,7 @@ const ANN_TOGGLES: Array<{ key: GovernanceAnnotation['category']; label: string;
 
 export function GovernanceOverviewPage({
   canWrite,
+  canApprove,
   refreshSec,
   telemetryEnabled,
   cityFilter,
@@ -82,6 +87,8 @@ export function GovernanceOverviewPage({
   playlistSec,
   onChangeFilters,
   onOpenRoom,
+  onOpenRooms,
+  onOpenInspections,
   onOpenDevice,
   onStartMobileInspect,
   onOpenRectifications,
@@ -119,6 +126,10 @@ export function GovernanceOverviewPage({
   const { data: checklistsData } = useQuery({
     queryKey: ['gov-checklists'],
     queryFn: api.checklists,
+  })
+  const { data: locationsData } = useQuery({
+    queryKey: ['locations'],
+    queryFn: api.locationsTree,
   })
   const { data: durData } = useQuery({
     queryKey: ['home-monthly-durations'],
@@ -316,8 +327,25 @@ export function GovernanceOverviewPage({
     setTimeout(() => setCopiedId(''), 1800)
   }
 
+  const onboardingReady = checklistsData !== undefined && locationsData !== undefined
+  const approvedChecklistCount = (checklistsData?.items ?? []).filter((t) => t.status === 'approved').length
+  const totalRoomCount = (locationsData?.rooms ?? []).length || ov.workplaces.length
+  const inspectedRoomCount = ov.workplaces.filter((w) => Boolean(w.last_inspected_date)).length
+
   return (
     <div className="space-y-5">
+      {!kiosk && onboardingReady && (
+        <QuickStartOnboardingCard
+          roomCount={totalRoomCount}
+          approvedChecklistCount={approvedChecklistCount}
+          inspectionCount={inspectedRoomCount}
+          canWrite={canWrite}
+          canApprove={canApprove}
+          onOpenRooms={onOpenRooms}
+          onOpenInspections={onOpenInspections}
+        />
+      )}
+
       {/* Grafana-style Global Variable & Kiosk Control Bar */}
       <div className="dcim-card px-3.5 py-2.5 sm:px-4 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2.5 text-xs">
         <div className="flex flex-wrap items-center gap-2 min-w-0">

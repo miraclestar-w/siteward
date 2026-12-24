@@ -110,6 +110,9 @@ func (s *Server) buildOpenAPISpec() map[string]any {
 			"/api/v1/governance/overview": map[string]any{
 				"get": map[string]any{"tags": []string{"Governance"}, "summary": "Executive governance dashboard KPIs, SLA health, and backup freshness", "responses": map[string]any{"200": map[string]any{"description": "Governance overview"}}},
 			},
+			"/api/v1/governance/checklists/import-builtin": map[string]any{
+				"post": map[string]any{"tags": []string{"Governance"}, "summary": "Idempotently import the 4 built-in approved starter checklist templates (network, power, access, cabling)", "responses": map[string]any{"200": map[string]any{"description": "Import summary with inserted/skipped counts"}}},
+			},
 			"/api/v1/governance/inspections": map[string]any{
 				"get":  map[string]any{"tags": []string{"Inspections"}, "summary": "List inspection sheets (site-scoped)", "responses": map[string]any{"200": map[string]any{"description": "Inspection list"}}},
 				"post": map[string]any{"tags": []string{"Inspections"}, "summary": "Create inspection sheet from checklist template", "responses": map[string]any{"201": map[string]any{"description": "Created"}}},

@@ -49,6 +49,267 @@ func (s *PGStore) ApproveChecklist(ctx context.Context, id, approver string) err
 	return err
 }
 
+// BuiltinChecklistTemplates returns the 4 curated starter governance checklist templates
+// (network, power, access, cabling) used for empty-DB cold-start onboarding.
+func BuiltinChecklistTemplates() []domain.ChecklistTemplate {
+	return []domain.ChecklistTemplate{
+		{
+			Code:        "STD-NET-01",
+			Name:        "职场网络与双专线验收标准",
+			Category:    "network",
+			Version:     1,
+			Status:      "approved",
+			Description: "适用于多城市办公职场核心出口、双运营商专线冗余与无线网络基线飞检。",
+			Items: []domain.ChecklistItemSpec{
+				{
+					Key:          "net-01",
+					Category:     "network",
+					Title:        "双运营商专线物理路由与入楼井道分离",
+					Target:       "主备互联网/MPLS 专线光端机及尾纤",
+					Method:       "核对运营商竣工路由图并现场核查弱电井入户光纤走向",
+					PassCriteria: "主备专线来自不同运营商且无共用单点光猫或同一跳纤盘",
+					RequirePhoto: true,
+				},
+				{
+					Key:          "net-02",
+					Category:     "network",
+					Title:        "核心防火墙/路由器双机 HA 倒换验证",
+					Target:       "职场核心出口防火墙 / 汇聚交换机",
+					Method:       "检查 HA 同步状态并核对最近 90 天切换演练记录",
+					PassCriteria: "主备状态 Active/Standby 正常，倒换丢包不超过 3 个 ICMP 包",
+					RequirePhoto: false,
+				},
+				{
+					Key:          "net-03",
+					Category:     "network",
+					Title:        "办公网 / 访客网 / 物联网 VLAN 隔离与合规",
+					Target:       "接入交换机与无线控制器 SSID 策略",
+					Method:       "在访客 SSID 尝试访问内网管理段与核心机房网段",
+					PassCriteria: "访客与 IoT 终端无法互通内网核心段及设备管理口",
+					RequirePhoto: false,
+				},
+				{
+					Key:          "net-04",
+					Category:     "network",
+					Title:        "专线光衰与丢包率基线检测",
+					Target:       "核心上联光模块与广域网链路",
+					Method:       "查看光模块收发功率及连续 100 次 Ping 抖动/丢包",
+					PassCriteria: "光功率在 -18 dBm ~ -3 dBm 区间，丢包率 0%",
+					RequirePhoto: false,
+					MetricUnit:   "dBm",
+				},
+			},
+		},
+		{
+			Code:        "STD-PWR-01",
+			Name:        "弱电间供电、UPS 与温湿度基线标准",
+			Category:    "power",
+			Version:     1,
+			Status:      "approved",
+			Description: "覆盖机房市电双路/UPS 备电、配电接地与空调温湿度/漏水动环基线核查。",
+			Items: []domain.ChecklistItemSpec{
+				{
+					Key:          "pwr-01",
+					Category:     "power",
+					Title:        "机柜双路 PDU 电源隔离与空开标识完整",
+					Target:       "机柜 A/B 路 PDU 与配电箱断路器",
+					Method:       "现场核查双电源设备是否分接不同 PDU 且每个空开有清晰回路标签",
+					PassCriteria: "无双电源插在同一插排的伪冗余，配电标签与台账一致",
+					RequirePhoto: true,
+				},
+				{
+					Key:          "pwr-02",
+					Category:     "power",
+					Title:        "UPS 负载率与电池备电健康度检查",
+					Target:       "机房 UPS 主机与电池柜",
+					Method:       "读取面板负载百分比、告警日志及最近一次放电测试记录",
+					PassCriteria: "负载率 ≤ 70%，无电池老化/旁路告警，满载备电 ≥ 30 分钟",
+					RequirePhoto: true,
+					MetricUnit:   "%",
+				},
+				{
+					Key:          "pwr-03",
+					Category:     "power",
+					Title:        "机柜接地铜排与静电防护合规",
+					Target:       "机柜门板、立柱与机房等电位接地铜排",
+					Method:       "目视检查接地跨接线紧固状态，确认无悬空或锈蚀",
+					PassCriteria: "所有机柜与桥架可靠接地，无私拉民用插线板",
+					RequirePhoto: false,
+				},
+				{
+					Key:          "pwr-04",
+					Category:     "power",
+					Title:        "机房温湿度与精密空调排水/漏水检测",
+					Target:       "机房冷通道温湿度计与空调排水管周边",
+					Method:       "核对当前温度、相对湿度并检查地面与天花板有无冷凝水渍",
+					PassCriteria: "温度 18~26℃，湿度 35%~65%，空调排水畅通无渗水",
+					RequirePhoto: false,
+					MetricUnit:   "℃",
+				},
+			},
+		},
+		{
+			Code:        "STD-ACC-01",
+			Name:        "弱电间门禁与人员离职权限核查标准",
+			Category:    "access",
+			Version:     1,
+			Status:      "approved",
+			Description: "强化机房物理门禁最小权限、视频留存与离职/外包人员门禁回收审计。",
+			Items: []domain.ChecklistItemSpec{
+				{
+					Key:          "acc-01",
+					Category:     "access",
+					Title:        "弱电间门禁常闭、闭门器有效且无虚掩",
+					Target:       "核心机房 / 楼层弱电间出入口门禁",
+					Method:       "测试刷卡开门后自动闭锁及开门超时声光告警",
+					PassCriteria: "门锁可靠吸合，无门挡抵门或门禁常开现象",
+					RequirePhoto: true,
+				},
+				{
+					Key:          "acc-02",
+					Category:     "access",
+					Title:        "离职及转岗人员机房门禁权限零残留",
+					Target:       "门禁授权名单与 HR 离职名单交叉核对",
+					Method:       "使用 SiteWard 门禁离职交叉比对工具核查当前有效卡号",
+					PassCriteria: "离职/转岗人员未回收权限数量为 0",
+					RequirePhoto: false,
+				},
+				{
+					Key:          "acc-03",
+					Category:     "access",
+					Title:        "机房视频监控覆盖出入口且录像留存 ≥ 30 天",
+					Target:       "机房安防摄像头与 NVR 存储",
+					Method:       "抽检 30 天前录像回放并确认画面无遮挡、时间同步",
+					PassCriteria: "出入口与主通道清晰可见，回放天数 ≥ 30 天",
+					RequirePhoto: false,
+					MetricUnit:   "天",
+				},
+				{
+					Key:          "acc-04",
+					Category:     "access",
+					Title:        "机柜前后门锁具完好与外包进出登记",
+					Target:       "机柜门锁、钥匙保管箱与纸质/电子进出登记簿",
+					Method:       "抽查核心机柜锁定状态及近 30 天运营商/维保进出记录",
+					PassCriteria: "机柜钥匙专人保管，第三方人员全程陪同并留存工单记录",
+					RequirePhoto: false,
+				},
+			},
+		},
+		{
+			Code:        "STD-CAB-01",
+			Name:        "机柜综合布线与资产标识标准",
+			Category:    "cabling",
+			Version:     1,
+			Status:      "approved",
+			Description: "规范机柜强弱电走线、端口双端标签、风道盲板与资产扫码贴纸一致性。",
+			Items: []domain.ChecklistItemSpec{
+				{
+					Key:          "cab-01",
+					Category:     "cabling",
+					Title:        "强弱电桥架分离与跳线理线规范",
+					Target:       "机柜垂直理线槽与顶部桥架",
+					Method:       "检查电源线与网线/光纤是否分侧绑扎，无飞线遮挡面板",
+					PassCriteria: "强弱电分离走线，跳线长度适中无重力拉扯接口",
+					RequirePhoto: true,
+				},
+				{
+					Key:          "cab-02",
+					Category:     "cabling",
+					Title:        "设备与主干跳线双端标签清晰且与台账一致",
+					Target:       "核心设备资产二维码标签与上联光纤/网线两端标签",
+					Method:       "随机抽检 5 台设备扫码核对 U 位、IP 及端口对端记录",
+					PassCriteria: "抽检设备台账一致率 100%，无缺失或褪色标签",
+					RequirePhoto: true,
+				},
+				{
+					Key:          "cab-03",
+					Category:     "cabling",
+					Title:        "机房内无纸箱杂物堆放与空 U 位风道规范",
+					Target:       "机柜内部空位与机房地面/角落",
+					Method:       "现场检查消防通道、机柜底部及静电地板周边",
+					PassCriteria: "零纸箱/易燃包装物堆放，高密机柜空 U 位按需加装盲板",
+					RequirePhoto: true,
+				},
+				{
+					Key:          "cab-04",
+					Category:     "cabling",
+					Title:        "光纤尾纤盘纤与弯曲半径合规",
+					Target:       "ODF 配线架与核心光口尾纤",
+					Method:       "检查尾纤有无死折、挤压或未盖防尘帽的空闲光口",
+					PassCriteria: "光纤弯曲半径 ≥ 30mm，闲置光口防尘帽齐全",
+					RequirePhoto: false,
+				},
+			},
+		},
+	}
+}
+
+// ImportBuiltinChecklists idempotently inserts the 4 curated starter checklist templates
+// as approved v1 standards without duplicating existing (code, version) rows.
+func (s *PGStore) ImportBuiltinChecklists(ctx context.Context, actor string) (domain.BuiltinChecklistImportResult, error) {
+	if strings.TrimSpace(actor) == "" {
+		actor = "admin"
+	}
+	builtins := BuiltinChecklistTemplates()
+	res := domain.BuiltinChecklistImportResult{
+		TotalBuiltin: len(builtins),
+		Items:        make([]domain.ChecklistTemplate, 0, len(builtins)),
+	}
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return res, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	codes := make([]string, 0, len(builtins))
+	for _, tpl := range builtins {
+		codes = append(codes, tpl.Code)
+		raw, _ := json.Marshal(tpl.Items)
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO checklist_templates
+				(code, name, category, version, status, description, items, created_by, approved_by, approved_at)
+			VALUES ($1,$2,$3,$4,'approved',$5,$6,$7,$7,now())
+			ON CONFLICT (code, version) DO NOTHING`,
+			tpl.Code, tpl.Name, tpl.Category, tpl.Version, tpl.Description, raw, actor)
+		if err != nil {
+			return res, err
+		}
+		if tag.RowsAffected() > 0 {
+			res.InsertedCount++
+		} else {
+			res.SkippedCount++
+		}
+	}
+
+	rows, err := tx.Query(ctx, `
+		SELECT id, code, name, category, version, status, description, items, created_by, approved_by, approved_at, created_at
+		FROM checklist_templates
+		WHERE code = ANY($1) AND version = 1
+		ORDER BY code`, codes)
+	if err != nil {
+		return res, err
+	}
+	for rows.Next() {
+		var t domain.ChecklistTemplate
+		var raw []byte
+		if err := rows.Scan(&t.ID, &t.Code, &t.Name, &t.Category, &t.Version, &t.Status, &t.Description,
+			&raw, &t.CreatedBy, &t.ApprovedBy, &t.ApprovedAt, &t.CreatedAt); err != nil {
+			rows.Close()
+			return res, err
+		}
+		_ = json.Unmarshal(raw, &t.Items)
+		res.Items = append(res.Items, t)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return res, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
 // --- Inspections & Items ---
 
 func (s *PGStore) ListInspections(ctx context.Context, locationID string, scope *domain.ScopeFilter) ([]domain.Inspection, error) {

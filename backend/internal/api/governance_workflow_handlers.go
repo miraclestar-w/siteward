@@ -42,6 +42,25 @@ func (s *Server) handleApproveChecklist(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]string{"status": "approved"})
 }
 
+func (s *Server) handleImportBuiltinChecklists(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	c := ClaimsFromContext(ctx)
+	res, err := s.pg.ImportBuiltinChecklists(ctx, c.Username)
+	if err != nil {
+		writeInternalError(w, "checklists.import_builtin", err)
+		return
+	}
+	if res.InsertedCount > 0 {
+		s.pg.RecordAudit(ctx, c.Username, "import_builtin_checklists", "checklist_template", "", map[string]any{
+			"inserted_count": res.InsertedCount,
+			"skipped_count":  res.SkippedCount,
+			"total_builtin":  res.TotalBuiltin,
+		})
+		s.autoSyncWikiAsync(c, "checklist_builtin_imported")
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 func (s *Server) handleListInspections(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	c := ClaimsFromContext(ctx)

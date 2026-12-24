@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, ChevronRight, Layers, PencilRuler, Plus, QrCode, SlidersHorizontal } from 'lucide-react'
+import { ChevronDown, ChevronRight, Layers, PencilRuler, Plus, QrCode, SlidersHorizontal, Wrench } from 'lucide-react'
 import { api } from '../api/client'
 import type { FloorLayer } from '../app/router'
 import type { Device, Location, Rack } from '../api/types'
@@ -118,6 +118,7 @@ export function RacksPage({
   const [formMsg, setFormMsg] = useState('')
   const [editMode, setEditMode] = useState(false)
   const [actionMenuOpen, setActionMenuOpen] = useState(false)
+  const [toolboxOpen, setToolboxOpen] = useState(false)
   const [sensorsOpen, setSensorsOpen] = useState(false)
   const [mapViewMode, setMapViewMode] = useState<'floorplan' | 'power'>('floorplan')
   const [floorEditorOpen, setFloorEditorOpen] = useState(false)
@@ -128,17 +129,32 @@ export function RacksPage({
   const [redoStack, setRedoStack] = useState<RackEditOp[]>([])
   const devVersionMap = useRef<Map<string, number>>(new Map())
   const actionMenuRef = useRef<HTMLDivElement>(null)
+  const toolboxRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (!actionMenuOpen) return
+    if (!actionMenuOpen && !toolboxOpen) return
     const onDocClick = (e: MouseEvent) => {
-      if (actionMenuRef.current && !actionMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node
+      if (actionMenuOpen && actionMenuRef.current && !actionMenuRef.current.contains(target)) {
         setActionMenuOpen(false)
+      }
+      if (toolboxOpen && toolboxRef.current && !toolboxRef.current.contains(target)) {
+        setToolboxOpen(false)
+      }
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setActionMenuOpen(false)
+        setToolboxOpen(false)
       }
     }
     document.addEventListener('mousedown', onDocClick)
-    return () => document.removeEventListener('mousedown', onDocClick)
-  }, [actionMenuOpen])
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onDocClick)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [actionMenuOpen, toolboxOpen])
 
   // Room form state
   const [rmParentId, setRmParentId] = useState('')
@@ -465,36 +481,6 @@ export function RacksPage({
           <span className="hidden md:inline text-[11px] font-mono shrink-0" style={{ color: 'var(--text-3)' }}>
             {rooms.length} 机房
           </span>
-          {activeRoomId && (
-            <a
-              href={api.devicesExportUrl(activeRoomId)}
-              download
-              className="sw-btn-ghost py-1 px-2 text-[11px] shrink-0 hidden sm:inline-flex items-center"
-              title="导出当前机房设备资产台账（CSV）"
-            >
-              导出设备 CSV
-            </a>
-          )}
-          {activeRoomId && (
-            <button
-              type="button"
-              onClick={() => setCapacityModalOpen(true)}
-              className="sw-btn-ghost py-1 px-2 text-[11px] shrink-0 hidden sm:inline-flex items-center"
-              title="查看机柜 U 位/电力容量规划并获取新设备智能上架推荐"
-            >
-              容量规划
-            </button>
-          )}
-          {canEdit && activeRoomId && (
-            <button
-              type="button"
-              onClick={() => setImportModalOpen(true)}
-              className="sw-btn-ghost py-1 px-2 text-[11px] shrink-0 hidden sm:inline-flex items-center"
-              title="通过 CSV 模板预检并批量导入设备"
-            >
-              批量导入
-            </button>
-          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
@@ -534,11 +520,105 @@ export function RacksPage({
             </button>
           )}
 
+          {activeRoomId && (
+            <div ref={toolboxRef} className="relative">
+              <button
+                type="button"
+                aria-expanded={toolboxOpen}
+                aria-haspopup="menu"
+                onClick={() => {
+                  setActionMenuOpen(false)
+                  setToolboxOpen((v) => !v)
+                }}
+                className="sw-btn-ghost py-1.5 px-2.5 inline-flex items-center gap-1.5"
+              >
+                <Wrench size={12} />
+                <span>机房工具箱</span>
+                <ChevronDown size={12} className={`transition-transform ${toolboxOpen ? 'rotate-180' : ''}`} />
+              </button>
+              {toolboxOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 mt-1.5 w-52 border shadow-xl z-30 py-1 text-xs"
+                  style={{ background: 'var(--rail)', borderColor: 'var(--border-strong)' }}
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setToolboxOpen(false)
+                      setCapacityModalOpen(true)
+                    }}
+                    className="w-full text-left px-3 py-2 hover:bg-white/5 cursor-pointer flex flex-col gap-0.5"
+                  >
+                    <span className="font-medium">容量规划与上架推荐</span>
+                    <span className="text-[10px]" style={{ color: 'var(--text-3)' }}>
+                      评估机柜 U 位、电力余量并智能选位
+                    </span>
+                  </button>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setToolboxOpen(false)
+                        setImportModalOpen(true)
+                      }}
+                      className="w-full text-left px-3 py-2 hover:bg-white/5 cursor-pointer flex flex-col gap-0.5"
+                    >
+                      <span className="font-medium">批量 CSV 导入设备</span>
+                      <span className="text-[10px]" style={{ color: 'var(--text-3)' }}>
+                        模板校验并一键批量上架资产
+                      </span>
+                    </button>
+                  )}
+                  <a
+                    role="menuitem"
+                    href={api.devicesExportUrl(activeRoomId)}
+                    download
+                    onClick={() => setToolboxOpen(false)}
+                    className="block w-full text-left px-3 py-2 hover:bg-white/5 cursor-pointer"
+                  >
+                    <div className="font-medium">导出设备台账 CSV</div>
+                    <div className="text-[10px]" style={{ color: 'var(--text-3)' }}>
+                      下载当前机房全量设备清单
+                    </div>
+                  </a>
+                  {activeRack && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setToolboxOpen(false)
+                        setQrOpen(true)
+                      }}
+                      className="w-full text-left px-3 py-2 border-t hover:bg-white/5 cursor-pointer flex items-center gap-2"
+                      style={{ borderColor: 'var(--border)' }}
+                    >
+                      <QrCode size={12} className="shrink-0" style={{ color: 'var(--text-3)' }} />
+                      <div className="min-w-0">
+                        <div className="font-medium truncate">机柜扫码标签 ({activeRack.code})</div>
+                        <div className="text-[10px]" style={{ color: 'var(--text-3)' }}>
+                          生成离线二维码 / NFC 贴纸
+                        </div>
+                      </div>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {canEdit && (
             <div ref={actionMenuRef} className="relative">
               <button
                 type="button"
-                onClick={() => setActionMenuOpen((v) => !v)}
+                aria-expanded={actionMenuOpen}
+                aria-haspopup="menu"
+                onClick={() => {
+                  setToolboxOpen(false)
+                  setActionMenuOpen((v) => !v)
+                }}
                 className="sw-btn py-1.5 px-3 inline-flex items-center gap-1.5"
               >
                 <Plus size={12} />
@@ -826,17 +906,6 @@ export function RacksPage({
                       </option>
                     ))}
                   </select>
-                  {activeRack && (
-                    <button
-                      type="button"
-                      onClick={() => setQrOpen(true)}
-                      title="生成机柜二维码/NFC直达标签"
-                      className="sw-btn-ghost py-1 px-2 text-xs inline-flex items-center gap-1"
-                    >
-                      <QrCode size={12} />
-                      <span>扫码标签</span>
-                    </button>
-                  )}
                 </div>
               )}
             </div>

@@ -6,37 +6,39 @@
 
 ## 1. 仓库目标与目录规划
 
-本项目是一个轻量化、高性能、多厂商兼容的分布式机房基础设施可视化平台（DCIM + NMS + 动环监控）。
+本项目（**SiteWard**）是一个开源、轻量化的 **多城市职场治理 × 轻量机房 DCIM** 一体化工作台（Apache-2.0），核心治理与机房台账仅强依赖 PostgreSQL 16，时序遥测默认关闭按需开启。
 
 ```text
 dcim/
+├── README.md / README.en.md # 中英双语开源主门面
+├── LICENSE                  # Apache License 2.0
+├── CHANGELOG.md             # 语义化版本变更日志
+├── CONTRIBUTING.md          # 开源贡献与测试指南
 ├── ARCHITECTURE.md          # 系统总体架构、数据库 DDL、协议与指标规范
-├── DEVICE_CATALOG.md        # 标准设备清单库（Huawei/Cisco/UPS/PDU/服务器/动环）
+├── DEVICE_CATALOG.md        # 标准设备清单库（51 款网络/UPS/PDU/服务器/动环）
 ├── AGENTS.md                # 本文件：开发约束与 Agent 协作规则
 ├── catalog/                 # 声明式设备物模型库（高兼容核心，非硬编码）
 │   ├── profiles/            # YAML 物模型定义（厂商型号 + 标准协议兜底模板）
 │   └── assets/              # 高清矢量 SVG 设备正面板图 & 图标资源
-├── deploy/                  # Docker Compose、可选边缘 Telegraf/Oxidized 模板配置
-├── backend/                 # Go 控制面、API、WebSocket、配置编译器、内置采控池、仿真器
-│   ├── cmd/server/          # 服务入口
+├── deploy/                  # docker-compose.prod.yml / demo.yml / ha 及边缘模板
+├── scripts/                 # E2E 冒烟与浏览器全链路校验脚本 (e2e_smoke.mjs)
+├── backend/                 # Go 1.25 控制面、REST/WS API、OpenAPI 3.1、内置采控池
+│   ├── cmd/server/          # 服务入口（支持 -tags "nodemo notelemetry" 精简构建）
 │   ├── internal/
 │   │   ├── domain/          # 领域实体与 DTO
-│   │   ├── store/           # PG16 分区与微批护盾 / 内置 tstorage TSDB (或外接 VM) / LocalBus (或外接 NATS) / Excel
-│   │   ├── poller/          # 内置 16 并发 gosnmp 采集池、Trap 接收与只读 SSH 配置抓取
-│   │   ├── profile/         # YAML Profile 加载、校验、三层兼容匹配与 Telegraf 编译
-│   │   ├── simulator/       # 仿真数据与故障演练引擎（走真实写入协议）
-│   │   ├── api/             # REST + WebSocket + JWT/RBAC 路由
-│   │   └── collector/       # 边缘采集器管理、配置热下发与事件消费
-│   └── migrations/          # SQL 迁移脚本
-└── frontend/                # React 19 + TypeScript + Vite + Tailwind + shadcn/ui
+│   │   ├── store/           # PG16 存储、加密备份/S3、PDF 报告、全文检索、时间线
+│   │   ├── poller/          # 可选 SNMP/SSH 采集池与只读配置抓取
+│   │   ├── profile/         # YAML Profile 加载、三层兼容匹配与 Telegraf 编译
+│   │   ├── simulator/       # 演示仿真引擎（nodemo 标签可完全裁剪）
+│   │   ├── api/             # REST + WebSocket + JWT 吊销/RBAC/CSRF/Scoped PAT
+│   │   └── obs/             # 结构化 JSON 日志与 Prometheus /metrics
+│   └── migrations/          # 001–017 幂等 SQL 迁移脚本
+└── frontend/                # React 19 + TypeScript + Vite + Tailwind v4 + Vitest
     └── src/
-        ├── pages/           # 城市总览 / 机房平面图 / 机柜与设备 / 告警事件 / 设备库
-        ├── components/
-        │   ├── floorplan/   # 2D 机房机柜与传感器平面图（SVG/Konva）
-        │   ├── rack/        # 2D 机柜正反面 U 位图 & 交互式端口面板
-        │   ├── telemetry/   # ECharts 流量曲线 + 波动事件标记 + 动环卡片
-        │   └── config/      # Monaco DiffEditor 设备配置审计视图
-        └── api/             # 类型安全的 API Client & WebSocket Hook
+        ├── pages/           # 职场治理 / 机房 DCIM / 系统设置页面
+        ├── components/      # governance / rack / inspector / settings / command / ui
+        ├── app/             # 路由与离线飞检 IndexedDB 队列
+        └── api/             # 分域类型 (types/*.ts) 与统一 API Client
 ```
 
 ---
@@ -63,8 +65,13 @@ dcim/
    * 后端控制面必须保持无状态可水平扩展；后台单例任务（仿真器、基线波动检测、Webhook 告警发送）必须受 Leader 租约保护，严禁多节点同时重复触发。
    * 节点间必须维持周期性双向互检（Peer Health Probe）与心跳续约，任意节点失联须自动触发 `node_offline` 事件并在 10 秒内完成 Leader 故障切换。
 9. **治理为核心、监控可插拔（零维护拖累）**
-   * 职场治理核心功能（台账、专线、检查表、飞检、整改、复盘、月报）仅强依赖 PostgreSQL；当 `VM_URL` / `NATS_URL` 未配置或 `ENABLE_TELEMETRY=false` 时，服务必须优雅降级并正常启动。
+   * 职场治理与轻量 DCIM 核心功能仅强依赖 PostgreSQL；当 `VM_URL` / `NATS_URL` 未配置或 `ENABLE_TELEMETRY=false` 时，服务必须优雅降级并正常启动。
    * 权限控制必须同时校验「角色（`admin/reviewer/site_owner/vendor/viewer`）」与「职场/供应商归属范围」，严禁供应商越权查看非己方整改单。
+10. **双引擎信息架构收敛与零污染冷启动**
+    * 侧栏严格按「总览 / 职场治理 / 机房 DCIM / 系统设置」分组；低频企业运维与集成能力（API 令牌、SSO、Webhook 审计、系统诊断、加密备份与审计日志）统一折叠于「系统设置 → 高级运维与集成」按需展开，禁止堆砌主工具栏。
+    * 生产空库启动（`SEED_DEMO=false`）禁止自动写入模拟业务数据；仅在管理员主动点击引导或调用 `POST /api/v1/governance/checklists/import-builtin` 时幂等导入 4 套内置标准验收模板。
+11. **优先标准库、严控重依赖膨胀**
+    * 后端加密备份（AES-256-GCM）、S3 SigV4 上传、ZIP + SHA-256 证据包及前端二维码生成均优先使用标准库/纯代码实现，避免引入不必要的外部依赖。
 
 ---
 
@@ -105,6 +112,7 @@ dcim/
   * 离线/未接线：`slate` (`#64748b`)
 
 ### 变更验证要求
-* 每次修改后端代码后必须执行：`cd backend && go test ./... && go vet ./...`
-* 每次修改前端代码后必须执行：`cd frontend && npm run typecheck && npm run build`
+* 每次修改后端代码后必须执行：`cd backend && go vet ./... && go test -race ./... && go build -tags "nodemo notelemetry" -o /tmp/siteward-lean ./cmd/server`
+* 每次修改前端代码后必须执行：`cd frontend && npm run lint && npx tsc --noEmit && npm test && npm run build`
+* 涉及关键流程、权限或页面导航改动时，使用全新 PostgreSQL 16 数据库运行 `MODE=browser node scripts/e2e_smoke.mjs` 完成全链路与无头浏览器回归。
 * 每次修改 `catalog/profiles/*.yaml` 后必须校验 YAML 合法性与必填字段完整性。

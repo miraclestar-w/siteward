@@ -176,27 +176,19 @@ async function runClosureFlow(token) {
   assert(templates.status === 200, `list checklists failed: ${templates.status}`)
   let tplId = Array.isArray(templates.json?.items) && templates.json.items.length > 0 ? templates.json.items[0].id : ''
   if (!tplId) {
-    const createTpl = await apiReq(
-      '/api/v1/governance/checklists',
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          name: 'E2E 机房日常飞检模板',
-          category: 'comprehensive',
-          description: '生产 E2E 自动创建标准巡检模板',
-          items: [
-            { key: 'door_alarm', title: '弱电间门禁闭锁与告警联动', category: 'access', require_photo: true, weight: 20, sort_order: 1 },
-            { key: 'rack_grounding', title: '机柜接地铜排与配电标签完整', category: 'power', require_photo: false, weight: 20, sort_order: 2 },
-          ],
-        }),
-      },
-      token,
+    // Test empty-DB starter pack one-click idempotent import
+    const imp1 = await apiReq('/api/v1/governance/checklists/import-builtin', { method: 'POST' }, token)
+    assert(
+      imp1.status === 200 && imp1.json?.inserted_count === 4 && Array.isArray(imp1.json?.items) && imp1.json.items.length === 4,
+      `import-builtin first call failed: ${imp1.status} ${imp1.text}`,
     )
-    assert(createTpl.status === 201 && createTpl.json?.id, `bootstrap checklist failed: ${createTpl.status} ${createTpl.text}`)
-    tplId = createTpl.json.id
-    const approveTpl = await apiReq(`/api/v1/governance/checklists/${tplId}/approve`, { method: 'POST' }, token)
-    assert(approveTpl.status === 200, `approve checklist failed: ${approveTpl.status}`)
-    console.log(`  [PASS] Bootstrapped & approved checklist template on empty production DB (${tplId})`)
+    const imp2 = await apiReq('/api/v1/governance/checklists/import-builtin', { method: 'POST' }, token)
+    assert(
+      imp2.status === 200 && imp2.json?.inserted_count === 0 && imp2.json?.skipped_count === 4,
+      `import-builtin idempotency failed: ${imp2.status} ${imp2.text}`,
+    )
+    tplId = imp1.json.items[0].id
+    console.log(`  [PASS] Empty-DB one-click builtin checklist pack imported (4 templates, idempotent)`)
   }
 
   // 1. Create inspection
@@ -837,29 +829,37 @@ async function runBrowserE2E(shareToken) {
       const input = document.querySelector('input[placeholder*="全站检索"]');
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     })()`)
-    await waitForText('系统状态与审计')
+    await waitForText('高级运维与集成')
     console.log('  [PASS] Cmd+K Command Palette fuzzy jump -> SettingsPage via keyboard Enter')
 
-    // 3b. Switch to Audit & Backup tab -> verify OpenAPI 3.1, Scoped API Token & System Diagnostics panel
+    // 3b. Switch to Advanced Operations & Integrations tab -> expand accordions for OpenAPI 3.1, Scoped API Token & Diagnostics
     await evalJS(`(() => {
       const btns = Array.from(document.querySelectorAll('button'));
-      const tab = btns.find((b) => b.textContent && b.textContent.includes('系统状态与审计'));
+      const tab = btns.find((b) => b.textContent && b.textContent.includes('高级运维与集成'));
       if (tab) tab.click();
+    })()`)
+    await waitForText('开放 API（OpenAPI 3.1）与 Scoped API 令牌')
+    await evalJS(`(() => {
+      const btns = Array.from(document.querySelectorAll('button'));
+      for (const label of ['开放 API（OpenAPI 3.1）与 Scoped API 令牌', '系统运行诊断、安全基线与孤儿附件回收']) {
+        const b = btns.find((x) => x.textContent && x.textContent.includes(label));
+        if (b) b.click();
+      }
     })()`)
     await waitForText('API 访问令牌（Scoped PAT）')
     await waitForText('查看 OpenAPI 3.1 JSON')
     await waitForText('系统运行诊断、安全基线与附件存储体检')
-    console.log('  [PASS] Settings -> Audit renders Scoped API Token, OpenAPI 3.1 & System Diagnostics panel')
+    console.log('  [PASS] Settings -> Advanced accordions render Scoped API Token, OpenAPI 3.1 & System Diagnostics on demand')
 
-    // 3c. Switch to Alerts tab & confirm WeCom + Feishu + DingTalk inputs render
+    // 3c. Switch to Notifications & Maintenance tab & confirm WeCom + Feishu + DingTalk inputs render
     await evalJS(`(() => {
       const btns = Array.from(document.querySelectorAll('button'));
-      const tab = btns.find((b) => b.textContent && b.textContent.includes('告警'));
+      const tab = btns.find((b) => b.textContent && b.textContent.includes('通知与维护'));
       if (tab) tab.click();
     })()`)
     await waitForText('企业微信机器人 Webhook')
     await waitForText('飞书自定义机器人 Webhook')
-    console.log('  [PASS] Settings -> Alerts renders DingTalk, WeCom & Feishu multi-channel webhook controls')
+    console.log('  [PASS] Settings -> Notifications renders DingTalk, WeCom & Feishu multi-channel webhook controls')
 
     // 4. Logout / clear cookie & open public read-only snapshot URL
     await send('Network.clearBrowserCookies')

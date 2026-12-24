@@ -10,9 +10,15 @@ interface Props {
   isAdmin: boolean
   telemetryEnabled: boolean
   simulatorEnabled: boolean
+  hideIntegrationsAndDiagnostics?: boolean
 }
 
-export function SettingsAuditBackupTab({ isAdmin, telemetryEnabled, simulatorEnabled }: Props) {
+export function SettingsAuditBackupTab({
+  isAdmin,
+  telemetryEnabled,
+  simulatorEnabled,
+  hideIntegrationsAndDiagnostics = false,
+}: Props) {
   const qc = useQueryClient()
   const [auditQuery, setAuditQuery] = useState('')
   const [auditAction, setAuditAction] = useState('')
@@ -188,25 +194,29 @@ export function SettingsAuditBackupTab({ isAdmin, telemetryEnabled, simulatorEna
         </div>
       )}
 
-      <div className="dcim-card p-5 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-sm font-semibold">开放 API 规范与外部系统集成（OpenAPI 3.1）</h2>
-          <div className="text-[11px] font-mono mt-0.5" style={{ color: 'var(--text-3)' }}>
-            支持 CMDB、ITSM、Ansible、Terraform 与外部监控系统通过标准 REST / Webhook 对接
+      {!hideIntegrationsAndDiagnostics && (
+        <>
+          <div className="dcim-card p-5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold">开放 API 规范与外部系统集成（OpenAPI 3.1）</h2>
+              <div className="text-[11px] font-mono mt-0.5" style={{ color: 'var(--text-3)' }}>
+                支持 CMDB、ITSM、Ansible、Terraform 与外部监控系统通过标准 REST / Webhook 对接
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <a href="/api/v1/openapi.json" target="_blank" rel="noreferrer" className="sw-btn-ghost py-1.5 px-3">
+                查看 OpenAPI 3.1 JSON
+              </a>
+              <a href="/api/v1/openapi.json" download="siteward-openapi-3.1.json" className="sw-btn-ghost py-1.5 px-3">
+                下载 API 规范
+              </a>
+            </div>
           </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <a href="/api/v1/openapi.json" target="_blank" rel="noreferrer" className="sw-btn-ghost py-1.5 px-3">
-            查看 OpenAPI 3.1 JSON
-          </a>
-          <a href="/api/v1/openapi.json" download="siteward-openapi-3.1.json" className="sw-btn-ghost py-1.5 px-3">
-            下载 API 规范
-          </a>
-        </div>
-      </div>
 
-      <ApiTokensPanel isAdmin={isAdmin} />
-      {isAdmin && <SystemDiagnosticsPanel />}
+          <ApiTokensPanel isAdmin={isAdmin} />
+          {isAdmin && <SystemDiagnosticsPanel />}
+        </>
+      )}
 
       <div className="dcim-card p-4 sm:p-6 space-y-3 min-w-0">
         <div className="flex flex-wrap items-center justify-between gap-2">

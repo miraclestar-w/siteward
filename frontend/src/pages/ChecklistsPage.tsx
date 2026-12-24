@@ -13,6 +13,7 @@ export function ChecklistsPage({ canApprove }: Props) {
   const { data } = useQuery({ queryKey: ['gov-checklists'], queryFn: api.checklists })
 
   const [showCreate, setShowCreate] = useState(false)
+  const [importNotice, setImportNotice] = useState('')
   const [code, setCode] = useState('')
   const [name, setName] = useState('')
   const [category, setCategory] = useState<ChecklistTemplate['category']>('network')
@@ -57,18 +58,44 @@ export function ChecklistsPage({ canApprove }: Props) {
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['gov-checklists'] }),
   })
 
+  const importBuiltinMut = useMutation({
+    mutationFn: api.importBuiltinChecklists,
+    onSuccess: (res) => {
+      setImportNotice(
+        res.inserted_count > 0
+          ? `已导入 ${res.inserted_count} 套标准模板（跳过 ${res.skipped_count} 套已存在）`
+          : `4 套内置标准模板均已存在`,
+      )
+      void qc.invalidateQueries({ queryKey: ['gov-checklists'] })
+      setTimeout(() => setImportNotice(''), 4000)
+    },
+  })
+
   return (
     <div className="space-y-5">
       <div className="dcim-card p-5 flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-sm font-semibold">验收标准</h2>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <h2 className="text-sm font-semibold">验收标准</h2>
+          {importNotice && <span className="text-xs font-mono text-emerald-400">{importNotice}</span>}
+        </div>
+        <div className="flex flex-wrap items-center gap-2.5">
           <span className="text-xs font-mono" style={{ color: 'var(--text-3)' }}>
             {(data?.items ?? []).length} 套
           </span>
           {canApprove && (
-            <button onClick={() => setShowCreate(!showCreate)} className="sw-btn">
-              + 新建模板
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={importBuiltinMut.isPending}
+                onClick={() => importBuiltinMut.mutate()}
+                className="sw-btn-ghost"
+              >
+                {importBuiltinMut.isPending ? '导入中...' : '一键导入标准模板包'}
+              </button>
+              <button onClick={() => setShowCreate(!showCreate)} className="sw-btn">
+                + 新建模板
+              </button>
+            </>
           )}
         </div>
       </div>
