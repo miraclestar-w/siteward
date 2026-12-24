@@ -43,6 +43,8 @@ import type {
   PatchPort,
   PeripheralPrinter,
   PowerRedundancyFinding,
+  ProfilePortSyncResult,
+  ProfileUConflict,
   ProvisioningBundle,
   Rack,
   Rectification,
@@ -67,6 +69,17 @@ export class AuthError extends Error {
   constructor(msg: string) {
     super(msg)
     this.name = 'AuthError'
+  }
+}
+
+export class ApiHttpError extends Error {
+  status: number
+  payload?: { error?: string; conflicts?: ProfileUConflict[]; [key: string]: unknown }
+  constructor(status: number, message: string, payload?: { error?: string; conflicts?: ProfileUConflict[]; [key: string]: unknown }) {
+    super(message)
+    this.name = 'ApiHttpError'
+    this.status = status
+    this.payload = payload
   }
 }
 
@@ -313,7 +326,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (!resp.ok) {
     const errText = await resp.text()
-    throw new Error(errText || `HTTP ${resp.status}`)
+    try {
+      const parsed = JSON.parse(errText) as { error?: string; conflicts?: ProfileUConflict[]; [key: string]: unknown }
+      throw new ApiHttpError(resp.status, parsed.error || errText || `HTTP ${resp.status}`, parsed)
+    } catch (e) {
+      if (e instanceof ApiHttpError) throw e
+      throw new ApiHttpError(resp.status, errText || `HTTP ${resp.status}`)
+    }
   }
   return (await resp.json()) as T
 }
@@ -442,6 +461,61 @@ export const api = {
 
   profiles: () => request<{ items: DeviceProfile[] }>('/api/v1/profiles'),
 
+  profile: (id: string) => request<DeviceProfile>(`/api/v1/profiles/${encodeURIComponent(id)}`),
+
+  createProfile: (body: Partial<DeviceProfile>) =>
+    request<DeviceProfile>('/api/v1/profiles', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  updateDeviceProfile: (id: string, body: Partial<DeviceProfile>) =>
+    request<DeviceProfile>(`/api/v1/profiles/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+
+  cloneProfile: (id: string, body?: { slug?: string; vendor?: string; model?: string }) =>
+    request<DeviceProfile>(`/api/v1/profiles/${encodeURIComponent(id)}/clone`, {
+      method: 'POST',
+      body: JSON.stringify(body || {}),
+    }),
+
+  resetProfileDefault: (id: string) =>
+    request<DeviceProfile>(`/api/v1/profiles/${encodeURIComponent(id)}/reset-default`, {
+      method: 'POST',
+    }),
+
+  archiveProfile: (id: string, archived: boolean) =>
+    request<DeviceProfile>(`/api/v1/profiles/${encodeURIComponent(id)}/archive`, {
+      method: 'POST',
+      body: JSON.stringify({ archived }),
+    }),
+
+  deleteProfile: (id: string) =>
+    request<{ deleted: boolean; id: string }>(`/api/v1/profiles/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  syncProfilePorts: (id: string) =>
+    request<ProfilePortSyncResult>(`/api/v1/profiles/${encodeURIComponent(id)}/sync-ports`, {
+      method: 'POST',
+    }),
+
+  syncDevicePorts: (deviceId: string) =>
+    request<ProfilePortSyncResult>(`/api/v1/devices/${encodeURIComponent(deviceId)}/sync-ports`, {
+      method: 'POST',
+    }),
+
+  exportProfileYaml: (id: string) =>
+    request<{ slug: string; yaml: string }>(`/api/v1/profiles/${encodeURIComponent(id)}/export-yaml?format=json`),
+
+  importProfileYaml: (yaml_text: string, preview = false) =>
+    request<{ slug: string; created?: boolean; profile: DeviceProfile; yaml: string }>('/api/v1/profiles/import-yaml', {
+      method: 'POST',
+      body: JSON.stringify({ yaml_text, preview }),
+    }),
+
   collectors: () => request<{ items: Collector[] }>('/api/v1/collectors'),
 
   clusterStatus: () => request<ClusterStatus>('/api/v1/cluster/status'),
@@ -566,10 +640,10 @@ export const api = {
   inspectionPlans: () => request<{ items: InspectionPlan[] }>('/api/v1/governance/plans'),
   generateInspectionPlan: (body: { month?: string; target_coverage_pct?: number; random_seed?: number }) =>
     request<InspectionPlan>('/api/v1/governance/plans/generate', { method: 'POST', body: JSON.stringify(body) }),
-  importNetBoxProfile: (yaml_text: string, category?: string) =>
-    request<{ slug: string; yaml: string }>('/api/v1/catalog/import-netbox', {
+  importNetBoxProfile: (yaml_text: string, category?: string, preview = false) =>
+    request<{ slug: string; created?: boolean; profile: DeviceProfile; yaml: string }>('/api/v1/catalog/import-netbox', {
       method: 'POST',
-      body: JSON.stringify({ yaml_text, category: category || '' }),
+      body: JSON.stringify({ yaml_text, category: category || '', preview }),
     }),
   uploadAttachment: async (file: File, opts?: { location_id?: string; entity_type?: string; entity_id?: string }) => {
     const fd = new FormData()

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ArrowDown, ArrowUp, GripVertical, PackageMinus, Pencil, Plus, Redo2, SlidersHorizontal, Trash2, Undo2 } from 'lucide-react'
 import type { Device, Rack } from '../../api/types'
+import { DynamicFaceplateSVG } from '../catalog/DynamicFaceplateSVG'
 import { DeviceCategoryIcon, categoryMeta } from './DeviceCategoryIcon'
 import { StatusBadge } from '../ui/StatusBadge'
 
@@ -623,16 +624,25 @@ export function RackElevationView({
                     </div>
                   </div>
 
-                  {!editMode && dev.front_image_url && (
+                  {!editMode && (
                     <div
-                      className="hidden sm:flex items-center justify-center px-1 py-0.5 border shrink-0"
-                      style={{ background: '#0a0d14', borderColor: '#252b38' }}
+                      className="hidden sm:flex items-center justify-center px-1 py-0.5 border shrink-0 overflow-hidden"
+                      style={{
+                        background: '#080c15',
+                        borderColor: '#252b38',
+                        width: '124px',
+                        height: `${Math.min(46, 24 + (uSpan - 1) * 12)}px`,
+                      }}
                     >
-                      <img
-                        src={dev.front_image_url}
-                        alt={dev.model}
-                        className="object-contain w-[108px] 2xl:w-[136px]"
-                        style={{ height: `${Math.min(44, 22 + (uSpan - 1) * 12)}px` }}
+                      <DynamicFaceplateSVG
+                        category={dev.category}
+                        vendor={dev.vendor}
+                        model={dev.model}
+                        uSize={uSpan}
+                        portLayout={dev.port_layout}
+                        frontImageUrl={dev.front_image_url}
+                        powerInputs={dev.power_inputs}
+                        compact
                       />
                     </div>
                   )}

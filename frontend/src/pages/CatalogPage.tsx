@@ -1,19 +1,42 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronRight, FileUp, Search } from 'lucide-react'
+import {
+  Archive,
+  ArchiveRestore,
+  ChevronRight,
+  Copy,
+  Download,
+  Edit3,
+  FileUp,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Trash2,
+} from 'lucide-react'
 import { api } from '../api/client'
 import type { DeviceProfile } from '../api/types'
+import { DynamicFaceplateSVG } from '../components/catalog/DynamicFaceplateSVG'
+import { ProfileEditorModal } from '../components/catalog/ProfileEditorModal'
+import { ProfileYamlModal } from '../components/catalog/ProfileYamlModal'
 import { DeviceCategoryIcon, categoryMeta } from '../components/rack/DeviceCategoryIcon'
+import { downloadBlob } from '../lib/download'
 
 const CATEGORY_ORDER = [
   'switch',
   'router',
   'firewall',
   'server',
+  'storage',
+  'kvm',
   'ups',
   'ups_battery',
   'pdu',
+  'patch_panel',
   'odf',
+  'cable_manager',
+  'blank_panel',
+  'shelf',
   'ap',
   'ac',
   'access_control',
@@ -25,30 +48,132 @@ const CATEGORY_ORDER = [
   'gateway',
 ]
 
-export function CatalogPage({ isAdmin = false }: { isAdmin?: boolean }) {
+function eolBadge(eolDate?: string | null): { label: string; color: string } | null {
+  if (!eolDate) return null
+  const t = Date.parse(eolDate)
+  if (Number.isNaN(t)) return null
+  const days = Math.ceil((t - Date.now()) / (24 * 3600 * 1000))
+  if (days < 0) return { label: `已过保 (${eolDate})`, color: '#f43f5e' }
+  if (days <= 180) return { label: `${days}天内过保`, color: '#f59e0b' }
+  return null
+}
+
+function sourceLabel(src?: string): { label: string; color: string } {
+  switch (src) {
+    case 'custom':
+      return { label: '自定义', color: '#38bdf8' }
+    case 'netbox':
+      return { label: 'NetBox', color: '#a78bfa' }
+    default:
+      return { label: '内置', color: '#94a3b8' }
+  }
+}
+
+export function CatalogPage({
+  isAdmin = false,
+  canEdit = false,
+}: {
+  isAdmin?: boolean
+  canEdit?: boolean
+}) {
   const qc = useQueryClient()
+  const allowEdit = canEdit || isAdmin
   const { data } = useQuery({ queryKey: ['profiles'], queryFn: api.profiles })
   const items = useMemo(() => data?.items ?? [], [data?.items])
 
   const [keyword, setKeyword] = useState('')
   const [catFilter, setCatFilter] = useState('all')
   const [vendorFilter, setVendorFilter] = useState('all')
-  const [expandedCats, setExpandedCats] = useState<Set<string>>(() => new Set(['switch', 'ups']))
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'builtin' | 'custom' | 'netbox'>('all')
+  const [eolOnly, setEolOnly] = useState(false)
+  const [showArchived, setShowArchived] = useState(false)
+  const [expandedCats, setExpandedCats] = useState<Set<string>>(() => new Set(['switch', 'server', 'ups', 'patch_panel']))
   const [expandedSlug, setExpandedSlug] = useState<string>('')
-  const [importOpen, setImportOpen] = useState(false)
-  const [netboxYaml, setNetboxYaml] = useState('')
-  const [importCat, setImportCat] = useState('switch')
-  const [importResult, setImportResult] = useState('')
 
-  const importMut = useMutation({
-    mutationFn: () => api.importNetBoxProfile(netboxYaml, importCat),
-    onSuccess: (res) => {
-      setImportResult(`已转换并导入物模型：${res.slug}`)
-      setNetboxYaml('')
-      void qc.invalidateQueries({ queryKey: ['profiles'] })
-    },
-    onError: (e: Error) => setImportResult(`导入失败：${e.message}`),
+  const [editorTarget, setEditorTarget] = useState<{ open: boolean; profile: DeviceProfile | null }>({
+    open: false,
+    profile: null,
   })
+  const [yamlModalOpen, setYamlModalOpen] = useState(false)
+  const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
+
+  const notify = (kind: 'ok' | 'err', text: string) => {
+    setToast({ kind, text })
+  }
+
+  const cloneMut = useMutation({
+    mutationFn: (p: DeviceProfile) => api.cloneProfile(p.id),
+    onSuccess: (cloned) => {
+      void qc.invalidateQueries({ queryKey: ['profiles'] })
+      notify('ok', `已克隆为自定义型号：${cloned.vendor} ${cloned.model}`)
+      setEditorTarget({ open: true, profile: cloned })
+    },
+    onError: (e: Error) => notify('err', `克隆失败：${e.message}`),
+  })
+
+  const resetMut = useMutation({
+    mutationFn: (p: DeviceProfile) => api.resetProfileDefault(p.id),
+    onSuccess: (p) => {
+      void qc.invalidateQueries({ queryKey: ['profiles'] })
+      notify('ok', `已将 ${p.vendor} ${p.model} 恢复为出厂标准参数`)
+    },
+    onError: (e: Error) => notify('err', `恢复失败：${e.message}`),
+  })
+
+  const archiveMut = useMutation({
+    mutationFn: ({ id, archived }: { id: string; archived: boolean }) => api.archiveProfile(id, archived),
+    onSuccess: (p) => {
+      void qc.invalidateQueries({ queryKey: ['profiles'] })
+      notify('ok', p.is_archived ? `已归档 ${p.model}` : `已恢复启用 ${p.model}`)
+    },
+    onError: (e: Error) => notify('err', `操作失败：${e.message}`),
+  })
+
+  const deleteMut = useMutation({
+    mutationFn: (id: string) => api.deleteProfile(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['profiles'] })
+      notify('ok', '已删除未引用的自定义型号')
+    },
+    onError: (e: Error) => notify('err', `删除失败：${e.message}`),
+  })
+
+  const syncPortsMut = useMutation({
+    mutationFn: (id: string) => api.syncProfilePorts(id),
+    onSuccess: (res) => {
+      void qc.invalidateQueries({ queryKey: ['devices'] })
+      notify('ok', `安全增量补口完成：检查 ${res.devices_checked} 台设备，新增 ${res.ports_added} 个缺失端口`)
+    },
+    onError: (e: Error) => notify('err', `增量补口失败：${e.message}`),
+  })
+
+  const handleExportYaml = async (p: DeviceProfile) => {
+    try {
+      const res = await api.exportProfileYaml(p.id)
+      downloadBlob(res.yaml, `${res.slug}.yaml`, 'application/x-yaml;charset=utf-8')
+      notify('ok', `已导出 ${res.slug}.yaml`)
+    } catch (e) {
+      notify('err', `导出失败：${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+
+  const stats = useMemo(() => {
+    let builtin = 0
+    let custom = 0
+    let netbox = 0
+    let customized = 0
+    let eolWarn = 0
+    let archived = 0
+    for (const p of items) {
+      if (p.is_archived) archived++
+      if (p.source === 'custom') custom++
+      else if (p.source === 'netbox') netbox++
+      else builtin++
+      if (p.is_customized) customized++
+      if (eolBadge(p.eol_date)) eolWarn++
+    }
+    return { total: items.length, builtin, custom, netbox, customized, eolWarn, archived }
+  }, [items])
 
   const vendors = useMemo(
     () => Array.from(new Set(items.map((p) => p.vendor))).sort((a, b) => a.localeCompare(b)),
@@ -56,26 +181,30 @@ export function CatalogPage({ isAdmin = false }: { isAdmin?: boolean }) {
   )
 
   const categoriesPresent = useMemo(() => {
-    const present = new Set(items.map((p) => p.category))
+    const present = new Set(items.filter((p) => showArchived || !p.is_archived).map((p) => p.category))
     return CATEGORY_ORDER.filter((c) => present.has(c)).concat(
       Array.from(present).filter((c) => !CATEGORY_ORDER.includes(c)),
     )
-  }, [items])
+  }, [items, showArchived])
 
   const filtered = useMemo(() => {
     const q = keyword.trim().toLowerCase()
     return items.filter((p) => {
+      if (!showArchived && p.is_archived) return false
       if (catFilter !== 'all' && p.category !== catFilter) return false
       if (vendorFilter !== 'all' && p.vendor !== vendorFilter) return false
+      if (sourceFilter !== 'all' && (p.source || 'builtin') !== sourceFilter) return false
+      if (eolOnly && !eolBadge(p.eol_date)) return false
       if (!q) return true
       return (
         p.model.toLowerCase().includes(q) ||
         p.vendor.toLowerCase().includes(q) ||
         p.slug.toLowerCase().includes(q) ||
+        categoryMeta(p.category).label.toLowerCase().includes(q) ||
         JSON.stringify(p.specs || {}).toLowerCase().includes(q)
       )
     })
-  }, [items, keyword, catFilter, vendorFilter])
+  }, [items, showArchived, catFilter, vendorFilter, sourceFilter, eolOnly, keyword])
 
   const grouped = useMemo(() => {
     const map = new Map<string, DeviceProfile[]>()
@@ -94,7 +223,8 @@ export function CatalogPage({ isAdmin = false }: { isAdmin?: boolean }) {
     }))
   }, [filtered])
 
-  const hasActiveFilter = keyword.trim() !== '' || catFilter !== 'all' || vendorFilter !== 'all'
+  const hasActiveFilter =
+    keyword.trim() !== '' || catFilter !== 'all' || vendorFilter !== 'all' || sourceFilter !== 'all' || eolOnly
 
   const toggleCategory = (cat: string) => {
     setExpandedCats((prev) => {
@@ -106,108 +236,128 @@ export function CatalogPage({ isAdmin = false }: { isAdmin?: boolean }) {
   }
 
   return (
-    <div className="space-y-5">
-      {/* Search & Filter Header */}
+    <div className="space-y-4">
+      {/* Header & Summary Strip */}
       <div className="dcim-card p-4 sm:p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
           <div>
-            <h2 className="text-sm font-semibold">标准设备物模型库</h2>
-            <div className="text-[11px] font-mono mt-0.5" style={{ color: 'var(--text-3)' }}>
-              按设备类型分组折叠展示 · 共 {items.length} 款标准型号（当前匹配 {filtered.length} 款）
+            <h2 className="text-sm font-semibold">设备型号中心 · Device Model Hub</h2>
+            <div className="text-[11px] font-mono mt-0.5 flex flex-wrap gap-x-3 gap-y-1" style={{ color: 'var(--text-3)' }}>
+              <span>总计 {stats.total} 款</span>
+              <span>内置 {stats.builtin}</span>
+              <span className="text-sky-400">自定义 {stats.custom}</span>
+              <span className="text-violet-400">NetBox {stats.netbox}</span>
+              {stats.customized > 0 && <span className="text-amber-400">已改写内置 {stats.customized}</span>}
+              {stats.eolWarn > 0 && <span className="text-rose-400">过保/临保 {stats.eolWarn}</span>}
+              <span>当前匹配 {filtered.length} 款</span>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs w-full sm:w-auto">
-            <div className="relative flex-1 sm:flex-initial min-w-[160px]">
-              <Search size={13} className="absolute left-2.5 top-2.5" style={{ color: 'var(--text-3)' }} />
-              <input
-                value={keyword}
-                onChange={(e) => setKeyword(e.target.value)}
-                placeholder="搜索型号 / 厂商 / 规格..."
-                className="dcim-subcard pl-8 pr-3 py-1.5 w-full sm:w-52 text-xs"
-                style={{ color: 'var(--text)' }}
-              />
-            </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {allowEdit && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setEditorTarget({ open: true, profile: null })}
+                  className="sw-btn py-1.5 px-3 inline-flex items-center gap-1.5"
+                >
+                  <Plus size={13} />
+                  <span>新建型号</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setYamlModalOpen(true)}
+                  className="sw-btn-ghost py-1.5 px-3 inline-flex items-center gap-1.5"
+                >
+                  <FileUp size={13} />
+                  <span>导入 YAML / NetBox</span>
+                </button>
+              </>
+            )}
+          </div>
+        </div>
 
-            <select
-              value={vendorFilter}
-              onChange={(e) => setVendorFilter(e.target.value)}
-              className="dcim-subcard px-2.5 py-1.5 text-xs"
-              style={{ color: 'var(--text-2)' }}
-            >
-              <option value="all">全部厂商 ({vendors.length})</option>
-              {vendors.map((v) => (
-                <option key={v} value={v}>
-                  {v}
-                </option>
-              ))}
-            </select>
+        {/* Filter Controls */}
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="relative flex-1 min-w-[180px] max-w-xs">
+            <Search size={13} className="absolute left-2.5 top-2.5" style={{ color: 'var(--text-3)' }} />
+            <input
+              value={keyword}
+              onChange={(e) => setKeyword(e.target.value)}
+              placeholder="搜索型号 / 厂商 / Slug / 规格..."
+              className="dcim-subcard pl-8 pr-3 py-1.5 w-full text-xs"
+              style={{ color: 'var(--text)' }}
+            />
+          </div>
 
+          <select
+            value={vendorFilter}
+            onChange={(e) => setVendorFilter(e.target.value)}
+            className="dcim-subcard px-2.5 py-1.5 text-xs"
+            style={{ color: 'var(--text-2)' }}
+          >
+            <option value="all">全部厂商 ({vendors.length})</option>
+            {vendors.map((v) => (
+              <option key={v} value={v}>
+                {v}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={sourceFilter}
+            onChange={(e) => setSourceFilter(e.target.value as 'all' | 'builtin' | 'custom' | 'netbox')}
+            className="dcim-subcard px-2.5 py-1.5 text-xs"
+            style={{ color: 'var(--text-2)' }}
+          >
+            <option value="all">全部来源</option>
+            <option value="builtin">内置标准</option>
+            <option value="custom">自定义</option>
+            <option value="netbox">NetBox 导入</option>
+          </select>
+
+          <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 dcim-subcard cursor-pointer select-none">
+            <input type="checkbox" checked={eolOnly} onChange={(e) => setEolOnly(e.target.checked)} />
+            <span>仅过保/临保</span>
+          </label>
+
+          {stats.archived > 0 && (
+            <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 dcim-subcard cursor-pointer select-none">
+              <input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} />
+              <span>显示已归档 ({stats.archived})</span>
+            </label>
+          )}
+
+          <div className="ml-auto flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => setExpandedCats(new Set(grouped.map((g) => g.category)))}
-              className="sw-btn-ghost py-1.5 px-2.5"
+              className="sw-btn-ghost py-1 px-2.5 text-[11px]"
             >
               全部展开
             </button>
             <button
               type="button"
               onClick={() => setExpandedCats(new Set())}
-              className="sw-btn-ghost py-1.5 px-2.5"
+              className="sw-btn-ghost py-1 px-2.5 text-[11px]"
             >
               全部收起
             </button>
-            {isAdmin && (
-              <button
-                type="button"
-                onClick={() => setImportOpen((v) => !v)}
-                className="sw-btn py-1.5 px-2.5 inline-flex items-center gap-1"
-              >
-                <FileUp size={13} />
-                <span>导入 NetBox YAML</span>
-              </button>
-            )}
           </div>
         </div>
 
-        {importOpen && isAdmin && (
-          <div className="dcim-subcard p-4 space-y-3 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-semibold">从 NetBox devicetype-library 导入设备模板</span>
-              <select
-                value={importCat}
-                onChange={(e) => setImportCat(e.target.value)}
-                className="dcim-card px-2.5 py-1 text-xs"
-                style={{ color: 'var(--text)' }}
-              >
-                {CATEGORY_ORDER.map((c) => (
-                  <option key={c} value={c}>
-                    {categoryMeta(c).label} ({c})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <textarea
-              value={netboxYaml}
-              onChange={(e) => setNetboxYaml(e.target.value)}
-              rows={5}
-              placeholder="粘贴 NetBox devicetype YAML（含 manufacturer / model / u_height / interfaces / console-ports）"
-              className="w-full dcim-card p-2.5 font-mono text-[11px]"
-              style={{ color: 'var(--text)' }}
-            />
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-[11px]" style={{ color: importResult.includes('失败') ? '#f43f5e' : '#10b981' }}>
-                {importResult}
-              </span>
-              <button
-                type="button"
-                disabled={!netboxYaml.trim() || importMut.isPending}
-                onClick={() => importMut.mutate()}
-                className="sw-btn px-4"
-              >
-                {importMut.isPending ? '转换入库中...' : '转换并入库'}
-              </button>
-            </div>
+        {toast && (
+          <div
+            className={`px-3 py-2 text-xs font-mono border flex items-center justify-between gap-2 ${
+              toast.kind === 'err'
+                ? 'border-rose-500/40 bg-rose-500/10 text-rose-300'
+                : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+            }`}
+          >
+            <span>{toast.text}</span>
+            <button type="button" onClick={() => setToast(null)} className="underline text-[11px]">
+              关闭
+            </button>
           </div>
         )}
 
@@ -218,10 +368,10 @@ export function CatalogPage({ isAdmin = false }: { isAdmin?: boolean }) {
             onClick={() => setCatFilter('all')}
             className={`sw-tab py-1 px-2.5 ${catFilter === 'all' ? 'sw-tab-active' : ''}`}
           >
-            全部分类 ({items.length})
+            全部分类 ({items.filter((p) => showArchived || !p.is_archived).length})
           </button>
           {categoriesPresent.map((cat) => {
-            const cnt = items.filter((p) => p.category === cat).length
+            const cnt = items.filter((p) => (showArchived || !p.is_archived) && p.category === cat).length
             return (
               <button
                 key={cat}
@@ -242,7 +392,7 @@ export function CatalogPage({ isAdmin = false }: { isAdmin?: boolean }) {
         </div>
       </div>
 
-      {/* Collapsible Category Groups (Never flat-dumped) */}
+      {/* Collapsible Category Groups */}
       <div className="space-y-3">
         {grouped.map((grp) => {
           const isOpen = hasActiveFilter || expandedCats.has(grp.category)
@@ -262,58 +412,216 @@ export function CatalogPage({ isAdmin = false }: { isAdmin?: boolean }) {
                   </span>
                 </div>
                 <span className="text-[11px] font-mono" style={{ color: 'var(--text-3)' }}>
-                  {isOpen ? '点击收起' : '点击展开型号与采集参数'}
+                  {isOpen ? '点击收起' : '点击展开型号卡片'}
                 </span>
               </button>
 
               {isOpen && (
-                <div className="px-5 pb-5 pt-2 border-t grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4" style={{ borderColor: 'var(--border)' }}>
+                <div
+                  className="px-5 pb-5 pt-3 border-t grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"
+                  style={{ borderColor: 'var(--border)' }}
+                >
                   {grp.items.map((p) => {
                     const detailOpen = expandedSlug === p.slug
-                    const proto = String((p.collect_template as Record<string, unknown>)?.primary_protocol || 'snmp')
+                    const src = sourceLabel(p.source)
+                    const eol = eolBadge(p.eol_date)
+                    const totalPorts = (p.port_layout || []).reduce((acc, g) => acc + g.count, 0)
                     return (
-                      <div key={p.id} className="dcim-subcard p-4 flex flex-col justify-between gap-3">
+                      <div
+                        key={p.id}
+                        className={`dcim-subcard p-4 flex flex-col justify-between gap-3 ${
+                          p.is_archived ? 'opacity-65' : ''
+                        }`}
+                      >
+                        {/* Card Title & Badges */}
                         <div className="space-y-1.5">
-                          <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-mono">
                             <span style={{ color: 'var(--text-3)' }}>
                               {p.vendor} · {p.u_size}U · {p.rated_power_w}W
+                              {p.weight_kg ? ` · ${p.weight_kg}kg` : ''}
                             </span>
-                            <span className="px-1.5 py-0.5 border border-[#2c313c] text-sky-400">
-                              {proto.toUpperCase()}
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span
+                                className="px-1.5 py-0.5 border"
+                                style={{ borderColor: `${src.color}55`, color: src.color }}
+                              >
+                                {src.label}
+                              </span>
+                              {p.is_customized && (
+                                <span className="px-1.5 py-0.5 border border-amber-500/40 text-amber-400">
+                                  已定制
+                                </span>
+                              )}
+                              {p.is_archived && (
+                                <span className="px-1.5 py-0.5 border border-slate-500/40 text-slate-400">
+                                  已归档
+                                </span>
+                              )}
+                              {(p.power_inputs || 0) >= 2 && (
+                                <span className="px-1.5 py-0.5 border border-emerald-500/40 text-emerald-400">
+                                  {p.power_inputs}×PSU
+                                </span>
+                              )}
+                              {eol && (
+                                <span
+                                  className="px-1.5 py-0.5 border"
+                                  style={{ borderColor: `${eol.color}66`, color: eol.color }}
+                                >
+                                  {eol.label}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="text-xs font-semibold flex items-center justify-between gap-2">
+                            <span className="truncate">{p.model}</span>
+                            <span className="text-[10px] font-mono shrink-0" style={{ color: 'var(--text-3)' }}>
+                              {p.slug}
                             </span>
                           </div>
-                          <div className="text-xs font-semibold">{p.model}</div>
                         </div>
 
-                        {p.front_image_url && (
+                        {/* Parametric Dynamic SVG (or custom uploaded real photo) */}
+                        <div
+                          className="p-2 border flex items-center justify-center min-h-[58px]"
+                          style={{ background: '#070b14', borderColor: 'var(--border)' }}
+                        >
+                          <DynamicFaceplateSVG
+                            category={p.category}
+                            vendor={p.vendor}
+                            model={p.model}
+                            uSize={p.u_size}
+                            portLayout={p.port_layout}
+                            frontImageUrl={p.front_image_url}
+                            powerInputs={p.power_inputs}
+                          />
+                        </div>
+
+                        {/* Zero-Noise Fleet & Governance Linkage Strip */}
+                        <div
+                          className="flex items-center justify-between text-[11px] font-mono px-2.5 py-1.5 border"
+                          style={{ borderColor: 'var(--border)', background: 'rgba(255,255,255,0.02)' }}
+                        >
+                          <span style={{ color: (p.device_count || 0) > 0 ? 'var(--text)' : 'var(--text-3)' }}>
+                            在役 <strong>{p.device_count || 0}</strong> 台
+                          </span>
+                          <span style={{ color: (p.incident_count || 0) > 0 ? '#fb7185' : 'var(--text-3)' }}>
+                            故障 <strong>{p.incident_count || 0}</strong> 次
+                          </span>
+                          <span style={{ color: 'var(--text-2)' }}>
+                            {totalPorts} 口 / {p.is_full_depth ? '满深' : '半深'}
+                          </span>
+                        </div>
+
+                        {/* Expandable Specs */}
+                        {Object.keys(p.specs || {}).length > 0 && (
                           <div
-                            className="p-2.5 border flex items-center justify-center"
-                            style={{ background: '#0a0a0c', borderColor: 'var(--border)' }}
+                            className="text-[11px] space-y-1 pt-2 border-t font-mono"
+                            style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }}
                           >
-                            <img src={p.front_image_url} alt={p.model} className="max-h-11 w-auto object-contain" />
+                            {Object.entries(p.specs || {})
+                              .slice(0, detailOpen ? 10 : 2)
+                              .map(([k, v]) => (
+                                <div key={k} className="flex justify-between gap-2">
+                                  <span style={{ color: 'var(--text-3)' }}>{k}</span>
+                                  <span className="truncate">{String(v)}</span>
+                                </div>
+                              ))}
                           </div>
                         )}
 
-                        <div className="text-[11px] space-y-1 pt-2 border-t font-mono" style={{ borderColor: 'var(--border)', color: 'var(--text-2)' }}>
-                          {Object.entries(p.specs || {})
-                            .slice(0, detailOpen ? 8 : 2)
-                            .map(([k, v]) => (
-                              <div key={k} className="flex justify-between gap-2">
-                                <span style={{ color: 'var(--text-3)' }}>{k}</span>
-                                <span className="truncate">{String(v)}</span>
-                              </div>
-                            ))}
-                        </div>
+                        {/* Card Action Footer */}
+                        <div
+                          className="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t text-[11px]"
+                          style={{ borderColor: 'var(--border)' }}
+                        >
+                          <div className="flex flex-wrap items-center gap-1">
+                            {allowEdit && (
+                              <button
+                                type="button"
+                                onClick={() => setEditorTarget({ open: true, profile: p })}
+                                className="sw-btn-ghost px-2 py-1 inline-flex items-center gap-1 text-sky-400"
+                              >
+                                <Edit3 size={11} />
+                                <span>编辑</span>
+                              </button>
+                            )}
+                            {allowEdit && (
+                              <button
+                                type="button"
+                                onClick={() => cloneMut.mutate(p)}
+                                className="sw-btn-ghost px-2 py-1 inline-flex items-center gap-1"
+                                title="基于此型号克隆为自定义型号"
+                              >
+                                <Copy size={11} />
+                                <span>克隆</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => void handleExportYaml(p)}
+                              className="sw-btn-ghost px-2 py-1 inline-flex items-center gap-1"
+                              title="导出 SiteWard YAML 以便团队共享"
+                            >
+                              <Download size={11} />
+                              <span>YAML</span>
+                            </button>
+                            {allowEdit && (p.device_count || 0) > 0 && totalPorts > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => syncPortsMut.mutate(p.id)}
+                                className="sw-btn-ghost px-2 py-1 inline-flex items-center gap-1"
+                                title="安全增量补口到在役设备（只增不删，不破坏已有连线）"
+                              >
+                                <RefreshCw size={11} />
+                                <span>补口</span>
+                              </button>
+                            )}
+                            {allowEdit && p.source === 'builtin' && p.is_customized && (
+                              <button
+                                type="button"
+                                onClick={() => resetMut.mutate(p)}
+                                className="sw-btn-ghost px-2 py-1 inline-flex items-center gap-1 text-amber-400"
+                                title="恢复为出厂 YAML 标准定义"
+                              >
+                                <RotateCcw size={11} />
+                                <span>恢复默认</span>
+                              </button>
+                            )}
+                            {allowEdit && (
+                              <button
+                                type="button"
+                                onClick={() => archiveMut.mutate({ id: p.id, archived: !p.is_archived })}
+                                className="sw-btn-ghost px-2 py-1 inline-flex items-center gap-1"
+                                title={p.is_archived ? '取消归档' : '归档（新上架选择器将隐藏）'}
+                              >
+                                {p.is_archived ? <ArchiveRestore size={11} /> : <Archive size={11} />}
+                              </button>
+                            )}
+                            {isAdmin && p.source !== 'builtin' && (p.device_count || 0) === 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (window.confirm(`确认删除自定义型号「${p.vendor} ${p.model}」？`)) {
+                                    deleteMut.mutate(p.id)
+                                  }
+                                }}
+                                className="sw-btn-ghost px-2 py-1 inline-flex items-center gap-1 text-rose-400"
+                                title="仅允许管理员删除未被设备引用的自定义型号"
+                              >
+                                <Trash2 size={11} />
+                              </button>
+                            )}
+                          </div>
 
-                        <div className="flex items-center justify-between text-[11px] font-mono pt-1" style={{ color: 'var(--text-3)' }}>
-                          <span>{p.port_layout?.length || 0} 组端口模板</span>
-                          <button
-                            type="button"
-                            onClick={() => setExpandedSlug(detailOpen ? '' : p.slug)}
-                            className="text-sky-400 hover:underline cursor-pointer"
-                          >
-                            {detailOpen ? '收起参数' : '更多规格'}
-                          </button>
+                          {Object.keys(p.specs || {}).length > 2 && (
+                            <button
+                              type="button"
+                              onClick={() => setExpandedSlug(detailOpen ? '' : p.slug)}
+                              className="text-sky-400 hover:underline font-mono text-[10px]"
+                            >
+                              {detailOpen ? '收起' : '更多规格'}
+                            </button>
+                          )}
                         </div>
                       </div>
                     )
@@ -326,10 +634,20 @@ export function CatalogPage({ isAdmin = false }: { isAdmin?: boolean }) {
 
         {grouped.length === 0 && (
           <div className="dcim-card p-10 text-center text-xs" style={{ color: 'var(--text-3)' }}>
-            未找到匹配的标准设备型号，请更换关键词或重置筛选条件
+            未找到匹配的设备型号，请更换关键词或点击右上角「新建型号」快速录入
           </div>
         )}
       </div>
+
+      {editorTarget.open && (
+        <ProfileEditorModal
+          profile={editorTarget.profile}
+          onClose={() => setEditorTarget({ open: false, profile: null })}
+          onSaved={(saved) => notify('ok', `已保存设备型号：${saved.vendor} ${saved.model}`)}
+        />
+      )}
+
+      {yamlModalOpen && <ProfileYamlModal isAdmin={isAdmin} onClose={() => setYamlModalOpen(false)} />}
     </div>
   )
 }

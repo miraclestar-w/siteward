@@ -101,6 +101,7 @@ var DefaultMigrationFiles = []string{
 	"015_performance_indexes.sql",
 	"016_api_tokens.sql",
 	"017_user_token_revocation.sql",
+	"018_device_profile_lifecycle.sql",
 }
 
 // RunMigrations acquires a dedicated single connection for pg_advisory_lock so session locks
@@ -153,13 +154,19 @@ func (s *PGStore) RunMigrations(ctx context.Context, migrationsDir string, files
 
 func (s *PGStore) SyncProfiles(ctx context.Context, profiles []domain.DeviceProfile) error {
 	for _, p := range profiles {
-		specsJSON, _ := json.Marshal(p.Specs)
-		portsJSON, _ := json.Marshal(p.PortLayout)
-		tplJSON, _ := json.Marshal(p.CollectTemplate)
-		schemaJSON, _ := json.Marshal(p.CustomSchema)
+		specsJSON, portsJSON, tplJSON, schemaJSON := marshalProfileJSONFields(p)
+		airflow := p.Airflow
+		if airflow == "" {
+			airflow = "front_to_rear"
+		}
 		_, err := s.Pool.Exec(ctx, `
-			INSERT INTO device_profiles (slug, category, vendor, model, u_size, is_full_depth, rated_power_w, specs, front_image_url, rear_image_url, port_layout, collect_template, custom_schema)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+			INSERT INTO device_profiles (
+				slug, category, vendor, model, u_size, is_full_depth, rated_power_w,
+				weight_kg, airflow, power_inputs, eos_date, eol_date,
+				specs, front_image_url, rear_image_url, port_layout, collect_template, custom_schema,
+				source, is_customized, updated_at
+			)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'builtin',FALSE,now())
 			ON CONFLICT (slug) DO UPDATE SET
 				category = EXCLUDED.category,
 				vendor = EXCLUDED.vendor,
@@ -167,13 +174,21 @@ func (s *PGStore) SyncProfiles(ctx context.Context, profiles []domain.DeviceProf
 				u_size = EXCLUDED.u_size,
 				is_full_depth = EXCLUDED.is_full_depth,
 				rated_power_w = EXCLUDED.rated_power_w,
+				weight_kg = EXCLUDED.weight_kg,
+				airflow = EXCLUDED.airflow,
+				power_inputs = EXCLUDED.power_inputs,
+				eos_date = COALESCE(device_profiles.eos_date, EXCLUDED.eos_date),
+				eol_date = COALESCE(device_profiles.eol_date, EXCLUDED.eol_date),
 				specs = EXCLUDED.specs,
 				front_image_url = EXCLUDED.front_image_url,
 				rear_image_url = EXCLUDED.rear_image_url,
 				port_layout = EXCLUDED.port_layout,
 				collect_template = EXCLUDED.collect_template,
-				custom_schema = EXCLUDED.custom_schema
+				custom_schema = EXCLUDED.custom_schema,
+				updated_at = now()
+			WHERE device_profiles.source = 'builtin' AND device_profiles.is_customized = FALSE
 		`, p.Slug, p.Category, p.Vendor, p.Model, p.USize, p.IsFullDepth, p.RatedPowerW,
+			p.WeightKG, airflow, p.PowerInputs, nullableDateArg(p.EOSDate), nullableDateArg(p.EOLDate),
 			specsJSON, p.FrontImageURL, p.RearImageURL, portsJSON, tplJSON, schemaJSON)
 		if err != nil {
 			return fmt.Errorf("sync profile %s: %w", p.Slug, err)
@@ -183,26 +198,17 @@ func (s *PGStore) SyncProfiles(ctx context.Context, profiles []domain.DeviceProf
 }
 
 func (s *PGStore) ListProfiles(ctx context.Context) ([]domain.DeviceProfile, error) {
-	rows, err := s.Pool.Query(ctx, `
-		SELECT id, slug, category, vendor, model, u_size, is_full_depth, rated_power_w,
-		       specs, front_image_url, rear_image_url, port_layout, collect_template, custom_schema
-		FROM device_profiles ORDER BY category, vendor, model`)
+	rows, err := s.Pool.Query(ctx, profileSelectSQL+` ORDER BY p.is_archived ASC, p.category, p.vendor, p.model`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []domain.DeviceProfile
 	for rows.Next() {
-		var p domain.DeviceProfile
-		var specsRaw, portsRaw, tplRaw, schemaRaw []byte
-		if err := rows.Scan(&p.ID, &p.Slug, &p.Category, &p.Vendor, &p.Model, &p.USize, &p.IsFullDepth,
-			&p.RatedPowerW, &specsRaw, &p.FrontImageURL, &p.RearImageURL, &portsRaw, &tplRaw, &schemaRaw); err != nil {
+		p, err := scanDeviceProfileRow(rows)
+		if err != nil {
 			return nil, err
 		}
-		_ = json.Unmarshal(specsRaw, &p.Specs)
-		_ = json.Unmarshal(portsRaw, &p.PortLayout)
-		_ = json.Unmarshal(tplRaw, &p.CollectTemplate)
-		_ = json.Unmarshal(schemaRaw, &p.CustomSchema)
 		out = append(out, p)
 	}
 	return out, rows.Err()
@@ -316,7 +322,9 @@ func (s *PGStore) ListDevicesRawForPoller(ctx context.Context) ([]domain.Device,
 func (s *PGStore) listDevices(ctx context.Context, roomID, rackID string, maskSecrets bool) ([]domain.Device, error) {
 	query := `
 		SELECT d.id, d.room_id, d.rack_id, d.u_position, d.mount_face, d.room_pos_x, d.room_pos_y,
-		       d.profile_id, p.slug, p.category, p.vendor, p.model, p.u_size, p.rated_power_w, p.front_image_url,
+		       d.profile_id, p.slug, p.category, p.vendor, p.model, p.u_size, p.is_full_depth,
+		       p.rated_power_w, COALESCE(p.weight_kg, 0)::float8, COALESCE(p.power_inputs, 1),
+		       p.eol_date, COALESCE(p.front_image_url, ''), p.port_layout,
 		       d.collector_id, d.name, d.asset_tag, d.serial_number, d.mgmt_ip, d.protocol_cfg, d.status, d.version, d.attrs, d.updated_at
 		FROM devices d
 		JOIN device_profiles p ON p.id = d.profile_id
@@ -331,12 +339,19 @@ func (s *PGStore) listDevices(ctx context.Context, roomID, rackID string, maskSe
 	var out []domain.Device
 	for rows.Next() {
 		var d domain.Device
-		var protoRaw, attrsRaw []byte
+		var protoRaw, attrsRaw, portsRaw []byte
+		var eolDate *time.Time
 		if err := rows.Scan(&d.ID, &d.RoomID, &d.RackID, &d.UPosition, &d.MountFace, &d.RoomPosX, &d.RoomPosY,
-			&d.ProfileID, &d.ProfileSlug, &d.Category, &d.Vendor, &d.Model, &d.USize, &d.RatedPowerW, &d.FrontImageURL,
+			&d.ProfileID, &d.ProfileSlug, &d.Category, &d.Vendor, &d.Model, &d.USize, &d.IsFullDepth,
+			&d.RatedPowerW, &d.WeightKG, &d.PowerInputs, &eolDate, &d.FrontImageURL, &portsRaw,
 			&d.CollectorID, &d.Name, &d.AssetTag, &d.SerialNumber, &d.MgmtIP, &protoRaw, &d.Status, &d.Version, &attrsRaw, &d.UpdatedAt); err != nil {
 			return nil, err
 		}
+		if eolDate != nil {
+			es := eolDate.Format("2006-01-02")
+			d.EOLDate = &es
+		}
+		_ = json.Unmarshal(portsRaw, &d.PortLayout)
 		_ = json.Unmarshal(protoRaw, &d.ProtocolCfg)
 		_ = json.Unmarshal(attrsRaw, &d.Attrs)
 		if maskSecrets {
@@ -351,22 +366,39 @@ func (s *PGStore) GetDeviceDetail(ctx context.Context, deviceID string) (*domain
 	var d domain.Device
 	var p domain.DeviceProfile
 	var protoRaw, attrsRaw, specsRaw, portsRaw, tplRaw, schemaRaw []byte
+	var eosDate, eolDate *time.Time
+	var profUpdatedAt *time.Time
 	err := s.Pool.QueryRow(ctx, `
 		SELECT d.id, d.room_id, d.rack_id, d.u_position, d.mount_face, d.room_pos_x, d.room_pos_y,
 		       d.profile_id, d.collector_id, d.name, d.asset_tag, d.serial_number, d.mgmt_ip, d.protocol_cfg, d.status, d.version, d.attrs, d.updated_at,
 		       p.id, p.slug, p.category, p.vendor, p.model, p.u_size, p.is_full_depth, p.rated_power_w,
-		       p.specs, p.front_image_url, p.rear_image_url, p.port_layout, p.collect_template, p.custom_schema
+		       COALESCE(p.weight_kg, 0)::float8, COALESCE(p.airflow, 'front_to_rear'), COALESCE(p.power_inputs, 1),
+		       p.eos_date, p.eol_date,
+		       p.specs, COALESCE(p.front_image_url, ''), COALESCE(p.rear_image_url, ''),
+		       p.port_layout, p.collect_template, p.custom_schema,
+		       COALESCE(p.source, 'builtin'), COALESCE(p.is_customized, FALSE), COALESCE(p.is_archived, FALSE), p.updated_at
 		FROM devices d
 		JOIN device_profiles p ON p.id = d.profile_id
 		WHERE d.id = $1`, deviceID).Scan(
 		&d.ID, &d.RoomID, &d.RackID, &d.UPosition, &d.MountFace, &d.RoomPosX, &d.RoomPosY,
 		&d.ProfileID, &d.CollectorID, &d.Name, &d.AssetTag, &d.SerialNumber, &d.MgmtIP, &protoRaw, &d.Status, &d.Version, &attrsRaw, &d.UpdatedAt,
 		&p.ID, &p.Slug, &p.Category, &p.Vendor, &p.Model, &p.USize, &p.IsFullDepth, &p.RatedPowerW,
+		&p.WeightKG, &p.Airflow, &p.PowerInputs, &eosDate, &eolDate,
 		&specsRaw, &p.FrontImageURL, &p.RearImageURL, &portsRaw, &tplRaw, &schemaRaw,
+		&p.Source, &p.IsCustomized, &p.IsArchived, &profUpdatedAt,
 	)
 	if err != nil {
 		return nil, err
 	}
+	if eosDate != nil {
+		s := eosDate.Format("2006-01-02")
+		p.EOSDate = &s
+	}
+	if eolDate != nil {
+		s := eolDate.Format("2006-01-02")
+		p.EOLDate = &s
+	}
+	p.UpdatedAt = profUpdatedAt
 	_ = json.Unmarshal(protoRaw, &d.ProtocolCfg)
 	_ = json.Unmarshal(attrsRaw, &d.Attrs)
 	_ = json.Unmarshal(specsRaw, &p.Specs)
@@ -380,8 +412,13 @@ func (s *PGStore) GetDeviceDetail(ctx context.Context, deviceID string) (*domain
 	d.Vendor = p.Vendor
 	d.Model = p.Model
 	d.USize = p.USize
+	d.IsFullDepth = p.IsFullDepth
 	d.RatedPowerW = p.RatedPowerW
+	d.WeightKG = p.WeightKG
+	d.PowerInputs = p.PowerInputs
+	d.EOLDate = p.EOLDate
 	d.FrontImageURL = p.FrontImageURL
+	d.PortLayout = p.PortLayout
 	d.Profile = &p
 
 	ifaces, err := s.ListInterfaces(ctx, d.ID)

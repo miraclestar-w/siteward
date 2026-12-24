@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { ArrowRight, Layers, Network } from 'lucide-react'
+import { ArrowRight, Layers, Network, RefreshCw } from 'lucide-react'
 import { formatBps } from '../../api/client'
-import type { Device, EventItem, InterfaceItem, TelemetrySeries } from '../../api/types'
+import type { Device, EventItem, InterfaceItem, ProfilePortSyncResult, TelemetrySeries } from '../../api/types'
 import { DeviceCategoryIcon } from '../rack/DeviceCategoryIcon'
 import { EChartsAreaChart } from '../telemetry/EChartsAreaChart'
 import { StatusBadge } from '../ui/StatusBadge'
@@ -35,6 +35,7 @@ export interface DevicePortsTabProps {
   onChangeTelMinutes: (m: 15 | 45 | 180) => void
   onChangeTelStepSec: (s: 5 | 15 | 60) => void
   onPatchInterface: (payload: { description: string; peer_label: string; admin_status: 'up' | 'down' }) => Promise<void>
+  onSyncMissingPorts?: () => Promise<ProfilePortSyncResult>
 }
 
 export function DevicePortsTab({
@@ -61,6 +62,7 @@ export function DevicePortsTab({
   onChangeTelMinutes,
   onChangeTelStepSec,
   onPatchInterface,
+  onSyncMissingPorts,
 }: DevicePortsTabProps) {
   const [portViewMode, setPortViewMode] = useState<'grid' | 'table'>('grid')
   const [portFilter, setPortFilter] = useState<'all' | 'up' | 'down' | 'uplink'>('all')
@@ -69,11 +71,41 @@ export function DevicePortsTab({
   const [ifDesc, setIfDesc] = useState('')
   const [ifPeer, setIfPeer] = useState('')
   const [ifAdmin, setIfAdmin] = useState<'up' | 'down'>('up')
+  const [syncingPorts, setSyncingPorts] = useState(false)
+  const [syncNotice, setSyncNotice] = useState('')
+
+  const handleSyncPorts = async () => {
+    if (!onSyncMissingPorts) return
+    setSyncingPorts(true)
+    setSyncNotice('')
+    try {
+      const res = await onSyncMissingPorts()
+      setSyncNotice(res.ports_added > 0 ? `已安全补齐 ${res.ports_added} 个缺失端口` : '当前端口与设备型号模板一致，无需补口')
+    } catch (e) {
+      setSyncNotice(`补口失败：${e instanceof Error ? e.message : String(e)}`)
+    } finally {
+      setSyncingPorts(false)
+    }
+  }
 
   if (interfaces.length === 0) {
     return (
-      <div className="dcim-subcard p-5 text-xs text-center" style={{ color: 'var(--text-3)' }}>
-        此设备无网络交换端口，请在「设备概览与编辑」中维护参数或查看事件。
+      <div className="dcim-subcard p-5 text-xs text-center space-y-2.5" style={{ color: 'var(--text-3)' }}>
+        <div>此设备当前无网络交换端口，请在「设备概览与编辑」中维护参数或查看事件。</div>
+        {onSyncMissingPorts && (dev?.profile?.port_layout?.length || 0) > 0 && (
+          <div className="flex flex-col items-center gap-1.5">
+            <button
+              type="button"
+              disabled={syncingPorts}
+              onClick={() => void handleSyncPorts()}
+              className="sw-btn-ghost px-3 py-1.5 inline-flex items-center gap-1.5 text-sky-400"
+            >
+              <RefreshCw size={12} className={syncingPorts ? 'animate-spin' : ''} />
+              <span>{syncingPorts ? '补口中...' : '从型号模板增量生成缺失端口'}</span>
+            </button>
+            {syncNotice && <span className="font-mono text-[11px] text-emerald-400">{syncNotice}</span>}
+          </div>
+        )}
       </div>
     )
   }
@@ -153,6 +185,22 @@ export function DevicePortsTab({
       )}
 
       <div className="dcim-card p-4 space-y-3">
+        {onSyncMissingPorts && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b text-[11px]" style={{ borderColor: 'var(--border)' }}>
+            <span style={{ color: 'var(--text-3)' }}>
+              {syncNotice || '型号端口模板新增端口时，可安全增量补口（只增不删，不破坏已有跳线）'}
+            </span>
+            <button
+              type="button"
+              disabled={syncingPorts}
+              onClick={() => void handleSyncPorts()}
+              className="sw-btn-ghost px-2.5 py-1 inline-flex items-center gap-1 text-sky-400"
+            >
+              <RefreshCw size={11} className={syncingPorts ? 'animate-spin' : ''} />
+              <span>{syncingPorts ? '补口中...' : '安全增量补口'}</span>
+            </button>
+          </div>
+        )}
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-1">
             {(

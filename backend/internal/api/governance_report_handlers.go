@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -184,25 +185,46 @@ func (s *Server) handleImportNetBoxProfile(w http.ResponseWriter, r *http.Reques
 	var body struct {
 		YAMLText string `json:"yaml_text"`
 		Category string `json:"category"`
+		Preview  bool   `json:"preview"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.YAMLText) == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "yaml_text is required"})
 		return
 	}
-	slug, outYAML, err := profile.ConvertNetBoxDeviceTypeYAML([]byte(body.YAMLText), body.Category)
+	prof, outYAML, err := profile.ConvertNetBoxToProfile([]byte(body.YAMLText), body.Category)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	dest := filepath.Join(s.catalogDir, "profiles", slug+".yaml")
-	if err := os.WriteFile(dest, []byte(outYAML), 0o644); err != nil {
-		writeInternalError(w, "governance_report", err)
+	if body.Preview {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"slug":    prof.Slug,
+			"profile": prof,
+			"yaml":    outYAML,
+		})
 		return
 	}
-	if reg, loadErr := profile.LoadDir(filepath.Join(s.catalogDir, "profiles")); loadErr == nil {
-		_ = s.pg.SyncProfiles(r.Context(), reg.All())
+	actor := requestActor(r)
+	saved, created, err := s.pg.UpsertImportedProfile(r.Context(), actor, &prof)
+	if err != nil {
+		var conflictErr *store.ProfileConflictError
+		if errors.As(err, &conflictErr) {
+			writeJSON(w, http.StatusConflict, conflictErr)
+			return
+		}
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]string{"slug": slug, "yaml": outYAML})
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	writeJSON(w, status, map[string]any{
+		"slug":    saved.Slug,
+		"created": created,
+		"profile": saved,
+		"yaml":    outYAML,
+	})
 }
 
 func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) {
@@ -316,21 +338,25 @@ func (s *Server) handleGetAttachment(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "attachment not found"})
 		return
 	}
-	// Strict scope check on attachment download
-	if c.Role == "vendor" {
-		if att.UploadedBy != c.Username && (att.VendorID == nil || *att.VendorID != c.VendorID) {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权下载非本司整改证据附件"})
-			return
-		}
-	} else if _, restricted := s.resolveAllowedRooms(ctx, c); restricted {
-		if att.LocationID != nil && *att.LocationID != "" {
-			if !s.canAccessRoom(ctx, c, *att.LocationID) {
-				writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权下载非管辖职场附件"})
+	// Device profile faceplate images are shared catalog assets readable by all authenticated users.
+	isProfileImage := att.EntityType == "device_profile" && strings.HasPrefix(att.ContentType, "image/")
+	if !isProfileImage {
+		// Strict scope check on governance evidence attachment download
+		if c.Role == "vendor" {
+			if att.UploadedBy != c.Username && (att.VendorID == nil || *att.VendorID != c.VendorID) {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权下载非本司整改证据附件"})
 				return
 			}
-		} else if att.UploadedBy != c.Username {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权下载未绑定职场的他方附件"})
-			return
+		} else if _, restricted := s.resolveAllowedRooms(ctx, c); restricted {
+			if att.LocationID != nil && *att.LocationID != "" {
+				if !s.canAccessRoom(ctx, c, *att.LocationID) {
+					writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权下载非管辖职场附件"})
+					return
+				}
+			} else if att.UploadedBy != c.Username {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权下载未绑定职场的他方附件"})
+				return
+			}
 		}
 	}
 
@@ -341,8 +367,13 @@ func (s *Server) handleGetAttachment(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
-	w.Header().Set("Cache-Control", "private, no-store")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, safeFile))
+	if isProfileImage {
+		w.Header().Set("Cache-Control", "private, max-age=3600")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`inline; filename="%s"`, safeFile))
+	} else {
+		w.Header().Set("Cache-Control", "private, no-store")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, safeFile))
+	}
 	if att.ContentType != "" {
 		w.Header().Set("Content-Type", att.ContentType)
 	}

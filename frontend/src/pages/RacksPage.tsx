@@ -4,6 +4,8 @@ import { ChevronDown, ChevronRight, Layers, PencilRuler, Plus, QrCode, SlidersHo
 import { api } from '../api/client'
 import type { FloorLayer } from '../app/router'
 import type { Device, Location, Rack } from '../api/types'
+import { ProfileEditorModal } from '../components/catalog/ProfileEditorModal'
+import { ProfilePicker } from '../components/catalog/ProfilePicker'
 import { ArchitecturalFloorplan } from '../components/rack/ArchitecturalFloorplan'
 import { DeviceCategoryIcon } from '../components/rack/DeviceCategoryIcon'
 import { RackElevationView, type RackMetaSnapshot } from '../components/rack/RackElevationView'
@@ -180,6 +182,7 @@ export function RacksPage({
   const [dvFace, setDvFace] = useState<'front' | 'rear' | 'side' | 'room'>('front')
   const [dvAsset, setDvAsset] = useState('')
   const [dvIP, setDvIP] = useState('')
+  const [quickProfileModalOpen, setQuickProfileModalOpen] = useState(false)
 
   const racks = useMemo(() => roomView?.racks ?? [], [roomView?.racks])
   const sensors = roomView?.sensors ?? []
@@ -782,14 +785,17 @@ export function RacksPage({
               <span style={{ color: 'var(--text-3)' }}>设备名称</span>
               <input value={dvName} onChange={(e) => setDvName(e.target.value)} placeholder="如 BJ-A3F-SW03" className="w-full dcim-subcard px-2.5 py-2 font-mono" style={{ color: 'var(--text)' }} />
             </label>
-            <label className="space-y-1 sm:col-span-2">
-              <span style={{ color: 'var(--text-3)' }}>硬件设备型号</span>
-              <select value={dvProfileId} onChange={(e) => setDvProfileId(e.target.value)} className="w-full dcim-subcard px-2.5 py-2" style={{ color: 'var(--text)' }}>
-                {(profData?.items ?? []).map((p) => (
-                  <option key={p.id} value={p.id}>{p.vendor} · {p.model} ({p.u_size}U)</option>
-                ))}
-              </select>
-            </label>
+            <div className="space-y-1 sm:col-span-2">
+              <span className="block" style={{ color: 'var(--text-3)' }}>
+                硬件设备型号
+              </span>
+              <ProfilePicker
+                profiles={profData?.items ?? []}
+                value={dvProfileId}
+                onChange={setDvProfileId}
+                onQuickCreate={() => setQuickProfileModalOpen(true)}
+              />
+            </div>
             <label className="space-y-1">
               <span style={{ color: 'var(--text-3)' }}>安装方式</span>
               <select value={dvFace} onChange={(e) => setDvFace(e.target.value as typeof dvFace)} className="w-full dcim-subcard px-2.5 py-2" style={{ color: 'var(--text)' }}>
@@ -1096,6 +1102,17 @@ export function RacksPage({
             }}
           />
         </Suspense>
+      )}
+
+      {quickProfileModalOpen && (
+        <ProfileEditorModal
+          profile={null}
+          onClose={() => setQuickProfileModalOpen(false)}
+          onSaved={(saved) => {
+            setDvProfileId(saved.id)
+            setFormMsg(`已创建并选中新型号：${saved.vendor} ${saved.model}`)
+          }}
+        />
       )}
 
       {floorEditorOpen && activeRoom && (

@@ -62,6 +62,15 @@ func LoadDir(dir string) (*Registry, error) {
 		if p.CustomSchema == nil {
 			p.CustomSchema = domain.JSONMap{}
 		}
+		if p.Source == "" {
+			p.Source = "builtin"
+		}
+		if p.Airflow == "" {
+			p.Airflow = DefaultAirflow(p.Category)
+		}
+		if p.PowerInputs == 0 && !IsPassiveCategory(p.Category) {
+			p.PowerInputs = DefaultPowerInputs(p.Category)
+		}
 		reg.bySlug[p.Slug] = p
 		reg.list = append(reg.list, p)
 	}

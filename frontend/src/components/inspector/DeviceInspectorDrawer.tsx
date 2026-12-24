@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, ChevronLeft, ChevronRight, Copy, Layers, MapPin, Pencil, QrCode, X } from 'lucide-react'
 import { api } from '../../api/client'
 import type { InterfaceItem, JSONMap } from '../../api/types'
+import { DynamicFaceplateSVG } from '../catalog/DynamicFaceplateSVG'
 import { DeviceCategoryIcon, categoryMeta } from '../rack/DeviceCategoryIcon'
 import { DeviceConfigTab, DeviceEventsTab, DeviceTimelineTab } from './DeviceInspectorAuxTabs'
 import { DeviceOverviewTab } from './DeviceOverviewTab'
@@ -417,10 +418,21 @@ export function DeviceInspectorDrawer({
           )}
         </div>
 
-        {dev?.front_image_url &&
-          (interfaces.length === 0 || ['camera', 'access_control', 'ap', 'ups_battery'].includes(dev.category ?? '')) && (
+        {dev &&
+          (interfaces.length === 0 || ['camera', 'access_control', 'ap', 'ups_battery', 'patch_panel', 'cable_manager', 'blank_panel', 'shelf', 'kvm'].includes(dev.category ?? '')) && (
             <div className="px-5 py-2 border-b flex items-center justify-between gap-3 shrink-0" style={{ background: '#090b0f', borderColor: 'var(--border)' }}>
-              <img src={dev.front_image_url} alt={dev.model} className="h-10 flex-1 min-w-0 object-contain" />
+              <div className="flex-1 min-w-0 max-h-12 flex items-center">
+                <DynamicFaceplateSVG
+                  category={dev.category}
+                  vendor={dev.vendor}
+                  model={dev.model}
+                  uSize={uSpan || 1}
+                  portLayout={dev.profile?.port_layout || dev.port_layout}
+                  frontImageUrl={dev.front_image_url}
+                  powerInputs={dev.power_inputs ?? dev.profile?.power_inputs}
+                  compact
+                />
+              </div>
               <span className="text-[10px] font-mono shrink-0" style={{ color: 'var(--text-3)' }}>
                 {uSpan > 0 ? `${uSpan}U 物理面板` : '独立安装组件'}
               </span>
@@ -509,6 +521,15 @@ export function DeviceInspectorDrawer({
               onPatchInterface={async (p) => {
                 await patchIfMut.mutateAsync(p)
               }}
+              onSyncMissingPorts={
+                canEdit && dev
+                  ? async () => {
+                      const res = await api.syncDevicePorts(dev.id)
+                      await qc.invalidateQueries({ queryKey: ['device-view', deviceId] })
+                      return res
+                    }
+                  : undefined
+              }
             />
           )}
 

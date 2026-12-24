@@ -67,7 +67,7 @@ type PortGroupSpec struct {
 }
 
 type DeviceProfile struct {
-	ID              string          `json:"id"`
+	ID              string          `yaml:"-" json:"id"`
 	Slug            string          `yaml:"slug" json:"slug"`
 	Category        string          `yaml:"category" json:"category"`
 	Vendor          string          `yaml:"vendor" json:"vendor"`
@@ -75,42 +75,58 @@ type DeviceProfile struct {
 	USize           float64         `yaml:"u_size" json:"u_size"`
 	IsFullDepth     bool            `yaml:"is_full_depth" json:"is_full_depth"`
 	RatedPowerW     int             `yaml:"rated_power_w" json:"rated_power_w"`
+	WeightKG        float64         `yaml:"weight_kg,omitempty" json:"weight_kg"`
+	Airflow         string          `yaml:"airflow,omitempty" json:"airflow"`
+	PowerInputs     int             `yaml:"power_inputs,omitempty" json:"power_inputs"`
+	EOSDate         *string         `yaml:"eos_date,omitempty" json:"eos_date,omitempty"`
+	EOLDate         *string         `yaml:"eol_date,omitempty" json:"eol_date,omitempty"`
 	Specs           JSONMap         `yaml:"specs" json:"specs"`
 	FrontImageURL   string          `yaml:"front_image_url" json:"front_image_url"`
 	RearImageURL    string          `yaml:"rear_image_url" json:"rear_image_url"`
 	PortLayout      []PortGroupSpec `yaml:"port_layout" json:"port_layout"`
 	CollectTemplate JSONMap         `yaml:"collect_template" json:"collect_template"`
 	CustomSchema    JSONMap         `yaml:"custom_schema" json:"custom_schema"`
+	Source          string          `yaml:"-" json:"source"`
+	IsCustomized    bool            `yaml:"-" json:"is_customized"`
+	IsArchived      bool            `yaml:"-" json:"is_archived"`
+	UpdatedAt       *time.Time      `yaml:"-" json:"updated_at,omitempty"`
+	DeviceCount     int             `yaml:"-" json:"device_count"`
+	IncidentCount   int             `yaml:"-" json:"incident_count"`
 }
 
 type Device struct {
-	ID            string         `json:"id"`
-	RoomID        string         `json:"room_id"`
-	RackID        *string        `json:"rack_id,omitempty"`
-	UPosition     *int           `json:"u_position,omitempty"`
-	MountFace     string         `json:"mount_face"`
-	RoomPosX      float64        `json:"room_pos_x"`
-	RoomPosY      float64        `json:"room_pos_y"`
-	ProfileID     string         `json:"profile_id"`
-	ProfileSlug   string         `json:"profile_slug,omitempty"`
-	Category      string         `json:"category,omitempty"`
-	Vendor        string         `json:"vendor,omitempty"`
-	Model         string         `json:"model,omitempty"`
-	USize         float64        `json:"u_size,omitempty"`
-	RatedPowerW   int            `json:"rated_power_w,omitempty"`
-	FrontImageURL string         `json:"front_image_url,omitempty"`
-	CollectorID   *string        `json:"collector_id,omitempty"`
-	Name          string         `json:"name"`
-	AssetTag      string         `json:"asset_tag"`
-	SerialNumber  string         `json:"serial_number"`
-	MgmtIP        string         `json:"mgmt_ip"`
-	ProtocolCfg   JSONMap        `json:"protocol_cfg"`
-	Status        string         `json:"status"`
-	Version       int            `json:"version"`
-	Attrs         JSONMap        `json:"attrs"`
-	Profile       *DeviceProfile `json:"profile,omitempty"`
-	Interfaces    []Interface    `json:"interfaces,omitempty"`
-	UpdatedAt     time.Time      `json:"updated_at"`
+	ID            string          `json:"id"`
+	RoomID        string          `json:"room_id"`
+	RackID        *string         `json:"rack_id,omitempty"`
+	UPosition     *int            `json:"u_position,omitempty"`
+	MountFace     string          `json:"mount_face"`
+	RoomPosX      float64         `json:"room_pos_x"`
+	RoomPosY      float64         `json:"room_pos_y"`
+	ProfileID     string          `json:"profile_id"`
+	ProfileSlug   string          `json:"profile_slug,omitempty"`
+	Category      string          `json:"category,omitempty"`
+	Vendor        string          `json:"vendor,omitempty"`
+	Model         string          `json:"model,omitempty"`
+	USize         float64         `json:"u_size,omitempty"`
+	IsFullDepth   bool            `json:"is_full_depth,omitempty"`
+	RatedPowerW   int             `json:"rated_power_w,omitempty"`
+	WeightKG      float64         `json:"weight_kg,omitempty"`
+	PowerInputs   int             `json:"power_inputs,omitempty"`
+	EOLDate       *string         `json:"eol_date,omitempty"`
+	FrontImageURL string          `json:"front_image_url,omitempty"`
+	PortLayout    []PortGroupSpec `json:"port_layout,omitempty"`
+	CollectorID   *string         `json:"collector_id,omitempty"`
+	Name          string          `json:"name"`
+	AssetTag      string          `json:"asset_tag"`
+	SerialNumber  string          `json:"serial_number"`
+	MgmtIP        string          `json:"mgmt_ip"`
+	ProtocolCfg   JSONMap         `json:"protocol_cfg"`
+	Status        string          `json:"status"`
+	Version       int             `json:"version"`
+	Attrs         JSONMap         `json:"attrs"`
+	Profile       *DeviceProfile  `json:"profile,omitempty"`
+	Interfaces    []Interface     `json:"interfaces,omitempty"`
+	UpdatedAt     time.Time       `json:"updated_at"`
 }
 
 type Interface struct {

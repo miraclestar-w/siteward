@@ -37,12 +37,43 @@ export interface DeviceProfile {
   u_size: number
   is_full_depth: boolean
   rated_power_w: number
+  weight_kg?: number
+  airflow?: 'front_to_rear' | 'rear_to_front' | 'side' | 'passive' | ''
+  power_inputs?: number
+  eos_date?: string | null
+  eol_date?: string | null
   specs: JSONMap
   front_image_url: string
   rear_image_url: string
   port_layout: PortGroupSpec[]
   collect_template: JSONMap
   custom_schema: JSONMap
+  source?: 'builtin' | 'custom' | 'netbox'
+  is_customized?: boolean
+  is_archived?: boolean
+  updated_at?: string
+  device_count?: number
+  incident_count?: number
+}
+
+export interface ProfileUConflict {
+  rack_id: string
+  rack_code: string
+  device_id: string
+  device_name: string
+  u_position: number
+  conflict_with: string
+  reason: string
+  requested_u_size: number
+  rack_u_height: number
+}
+
+export interface ProfilePortSyncResult {
+  profile_id: string
+  device_id?: string
+  devices_checked: number
+  devices_updated: number
+  ports_added: number
 }
 
 export interface InterfaceItem {
@@ -87,8 +118,13 @@ export interface Device {
   vendor?: string
   model?: string
   u_size?: number
+  is_full_depth?: boolean
   rated_power_w?: number
+  weight_kg?: number
+  power_inputs?: number
+  eol_date?: string | null
   front_image_url?: string
+  port_layout?: PortGroupSpec[]
   name: string
   asset_tag: string
   serial_number: string

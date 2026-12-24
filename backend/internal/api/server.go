@@ -226,6 +226,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/v1/events/{id}/resolve", opAuth(s.handleResolveEvent))
 
 	s.mux.HandleFunc("GET /api/v1/profiles", anyAuth(s.handleProfiles))
+	s.registerProfileRoutes(anyAuth, opAuth, adminAuth)
 	s.mux.HandleFunc("GET /api/v1/openapi.json", anyAuth(s.handleOpenAPI))
 	s.mux.HandleFunc("GET /api/v1/collectors", anyAuth(s.handleCollectors))
 	s.mux.HandleFunc("GET /api/v1/cluster/status", anyAuth(s.handleClusterStatus))

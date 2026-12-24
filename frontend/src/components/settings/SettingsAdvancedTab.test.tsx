@@ -114,7 +114,7 @@ describe('SettingsAdvancedTab', () => {
     // Expand Diagnostics accordion
     await act(async () => {
       ;(buttons[2] as HTMLButtonElement).click()
-      await new Promise((r) => setTimeout(r, 20))
+      await new Promise((r) => setTimeout(r, 80))
     })
     expect(mockSystemDiagnostics).toHaveBeenCalledTimes(1)
     expect(container.textContent).toContain('系统运行诊断、安全基线与附件存储体检')

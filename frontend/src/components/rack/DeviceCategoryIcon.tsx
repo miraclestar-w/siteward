@@ -1,5 +1,6 @@
 import {
   Activity,
+  AlignJustify,
   BatteryCharging,
   BatteryFull,
   Cable,
@@ -8,16 +9,80 @@ import {
   Droplets,
   HardDrive,
   KeyRound,
+  Layers,
+  Minus,
+  Monitor,
   Network,
   PlugZap,
   Radio,
   Router,
   Server,
   Shield,
+  Square,
   Thermometer,
   Video,
   Wifi,
 } from 'lucide-react'
+
+// eslint-disable-next-line react-refresh/only-export-components
+export const DEVICE_CATEGORY_GROUPS: Array<{
+  group: string
+  items: Array<{ value: string; label: string; passive?: boolean }>
+}> = [
+  {
+    group: '网络与安全',
+    items: [
+      { value: 'switch', label: '交换机' },
+      { value: 'router', label: '路由器' },
+      { value: 'firewall', label: '防火墙' },
+      { value: 'ac', label: '无线 AC' },
+      { value: 'ap', label: '无线 AP' },
+    ],
+  },
+  {
+    group: '计算与存储',
+    items: [
+      { value: 'server', label: '服务器' },
+      { value: 'storage', label: '存储 / NAS' },
+      { value: 'kvm', label: 'KVM 控制台' },
+    ],
+  },
+  {
+    group: '供配电',
+    items: [
+      { value: 'ups', label: 'UPS 主机' },
+      { value: 'ups_battery', label: 'UPS 电池' },
+      { value: 'pdu', label: 'PDU 排插' },
+    ],
+  },
+  {
+    group: '机柜布线与附件 (无源)',
+    items: [
+      { value: 'patch_panel', label: '配线架', passive: true },
+      { value: 'odf', label: 'ODF 光纤配线架', passive: true },
+      { value: 'cable_manager', label: '理线架', passive: true },
+      { value: 'blank_panel', label: '盲板', passive: true },
+      { value: 'shelf', label: '承重托盘', passive: true },
+    ],
+  },
+  {
+    group: '安防与动环',
+    items: [
+      { value: 'access_control', label: '门禁控制器' },
+      { value: 'camera', label: '监控摄像' },
+      { value: 'nvr', label: 'NVR 录像机' },
+      { value: 'temp_humi', label: '温湿度传感' },
+      { value: 'water_leak', label: '水浸传感' },
+      { value: 'io_module', label: '动环 IO' },
+      { value: 'gateway', label: '协议网关' },
+    ],
+  },
+]
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function isPassiveCategory(category?: string): boolean {
+  return ['patch_panel', 'cable_manager', 'blank_panel', 'shelf', 'odf'].includes((category || '').toLowerCase())
+}
 
 // eslint-disable-next-line react-refresh/only-export-components
 export function categoryMeta(category?: string): {
@@ -35,24 +100,36 @@ export function categoryMeta(category?: string): {
       return { label: '防火墙', color: '#fb7185', bg: 'rgba(251,113,133,0.14)', Icon: Shield }
     case 'server':
       return { label: '服务器', color: '#60a5fa', bg: 'rgba(96,165,250,0.14)', Icon: Server }
+    case 'storage':
+      return { label: '存储 / NAS', color: '#818cf8', bg: 'rgba(129,140,248,0.14)', Icon: HardDrive }
+    case 'kvm':
+      return { label: 'KVM 控制台', color: '#38bdf8', bg: 'rgba(56,189,248,0.12)', Icon: Monitor }
     case 'ups':
-      return { label: 'UPS主机', color: '#10b981', bg: 'rgba(16,185,129,0.15)', Icon: BatteryCharging }
+      return { label: 'UPS 主机', color: '#10b981', bg: 'rgba(16,185,129,0.15)', Icon: BatteryCharging }
     case 'ups_battery':
-      return { label: 'UPS电池', color: '#34d399', bg: 'rgba(52,211,153,0.16)', Icon: BatteryFull }
+      return { label: 'UPS 电池', color: '#34d399', bg: 'rgba(52,211,153,0.16)', Icon: BatteryFull }
     case 'pdu':
       return { label: 'PDU', color: '#34d399', bg: 'rgba(52,211,153,0.14)', Icon: PlugZap }
+    case 'patch_panel':
+      return { label: '配线架', color: '#f59e0b', bg: 'rgba(245,158,11,0.14)', Icon: Layers }
+    case 'odf':
+      return { label: 'ODF 配线架', color: '#fbbf24', bg: 'rgba(251,191,36,0.14)', Icon: Cable }
+    case 'cable_manager':
+      return { label: '理线架', color: '#94a3b8', bg: 'rgba(148,163,184,0.14)', Icon: AlignJustify }
+    case 'blank_panel':
+      return { label: '盲板', color: '#64748b', bg: 'rgba(100,116,139,0.14)', Icon: Square }
+    case 'shelf':
+      return { label: '承重托盘', color: '#94a3b8', bg: 'rgba(148,163,184,0.14)', Icon: Minus }
     case 'ap':
       return { label: '无线 AP', color: '#38bdf8', bg: 'rgba(56,189,248,0.14)', Icon: Wifi }
     case 'ac':
       return { label: '无线 AC', color: '#2dd4bf', bg: 'rgba(45,212,191,0.15)', Icon: Radio }
-    case 'odf':
-      return { label: 'ODF配线架', color: '#fbbf24', bg: 'rgba(251,191,36,0.14)', Icon: Cable }
     case 'temp_humi':
       return { label: '温湿度', color: '#fbbf24', bg: 'rgba(251,191,36,0.14)', Icon: Thermometer }
     case 'water_leak':
       return { label: '水浸', color: '#f43f5e', bg: 'rgba(244,63,94,0.16)', Icon: Droplets }
     case 'io_module':
-      return { label: '动环IO', color: '#2dd4bf', bg: 'rgba(45,212,191,0.14)', Icon: Cpu }
+      return { label: '动环 IO', color: '#2dd4bf', bg: 'rgba(45,212,191,0.14)', Icon: Cpu }
     case 'gateway':
       return { label: '协议网关', color: '#22d3ee', bg: 'rgba(34,211,238,0.14)', Icon: Cpu }
     case 'access_control':
@@ -60,9 +137,7 @@ export function categoryMeta(category?: string): {
     case 'camera':
       return { label: '监控摄像', color: '#38bdf8', bg: 'rgba(56,189,248,0.15)', Icon: Video }
     case 'nvr':
-      return { label: 'NVR录像机', color: '#818cf8', bg: 'rgba(129,140,248,0.16)', Icon: Disc3 }
-    case 'storage':
-      return { label: '存储', color: '#818cf8', bg: 'rgba(129,140,248,0.14)', Icon: HardDrive }
+      return { label: 'NVR 录像机', color: '#818cf8', bg: 'rgba(129,140,248,0.16)', Icon: Disc3 }
     default:
       return { label: '设备', color: '#94a3b8', bg: 'rgba(148,163,184,0.14)', Icon: Activity }
   }

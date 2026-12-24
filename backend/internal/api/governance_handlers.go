@@ -64,9 +64,11 @@ func (s *Server) registerGovernanceRoutes() {
 	s.mux.HandleFunc("POST /api/v1/governance/plans/generate", reviewAuth(s.handleGenerateInspectionPlan))
 	s.mux.HandleFunc("GET /api/v1/governance/settings", reviewAuth(s.handleGetGovernanceSettings))
 	s.mux.HandleFunc("PUT /api/v1/governance/settings", adminAuth(s.handleSaveGovernanceSettings))
-	s.mux.HandleFunc("POST /api/v1/catalog/import-netbox", adminAuth(s.handleImportNetBoxProfile))
 
-	s.mux.HandleFunc("POST /api/v1/governance/attachments", rectSubmitAuth(s.handleUploadAttachment))
+	uploadAuth := func(h http.HandlerFunc) http.HandlerFunc {
+		return s.auth.RequireRole([]string{"admin", "operator", "reviewer", "site_owner", "vendor"}, h)
+	}
+	s.mux.HandleFunc("POST /api/v1/governance/attachments", uploadAuth(s.handleUploadAttachment))
 	s.mux.HandleFunc("GET /api/v1/governance/attachments/{id}", anyAuth(s.handleGetAttachment))
 
 	s.registerGrafanaGovernanceRoutes(anyAuth, govWrite, reviewAuth, adminAuth)
