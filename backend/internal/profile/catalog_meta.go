@@ -131,7 +131,7 @@ func ValidateAndNormalize(p *domain.DeviceProfile) error {
 		return fmt.Errorf("无法生成有效的型号标识 (slug)")
 	}
 	if p.USize < 0 || p.USize > 48 {
-		return fmt.Errorf("U 高必须在 0 ~ 48 之间")
+		return fmt.Errorf("设备 U 高必须在 0 ~ 48 之间")
 	}
 	if p.RatedPowerW < 0 || p.RatedPowerW > 200000 {
 		return fmt.Errorf("额定功耗超出合理范围")
