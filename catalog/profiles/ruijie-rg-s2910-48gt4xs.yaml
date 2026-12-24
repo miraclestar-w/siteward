@@ -3,8 +3,12 @@ category: switch
 vendor: Ruijie
 model: RG-S2910-48GT4XS-E
 u_size: 1
+form_factor: rack
 is_full_depth: false
 rated_power_w: 58
+weight_kg: 4.6
+airflow: front_to_rear
+power_inputs: 1
 front_image_url: /catalog/assets/huawei-switch-48t4x.svg
 specs:
   switching_capacity_gbps: 336

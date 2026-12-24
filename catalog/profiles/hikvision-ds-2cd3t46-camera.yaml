@@ -3,8 +3,12 @@ category: camera
 vendor: Hikvision
 model: DS-2CD3T46WDV3 4MP PoE 监控摄像机
 u_size: 0
+form_factor: wall_ceiling
 is_full_depth: false
 rated_power_w: 7
+weight_kg: 0.7
+airflow: passive
+power_inputs: 1
 front_image_url: /catalog/assets/cctv-camera.svg
 specs:
   resolution: "2560×1440 (4MP) @25fps H.265+"

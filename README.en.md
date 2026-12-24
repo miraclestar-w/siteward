@@ -30,7 +30,7 @@
 **SiteWard** is a self-hosted open-source platform designed for IT operations teams managing multi-city office sites, branch closets, and compact core server rooms. It unifies two focused operational engines into a single lightweight deployment backed only by **PostgreSQL 16**:
 
 1. **Workplace Governance Engine** — End-to-end closed loop from approved inspection standards and risk-weighted sampling to offline mobile field checklists, vendor-isolated rectification tickets with four-eyes verification, incident post-mortems, living Wiki ledgers, monthly PDF reports, and SHA-256 compliance evidence bundles (`.zip`).
-2. **Lightweight DCIM Engine** — Interactive 2D room floorplans, 42U front/rear rack elevation diagrams, 51 YAML hardware profiles, smart rack U-space & IT power capacity planning/placement, pseudo-redundant power path detection, zero-dependency QR asset stickers, batch CSV import/export, and unified device lifecycle timelines.
+2. **Lightweight DCIM Engine** — Interactive 2D room floorplans, 42U front/rear rack elevation diagrams, **Device Model Hub** with **89 built-in YAML hardware profiles across 28 vendors** (rack, tower, floor cabinet, wall/ceiling, desktop), NetBox YAML import/export, zero-dependency dynamic SVG faceplates, smart rack U-space / IT power / static weight capacity planning & placement, EOL & single-PSU risk visibility, pseudo-redundant power path detection, zero-dependency QR asset stickers, batch CSV import/export, and unified device lifecycle timelines.
 
 > **Language note**: SiteWard's web UI is currently Chinese-first (matching its primary enterprise IT operations audience), while the API contract (`/api/v1/openapi.json`), deployment manifests, and core contributor documentation are cleanly structured for global self-hosting.
 
@@ -43,7 +43,8 @@
 - **Governance Closed Loop**: Multi-city risk scoring, monthly mandatory & reproducible random sampling, shareable expiring read-only audit snapshots, four-eyes rectification approval (`submitter != verifier`), batch verification/reminders, and SLA escalation webhooks (DingTalk, WeCom, Feishu, generic JSON).
 - **Clean Empty-DB Cold Start**: Production starts completely clean (`SEED_DEMO=false`) with an in-app **3-step Quick Start** guide and one-click idempotent import of 4 starter checklist standards (Network, Power/UPS, Door Access, Structured Cabling).
 - **Offline-Ready Mobile Inspection (PWA)**: Step-by-step mobile inspection cards with timestamp/location watermarked photo evidence, IndexedDB offline staging, and automatic background sync.
-- **Rack Capacity & Lifecycle Visibility**: Contiguous U-space and IT load calculator (excluding UPS/PDU power-supply equipment from IT load), rack placement recommender, power routing topology, and per-device lifecycle timeline (audits, rectifications, incidents, config snapshots, and events).
+- **Device Model Hub & Hardware Catalog**: 89 built-in enterprise hardware profiles across 28 vendors with complete power, airflow, weight (`weight_kg`), and installation form-factor specs; online profile editor & visual port designer, NetBox YAML import/export, dynamic SVG faceplates, U-collision & additive port-sync guards, and profile-to-device drill-down.
+- **Rack Capacity, Weight Load & Lifecycle Visibility**: Contiguous U-space, IT load (excluding UPS/PDU supply equipment), and static rack weight (`max_load_kg`) calculator plus non-rack floor/tower load aggregation, best-fit rack placement recommender, ledger EOL/single-PSU risk audit, power routing topology, and per-device lifecycle timeline.
 - **Production Security & Ops**: Server-side JWT revocation & force-logout, per-account login lockout, CSRF Origin guard, room- and vendor-scoped RBAC, Scoped API Tokens, AES-256-GCM encrypted backups (`SWENC1`) with optional S3 SigV4 off-site archival and restore drills, system diagnostics, and optional 64-bit SNMP/SSH telemetry (`ENABLE_TELEMETRY=true`).
 
 ## Quick Start (5 Minutes)
@@ -75,7 +76,7 @@ make dev-frontend   # Run React + Vite dev server on :5173
 
 ## Architecture & Tech Stack
 
-- **Backend**: Go 1.25 (`net/http` stdlib router, `pgx/v5`), PostgreSQL 16 (migrations `001`–`017`), zero-external-CGO build tags (`-tags "nodemo notelemetry"` for lean pure-governance binaries), embedded OpenAPI 3.1 spec, stdlib AES-256-GCM / S3 SigV4 / ZIP + SHA-256 evidence bundler.
+- **Backend**: Go 1.25 (`net/http` stdlib router, `pgx/v5`), PostgreSQL 16 (migrations `001`–`019`), zero-external-CGO build tags (`-tags "nodemo notelemetry"` for lean pure-governance binaries), embedded OpenAPI 3.1 spec, stdlib AES-256-GCM / S3 SigV4 / ZIP + SHA-256 evidence bundler.
 - **Frontend**: React 19, TypeScript, Vite, Tailwind CSS v4, TanStack Query, ECharts (tree-shaken), IndexedDB offline queue + PWA Service Worker, Vitest (`happy-dom`).
 - **Verification**: Full backend `go test -race`, `golangci-lint`, frontend lint/typecheck/unit tests, and headless Chromium E2E smoke test (`scripts/e2e_smoke.mjs`) against a fresh PostgreSQL 16 database.
 

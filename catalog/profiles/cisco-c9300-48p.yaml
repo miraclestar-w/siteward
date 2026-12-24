@@ -3,8 +3,12 @@ category: switch
 vendor: Cisco
 model: Catalyst 9300-48P
 u_size: 1
+form_factor: rack
 is_full_depth: false
 rated_power_w: 715
+weight_kg: 7.4
+airflow: front_to_rear
+power_inputs: 2
 front_image_url: /catalog/assets/cisco-switch-48t4x.svg
 specs:
   switching_capacity_gbps: 480

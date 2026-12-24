@@ -3,8 +3,12 @@ category: firewall
 vendor: Huawei
 model: HiSecEngine USG6555E
 u_size: 1
+form_factor: rack
 is_full_depth: false
 rated_power_w: 120
+weight_kg: 4.9
+airflow: front_to_rear
+power_inputs: 2
 front_image_url: /catalog/assets/firewall-ngfw.svg
 specs:
   throughput_gbps: 6

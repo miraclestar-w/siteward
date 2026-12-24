@@ -3,8 +3,12 @@ category: ups
 vendor: Santak
 model: Castle 城堡 C10KS (10kVA)
 u_size: 3
+form_factor: rack
 is_full_depth: true
 rated_power_w: 9000
+weight_kg: 19.2
+airflow: front_to_rear
+power_inputs: 1
 front_image_url: /catalog/assets/ups-rack.svg
 specs:
   capacity_va: 10000

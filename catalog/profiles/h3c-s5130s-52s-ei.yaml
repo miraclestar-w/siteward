@@ -3,8 +3,12 @@ category: switch
 vendor: H3C
 model: S5130S-52S-EI
 u_size: 1
+form_factor: rack
 is_full_depth: false
 rated_power_w: 65
+weight_kg: 4.8
+airflow: front_to_rear
+power_inputs: 1
 front_image_url: /catalog/assets/huawei-switch-48t4x.svg
 specs:
   switching_capacity_gbps: 336

@@ -3,8 +3,12 @@ category: switch
 vendor: Generic
 model: RFC2863 Standard Network Switch
 u_size: 1
+form_factor: rack
 is_full_depth: false
 rated_power_w: 100
+weight_kg: 4.5
+airflow: front_to_rear
+power_inputs: 1
 front_image_url: /catalog/assets/cisco-switch-48t4x.svg
 specs:
   ports_summary: "Auto-discovered via SNMP IF-MIB"

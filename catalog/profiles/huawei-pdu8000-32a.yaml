@@ -3,8 +3,12 @@ category: pdu
 vendor: Huawei
 model: PDU8000-0032N (32A 24口智能计量 PDU)
 u_size: 0
+form_factor: rack
 is_full_depth: false
 rated_power_w: 7040
+weight_kg: 6.2
+airflow: passive
+power_inputs: 1
 front_image_url: /catalog/assets/pdu-0u.svg
 specs:
   input_current_a: 32

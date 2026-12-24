@@ -3,8 +3,12 @@ category: server
 vendor: Dell
 model: PowerEdge R750
 u_size: 2
+form_factor: rack
 is_full_depth: true
 rated_power_w: 800
+weight_kg: 26.8
+airflow: front_to_rear
+power_inputs: 2
 front_image_url: /catalog/assets/server-2u.svg
 specs:
   form_factor: "2U Rack Server"

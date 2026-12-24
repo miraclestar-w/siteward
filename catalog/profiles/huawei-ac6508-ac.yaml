@@ -3,8 +3,12 @@ category: ac
 vendor: Huawei
 model: AC6508 1U 无线控制器 (AC)
 u_size: 1
+form_factor: rack
 is_full_depth: false
 rated_power_w: 45
+weight_kg: 3.8
+airflow: front_to_rear
+power_inputs: 1
 front_image_url: /catalog/assets/wireless-ac.svg
 specs:
   max_aps: 256

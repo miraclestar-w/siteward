@@ -3,8 +3,12 @@ category: ups
 vendor: APC
 model: Smart-UPS SRT 10kVA (SRT10KRMXLI)
 u_size: 6
+form_factor: rack
 is_full_depth: true
 rated_power_w: 10000
+weight_kg: 111.8
+airflow: front_to_rear
+power_inputs: 1
 front_image_url: /catalog/assets/ups-rack.svg
 netbox_library_ref: APC/SRT10KRMXLI.yaml
 specs:

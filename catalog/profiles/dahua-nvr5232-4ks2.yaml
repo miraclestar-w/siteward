@@ -3,8 +3,12 @@ category: nvr
 vendor: Dahua
 model: NVR5232-4KS2 (2U 32路录像机)
 u_size: 2
+form_factor: rack
 is_full_depth: true
 rated_power_w: 75
+weight_kg: 6.5
+airflow: front_to_rear
+power_inputs: 1
 front_image_url: /catalog/assets/nvr-2u.svg
 specs:
   channels: 32

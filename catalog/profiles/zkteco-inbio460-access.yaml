@@ -3,8 +3,12 @@ category: access_control
 vendor: ZKTeco
 model: inBio460 生物识别四门控制器
 u_size: 1
+form_factor: rack
 is_full_depth: false
 rated_power_w: 18
+weight_kg: 3.6
+airflow: passive
+power_inputs: 1
 front_image_url: /catalog/assets/access-controller.svg
 specs:
   doors_capacity: 4

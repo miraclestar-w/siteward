@@ -3,8 +3,12 @@ category: firewall
 vendor: Cisco
 model: Firepower 2130 NGFW
 u_size: 1
+form_factor: rack
 is_full_depth: true
 rated_power_w: 220
+weight_kg: 8.6
+airflow: front_to_rear
+power_inputs: 2
 front_image_url: /catalog/assets/firewall-ngfw.svg
 specs:
   throughput_gbps: 5

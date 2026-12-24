@@ -3,8 +3,12 @@ category: server
 vendor: H3C
 model: UniServer R4900 G5 2U 机架服务器
 u_size: 2
+form_factor: rack
 is_full_depth: true
 rated_power_w: 750
+weight_kg: 27.5
+airflow: front_to_rear
+power_inputs: 2
 front_image_url: /catalog/assets/server-2u.svg
 specs:
   cpu: "2x Intel Xeon Scalable Gen3"

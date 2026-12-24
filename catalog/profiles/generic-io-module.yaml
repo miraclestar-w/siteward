@@ -3,8 +3,12 @@ category: io_module
 vendor: Generic
 model: Industrial Ethernet DI/DO Gateway (USR-IO424T)
 u_size: 1
+form_factor: rack
 is_full_depth: false
 rated_power_w: 5
+weight_kg: 1.4
+airflow: passive
+power_inputs: 1
 front_image_url: /catalog/assets/sensor-water-leak.svg
 specs:
   channels: "8x DI (门磁/烟感/市电) + 4x RS485"

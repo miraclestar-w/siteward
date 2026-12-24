@@ -3,8 +3,12 @@ category: server
 vendor: Lenovo
 model: ThinkSystem SR650 V2
 u_size: 2
+form_factor: rack
 is_full_depth: true
 rated_power_w: 800
+weight_kg: 27.2
+airflow: front_to_rear
+power_inputs: 2
 front_image_url: /catalog/assets/server-2u.svg
 specs:
   cpu: "2x Intel Xeon 3rd Gen"

@@ -3,8 +3,12 @@ category: switch
 vendor: Huawei
 model: CloudEngine S5735-L48T4X-A1
 u_size: 1
+form_factor: rack
 is_full_depth: false
 rated_power_w: 60
+weight_kg: 4.4
+airflow: front_to_rear
+power_inputs: 1
 front_image_url: /catalog/assets/huawei-switch-48t4x.svg
 netbox_library_ref: Huawei/S5735-L48T4X-A1.yaml
 specs:

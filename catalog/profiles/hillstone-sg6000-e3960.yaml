@@ -3,8 +3,12 @@ category: firewall
 vendor: Hillstone
 model: SG-6000-E3960 下一代防火墙
 u_size: 1
+form_factor: rack
 is_full_depth: true
 rated_power_w: 160
+weight_kg: 6.8
+airflow: front_to_rear
+power_inputs: 2
 front_image_url: /catalog/assets/firewall-ngfw.svg
 specs:
   throughput_gbps: 20

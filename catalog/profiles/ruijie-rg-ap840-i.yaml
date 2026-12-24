@@ -3,8 +3,12 @@ category: ap
 vendor: Ruijie
 model: RG-AP840-I (Wi-Fi 6 双频高密 AP)
 u_size: 0
+form_factor: wall_ceiling
 is_full_depth: false
 rated_power_w: 25
+weight_kg: 1.1
+airflow: passive
+power_inputs: 1
 front_image_url: /catalog/assets/wifi-ap.svg
 specs:
   wifi_standard: "802.11ax (Wi-Fi 6)"

@@ -3,8 +3,12 @@ category: nvr
 vendor: Hikvision
 model: DS-7732NXI-I4/16P 32路 2U 智能 NVR
 u_size: 2
+form_factor: rack
 is_full_depth: true
 rated_power_w: 180
+weight_kg: 7.2
+airflow: front_to_rear
+power_inputs: 1
 front_image_url: /catalog/assets/nvr-2u.svg
 specs:
   channels: "32 路视频接入 (内置 16 口 PoE)"

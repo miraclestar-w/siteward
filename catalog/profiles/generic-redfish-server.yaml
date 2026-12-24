@@ -3,8 +3,12 @@ category: server
 vendor: Generic
 model: DMTF Redfish Standard Rack Server
 u_size: 2
+form_factor: rack
 is_full_depth: true
 rated_power_w: 800
+weight_kg: 24.0
+airflow: front_to_rear
+power_inputs: 2
 front_image_url: /catalog/assets/server-2u.svg
 specs:
   compatibility: "Universal fallback for Dell iDRAC / Huawei iBMC / HPE iLO / Supermicro Redfish"

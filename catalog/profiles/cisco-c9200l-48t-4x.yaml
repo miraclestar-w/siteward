@@ -3,8 +3,12 @@ category: switch
 vendor: Cisco
 model: Catalyst 9200L-48T-4X
 u_size: 1
+form_factor: rack
 is_full_depth: false
 rated_power_w: 125
+weight_kg: 4.5
+airflow: front_to_rear
+power_inputs: 2
 front_image_url: /catalog/assets/cisco-switch-48t4x.svg
 netbox_library_ref: Cisco/C9200L-48T-4X.yaml
 specs:

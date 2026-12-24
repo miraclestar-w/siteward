@@ -3,8 +3,12 @@ category: router
 vendor: H3C
 model: MSR36-20 出口路由器
 u_size: 1
+form_factor: rack
 is_full_depth: false
 rated_power_w: 85
+weight_kg: 6.2
+airflow: front_to_rear
+power_inputs: 2
 front_image_url: /catalog/assets/router-1u.svg
 specs:
   forwarding_mpps: 3.6

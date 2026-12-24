@@ -3,8 +3,12 @@ category: water_leak
 vendor: Generic
 model: RS485/MQTT Water Leak Controller & Rope
 u_size: 0
+form_factor: wall_ceiling
 is_full_depth: false
 rated_power_w: 3
+weight_kg: 0.4
+airflow: passive
+power_inputs: 0
 front_image_url: /catalog/assets/sensor-water-leak.svg
 specs:
   response_time_sec: "<1"

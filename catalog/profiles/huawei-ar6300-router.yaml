@@ -3,8 +3,12 @@ category: router
 vendor: Huawei
 model: NetEngine AR6300
 u_size: 1
+form_factor: rack
 is_full_depth: true
 rated_power_w: 150
+weight_kg: 8.2
+airflow: front_to_rear
+power_inputs: 2
 front_image_url: /catalog/assets/router-1u.svg
 specs:
   forwarding_gbps: 18

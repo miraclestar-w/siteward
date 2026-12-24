@@ -3,7 +3,7 @@ import type { Device, Location } from '../../api/types'
 import { categoryMeta, formFactorMeta } from '../rack/DeviceCategoryIcon'
 import { StatusBadge } from '../ui/StatusBadge'
 
-const CRITICAL_POWER_CATEGORIES = new Set(['switch', 'router', 'firewall', 'server', 'storage', 'ups', 'ac'])
+const CRITICAL_POWER_CATEGORIES = new Set(['switch', 'router', 'firewall', 'server', 'storage', 'ac'])
 
 export function assessDeviceRisk(
   d: Pick<Device, 'eol_date' | 'category' | 'power_inputs' | 'form_factor' | 'rack_id' | 'u_size'>,

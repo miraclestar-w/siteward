@@ -3,8 +3,12 @@ category: access_control
 vendor: Hikvision
 model: DS-K2604T 四门联网门禁主机
 u_size: 1
+form_factor: rack
 is_full_depth: false
 rated_power_w: 24
+weight_kg: 3.4
+airflow: passive
+power_inputs: 1
 front_image_url: /catalog/assets/access-controller.svg
 specs:
   doors: "4x 双向门控 (Wiegand + RS485)"

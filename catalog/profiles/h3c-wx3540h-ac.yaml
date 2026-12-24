@@ -3,8 +3,12 @@ category: ac
 vendor: H3C
 model: WX3540H 无线控制器 (AC)
 u_size: 1
+form_factor: rack
 is_full_depth: true
 rated_power_w: 90
+weight_kg: 6.5
+airflow: front_to_rear
+power_inputs: 2
 front_image_url: /catalog/assets/wireless-ac.svg
 specs:
   max_managed_aps: 512

@@ -3,8 +3,12 @@ category: ap
 vendor: Huawei
 model: AirEngine 5762-12 Wi-Fi 6 吸顶 AP
 u_size: 0
+form_factor: wall_ceiling
 is_full_depth: false
 rated_power_w: 15
+weight_kg: 0.9
+airflow: passive
+power_inputs: 1
 front_image_url: /catalog/assets/wifi-ap.svg
 specs:
   radio: "2.4GHz + 5GHz (AX3000 / 2x2 MIMO)"

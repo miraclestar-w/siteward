@@ -3,8 +3,12 @@ category: switch
 vendor: Huawei
 model: CloudEngine CE6865-48S8CQ-EI
 u_size: 1
+form_factor: rack
 is_full_depth: true
 rated_power_w: 400
+weight_kg: 10.6
+airflow: front_to_rear
+power_inputs: 2
 front_image_url: /catalog/assets/huawei-switch-48x6c.svg
 specs:
   switching_capacity_gbps: 4000

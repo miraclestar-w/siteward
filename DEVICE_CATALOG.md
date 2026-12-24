@@ -1,10 +1,12 @@
 # 标准设备清单库（DEVICE_CATALOG）
 
-本清单梳理了数据中心与分支机房最常用的 **51 款标准基础设施型号（覆盖 17 大类）**，涵盖 **Huawei、Cisco、H3C、Ruijie、Dell、HPE、APC、Vertiv、Santak、Eaton、Hikvision、Dahua** 以及 **通用标准协议（RFC/Modbus/MQTT）兜底模板**。
+本仓库内置 **89 款标准基础设施 YAML 物模型（覆盖 28 个厂商、23 个设备分类与 5 种安装形态）**，完整定义位于 [`catalog/profiles/`](./catalog/profiles/)，涵盖 **Huawei、Cisco、H3C、Ruijie、Arista、Fortinet、Palo Alto、Hillstone、Sangfor、Dell、HPE、Lenovo、Inspur、Supermicro、Synology、APC、Vertiv、Santak、Eaton、Kehua、Ubiquiti、MikroTik、Hikvision、Dahua、Uniview、ZKTeco、ATEN** 以及 **通用无源/协议兜底模板（Generic）**，全部内置功率、风道、电源路数与承重（`weight_kg`）元数据。
 
-> **关于设备图片与生态导入（能抄就不手画）**：
-> 1. **实时交互矢量图（已内置）**：`catalog/assets/*.svg` 提供了清晰的矢量正面板图，支持在前端 2D 机柜中无损缩放并直接绑定端口/指示灯实时状态。
-> 2. **海量真机模型一键导入**：系统内置 **[netbox-community/devicetype-library](https://github.com/netbox-community/devicetype-library)** YAML 转换导入器（管理端 `设备库 -> 导入 NetBox YAML` 或 `POST /api/v1/catalog/import-netbox`），粘贴开源 YAML 即可自动转换并入库使用。
+> **关于设备面板图与生态导入**：
+> 1. **零依赖动态 SVG 面板（已内置）**：前端 `DynamicFaceplateSVG` 根据端口布局、形态（标准机架 / 塔式 / 独立落地柜 / 吸顶壁挂 / 桌面）与无源配件类型自动生成高清矢量面板，同时支持自定义实拍图覆盖。
+> 2. **海量真机模型一键导入**：系统内置 **[netbox-community/devicetype-library](https://github.com/netbox-community/devicetype-library)** YAML 转换导入器（管理端 `设备型号 -> 导入 YAML / NetBox` 或 `POST /api/v1/catalog/import-netbox`），粘贴开源 YAML 即可自动转换并入库使用。
+
+> 下表为部分代表性型号的协议与硬件速查；完整 89 款型号可在应用内 **「设备型号中心（/catalog）」** 或 [`catalog/profiles/`](./catalog/profiles/) 目录中浏览与导出 YAML。
 
 ---
 

@@ -3,8 +3,12 @@ category: router
 vendor: Cisco
 model: ISR 4431 Enterprise Router
 u_size: 1
+form_factor: rack
 is_full_depth: true
 rated_power_w: 250
+weight_kg: 8.4
+airflow: front_to_rear
+power_inputs: 2
 front_image_url: /catalog/assets/router-1u.svg
 specs:
   throughput_gbps: 4

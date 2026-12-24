@@ -52,9 +52,10 @@
 - **Wiki 活台账**：飞检完成、整改闭环或月报存档时自动增量同步至内置 Wiki，保留完整修订历史与标准作业手册。
 
 ### 2. 轻量机房 DCIM（Lightweight DCIM）
-- **2D 机房布局 & 42U 机柜可视化**：交互式编辑机房平面与机柜前后 U 位；内置 51 款标准网络/供电/服务器硬件 YAML 物模型与三层回退渲染。
-- **机柜容量规划与智能上架推荐**：实时统计 U 位、最大连续空闲块与 IT 功率预算（自动排除 UPS/PDU 供电类设备重复计入负载），按目标高度、功耗与进深一键推荐最优上架机柜与起始 U 位。
-- **供电路线图与伪双电检测**：可视化梳理市电 → UPS → PDU → 设备链路，自动识别 A/B 路误接同一 UPS 的伪双电隐患。
+- **2D 机房布局 & 42U 机柜可视化**：交互式编辑机房平面与机柜前后 U 位，动态呈现机柜实时功耗、U 位与静态承重进度条。
+- **设备型号中心（Device Model Hub）**：内置 **89 款覆盖 28 个厂商**的标准硬件 YAML 物模型（涵盖标准机架设备、无源理线/盲板/托盘/配线架，以及塔式、独立落地电池柜、吸顶/壁挂与桌面等非机架形态），全量齐备功耗、电源路数、风道与承重（`weight_kg`）规格；支持在线新增/编辑/克隆/归档/端口可视化设计、NetBox & SiteWard YAML 导入导出、零依赖动态 SVG 面板预览、U 位冲突防护、增量补齐缺失端口与在役设备列表一键下钻。
+- **机柜容量规划与智能上架推荐**：实时统计 U 位、最大连续空闲块、IT 功率预算（自动排除 UPS/PDU 供电类设备重复计入负载）与机柜静态承重（`max_load_kg`），并单独汇总落地柜/塔式非机架设备承重；按目标高度、功耗、重量与进深一键推荐最优上架机柜与起始 U 位。
+- **台账硬件风险视图 & 供电路线图**：集中暴露过保/临保（EOL）、关键 IT 设备单电源（1×PSU）及落地/塔式非机架设备清单；可视化梳理市电 → UPS → PDU → 设备链路，自动识别 A/B 路误接同一 UPS 的伪双电隐患。
 - **设备全生命周期时间线**：在设备详情抽屉一站式追溯该设备的变更审计、整改记录、故障复盘、配置快照与运维事件。
 - **日常机房工具箱**：批量 CSV 设备导入（含预校验）、公式注入安全的台账 CSV 导出，以及零外链依赖的批量机柜/设备二维码标签打印。
 
@@ -64,7 +65,11 @@
 - **按需遥测模式**：默认纯治理模式（`ENABLE_TELEMETRY=false`）极致省内存；需监控时可按需开启内置 TSDB 与并发 SNMP/SSH 采集池。
 
 <details>
-<summary><strong>更多界面截图：机房空间编辑器、整改审计、Wiki 活台账、固化快照与移动端飞检</strong></summary>
+<summary><strong>更多界面截图：设备型号中心、机房空间编辑器、整改审计、Wiki 活台账、固化快照与移动端飞检</strong></summary>
+
+**设备型号中心（89 款多厂商硬件库 · 动态 SVG 面板 · 承重与形态建模）**
+
+![设备型号中心与动态 SVG 面板](docs/showcase/08_device_model_hub.png)
 
 **机房 2D 空间与机柜编辑器**
 
@@ -158,7 +163,7 @@ make dev-frontend
 | 五类角色日常操作手册 | [docs/guides/USER_GUIDE.md](docs/guides/USER_GUIDE.md) |
 | 生产部署、加密备份、告警与高可用运维 | [docs/guides/ADMIN_GUIDE.md](docs/guides/ADMIN_GUIDE.md) |
 | 系统总体架构与数据表设计 | [ARCHITECTURE.md](ARCHITECTURE.md) |
-| 51 款标准硬件 YAML 物模型清单 | [DEVICE_CATALOG.md](DEVICE_CATALOG.md) |
+| 89 款标准硬件 YAML 物模型清单 | [DEVICE_CATALOG.md](DEVICE_CATALOG.md) |
 | 可选时序遥测与 64 位 SNMP 采集说明 | [docs/guides/MONITORING.md](docs/guides/MONITORING.md) |
 | 开发者协作与架构红线 | [AGENTS.md](AGENTS.md) |
 

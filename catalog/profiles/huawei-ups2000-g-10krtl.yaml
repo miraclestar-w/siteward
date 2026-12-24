@@ -3,8 +3,12 @@ category: ups
 vendor: Huawei
 model: UPS2000-G-10KRTL
 u_size: 3
+form_factor: rack
 is_full_depth: true
 rated_power_w: 9000
+weight_kg: 18.5
+airflow: front_to_rear
+power_inputs: 1
 front_image_url: /catalog/assets/ups-rack.svg
 specs:
   capacity_kva: 10

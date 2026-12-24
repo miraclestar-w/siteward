@@ -3,8 +3,12 @@ category: switch
 vendor: Cisco
 model: Nexus 93180YC-FX3
 u_size: 1
+form_factor: rack
 is_full_depth: true
 rated_power_w: 600
+weight_kg: 9.8
+airflow: front_to_rear
+power_inputs: 2
 front_image_url: /catalog/assets/cisco-switch-48x6c.svg
 specs:
   switching_capacity_gbps: 3600

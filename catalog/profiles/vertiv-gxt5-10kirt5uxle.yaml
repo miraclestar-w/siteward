@@ -3,8 +3,12 @@ category: ups
 vendor: Vertiv
 model: Liebert GXT5-10KIRT5UXLE
 u_size: 5
+form_factor: rack
 is_full_depth: true
 rated_power_w: 10000
+weight_kg: 71.0
+airflow: front_to_rear
+power_inputs: 1
 front_image_url: /catalog/assets/ups-rack.svg
 specs:
   capacity_kva: 10

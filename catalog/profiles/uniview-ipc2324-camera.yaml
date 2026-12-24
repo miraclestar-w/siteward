@@ -3,8 +3,12 @@ category: camera
 vendor: Uniview
 model: IPC2324SE-DF40KM 4MP 红外筒机
 u_size: 0
+form_factor: wall_ceiling
 is_full_depth: false
 rated_power_w: 9
+weight_kg: 0.6
+airflow: passive
+power_inputs: 1
 front_image_url: /catalog/assets/cctv-camera.svg
 specs:
   resolution: "2560x1440 @30fps"

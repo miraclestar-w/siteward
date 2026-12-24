@@ -3,8 +3,12 @@ category: access_control
 vendor: Dahua
 model: ASC1204C-S 壁挂门禁控制器
 u_size: 0
+form_factor: wall_ceiling
 is_full_depth: false
 rated_power_w: 15
+weight_kg: 1.8
+airflow: passive
+power_inputs: 1
 front_image_url: /catalog/assets/access-controller.svg
 specs:
   doors: "4x 单向/双向门控"

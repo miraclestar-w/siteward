@@ -3,8 +3,12 @@ category: temp_humi
 vendor: Generic
 model: Industrial RS485/MQTT Temp & Humidity Sensor
 u_size: 0
+form_factor: wall_ceiling
 is_full_depth: false
 rated_power_w: 2
+weight_kg: 0.2
+airflow: passive
+power_inputs: 0
 front_image_url: /catalog/assets/sensor-temp-humi.svg
 specs:
   temp_range_c: "-40 to 80"

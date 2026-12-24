@@ -3,8 +3,12 @@ category: gateway
 vendor: Generic
 model: 边缘动环串口/Modbus 协议网关
 u_size: 1
+form_factor: rack
 is_full_depth: false
 rated_power_w: 12
+weight_kg: 1.8
+airflow: passive
+power_inputs: 2
 front_image_url: /catalog/assets/access-controller.svg
 specs:
   interfaces: "4x RS485 隔离串口 + 2x GE + MQTT/HTTP"

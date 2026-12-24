@@ -3,8 +3,12 @@ category: firewall
 vendor: Sangfor
 model: NGAF-M1200 下一代边界防火墙
 u_size: 1
+form_factor: rack
 is_full_depth: false
 rated_power_w: 110
+weight_kg: 6.4
+airflow: front_to_rear
+power_inputs: 2
 front_image_url: /catalog/assets/firewall-ngfw.svg
 specs:
   throughput_gbps: 8
