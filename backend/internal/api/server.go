@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -141,9 +142,9 @@ func resolveCORSOrigin(origin, reqHost string, allowedOrigins map[string]bool) (
 }
 
 func (s *Server) Handler() http.Handler {
-	inner := recoverPanic(limitRequestBody(gzipMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	inner := recoverPanic(csrfOriginGuard(s.allowedOrigins)(limitRequestBody(gzipMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.observeAndServe(w, r, s.mux)
-	}))))
+	})))))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		applySecurityHeaders(w)
 		if s.cluster != nil {
@@ -181,6 +182,7 @@ func (s *Server) routes() {
 	s.registerSSORoutes()
 	s.registerAPITokenRoutes()
 	s.registerExportCSVRoutes()
+	s.registerDeviceImportRoutes()
 	s.registerAssetAndSettingsRoutes()
 	s.registerIngestAndScaleRoutes()
 
@@ -302,6 +304,12 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload"})
 		return
 	}
+	if retrySec, locked := s.auth.CheckAccountLockout(body.Username); locked {
+		s.metrics.RecordAuthAttempt("account_locked")
+		w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "account temporarily locked due to repeated failed logins, please retry later"})
+		return
+	}
 	userKey := "acct:" + clientIP + ":" + strings.ToLower(strings.TrimSpace(body.Username))
 	if !s.auth.AllowLoginWithLimit(userKey, 15) {
 		s.metrics.RecordAuthAttempt("rate_limited")
@@ -312,14 +320,21 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	u, err := s.pg.GetUserByUsername(r.Context(), body.Username)
 	if err != nil || !u.IsActive {
 		s.metrics.RecordAuthAttempt("invalid_credentials")
+		if lockedNow, durSec := s.auth.RecordFailedLogin(body.Username); lockedNow {
+			slog.Warn("account temporarily locked after repeated failed logins", "component", "auth", "username", strings.TrimSpace(body.Username), "client_ip", clientIP, "lockout_sec", durSec)
+		}
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
 		return
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(body.Password)); err != nil {
 		s.metrics.RecordAuthAttempt("invalid_credentials")
+		if lockedNow, durSec := s.auth.RecordFailedLogin(body.Username); lockedNow {
+			slog.Warn("account temporarily locked after repeated failed logins", "component", "auth", "username", u.Username, "client_ip", clientIP, "lockout_sec", durSec)
+		}
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid credentials"})
 		return
 	}
+	s.auth.ClearFailedLogins(u.Username)
 	s.metrics.RecordAuthAttempt("success")
 	vendorID := ""
 	if u.VendorID != nil {

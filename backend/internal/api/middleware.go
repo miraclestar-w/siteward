@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -51,7 +52,73 @@ func isLargeUploadRequest(r *http.Request) bool {
 		strings.HasPrefix(p, "/api/v1/system/backup/verify") ||
 		strings.HasPrefix(p, "/api/v1/import/excel") ||
 		strings.HasPrefix(p, "/api/v1/attachments") ||
-		strings.HasPrefix(p, "/api/v1/governance/circuits/import-csv")
+		strings.HasPrefix(p, "/api/v1/governance/circuits/import-csv") ||
+		strings.HasPrefix(p, "/api/v1/devices/import-csv")
+}
+
+func isTrustedBrowserOrigin(origin, reqHost string, allowedOrigins map[string]bool) bool {
+	origin = strings.TrimSpace(origin)
+	if origin == "" {
+		return false
+	}
+	if allowedOrigins[origin] && origin != "*" {
+		return true
+	}
+	return isSameHostOrigin(origin, reqHost)
+}
+
+func originFromReferer(referer string) string {
+	u, err := url.Parse(strings.TrimSpace(referer))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+// csrfOriginGuard blocks cross-origin state-changing browser requests authenticated via
+// ambient HttpOnly session cookies (dcim_token). Explicit Bearer / X-API-Key / cluster-secret
+// calls and non-cookie API clients are unaffected.
+func csrfOriginGuard(allowedOrigins map[string]bool) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.Method {
+			case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+				if strings.HasPrefix(strings.TrimSpace(r.Header.Get("Authorization")), "Bearer ") ||
+					strings.TrimSpace(r.Header.Get("X-API-Key")) != "" ||
+					strings.TrimSpace(r.Header.Get("X-Cluster-Secret")) != "" {
+					next.ServeHTTP(w, r)
+					return
+				}
+				ck, err := r.Cookie("dcim_token")
+				if err != nil || strings.TrimSpace(ck.Value) == "" {
+					next.ServeHTTP(w, r)
+					return
+				}
+				if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+					if !isTrustedBrowserOrigin(origin, r.Host, allowedOrigins) {
+						slog.Warn("blocked cross-origin cookie mutation", "component", "security", "origin", origin, "host", r.Host, "method", r.Method, "path", r.URL.Path)
+						writeJSON(w, http.StatusForbidden, map[string]string{"error": "cross-origin state-changing request blocked"})
+						return
+					}
+					next.ServeHTTP(w, r)
+					return
+				}
+				if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs == "cross-site" {
+					slog.Warn("blocked cross-site cookie mutation via Sec-Fetch-Site", "component", "security", "sec_fetch_site", sfs, "method", r.Method, "path", r.URL.Path)
+					writeJSON(w, http.StatusForbidden, map[string]string{"error": "cross-origin state-changing request blocked"})
+					return
+				}
+				if ref := strings.TrimSpace(r.Header.Get("Referer")); ref != "" {
+					if refOrigin := originFromReferer(ref); refOrigin != "" && !isTrustedBrowserOrigin(refOrigin, r.Host, allowedOrigins) {
+						slog.Warn("blocked cross-origin cookie mutation via Referer", "component", "security", "referer_origin", refOrigin, "host", r.Host, "method", r.Method, "path", r.URL.Path)
+						writeJSON(w, http.StatusForbidden, map[string]string{"error": "cross-origin state-changing request blocked"})
+						return
+					}
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 // limitRequestBody bounds standard JSON/API request payloads to prevent memory exhaustion DoS.

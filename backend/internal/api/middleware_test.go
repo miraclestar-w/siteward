@@ -135,3 +135,61 @@ func TestLimitRequestBodyRejectsOversizedJSONAndAllowsUploads(t *testing.T) {
 		t.Fatalf("expected 200 bypass on backup verify route, got %d", recUp.Code)
 	}
 }
+
+func TestCSRFOriginGuardBlocksCrossSiteCookieMutations(t *testing.T) {
+	allowed := map[string]bool{"https://ui.siteward.local": true}
+	h := csrfOriginGuard(allowed)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"ok": "true"})
+	}))
+
+	// 1. Cross-origin POST with session cookie -> 403
+	reqBad := httptest.NewRequest(http.MethodPost, "https://api.siteward.local/api/v1/devices", nil)
+	reqBad.AddCookie(&http.Cookie{Name: "dcim_token", Value: "jwt-cookie-val"})
+	reqBad.Header.Set("Origin", "https://evil.example.com")
+	recBad := httptest.NewRecorder()
+	h.ServeHTTP(recBad, reqBad)
+	if recBad.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-origin cookie POST, got %d", recBad.Code)
+	}
+
+	// 2. Cross-site Sec-Fetch-Site without Origin header -> 403
+	reqSFS := httptest.NewRequest(http.MethodDelete, "https://api.siteward.local/api/v1/devices/1", nil)
+	reqSFS.AddCookie(&http.Cookie{Name: "dcim_token", Value: "jwt-cookie-val"})
+	reqSFS.Header.Set("Sec-Fetch-Site", "cross-site")
+	recSFS := httptest.NewRecorder()
+	h.ServeHTTP(recSFS, reqSFS)
+	if recSFS.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for Sec-Fetch-Site: cross-site cookie DELETE, got %d", recSFS.Code)
+	}
+
+	// 3. Same-host origin POST with session cookie -> 200
+	reqSame := httptest.NewRequest(http.MethodPost, "https://api.siteward.local/api/v1/devices", nil)
+	reqSame.AddCookie(&http.Cookie{Name: "dcim_token", Value: "jwt-cookie-val"})
+	reqSame.Header.Set("Origin", "https://api.siteward.local")
+	recSame := httptest.NewRecorder()
+	h.ServeHTTP(recSame, reqSame)
+	if recSame.Code != http.StatusOK {
+		t.Fatalf("expected 200 for same-host cookie POST, got %d", recSame.Code)
+	}
+
+	// 4. Explicitly allowlisted origin POST with session cookie -> 200
+	reqAllow := httptest.NewRequest(http.MethodPost, "https://api.siteward.local/api/v1/devices", nil)
+	reqAllow.AddCookie(&http.Cookie{Name: "dcim_token", Value: "jwt-cookie-val"})
+	reqAllow.Header.Set("Origin", "https://ui.siteward.local")
+	recAllow := httptest.NewRecorder()
+	h.ServeHTTP(recAllow, reqAllow)
+	if recAllow.Code != http.StatusOK {
+		t.Fatalf("expected 200 for allowlisted origin cookie POST, got %d", recAllow.Code)
+	}
+
+	// 5. Explicit X-API-Key cross-origin POST (immune to ambient cookie CSRF) -> 200
+	reqKey := httptest.NewRequest(http.MethodPost, "https://api.siteward.local/api/v1/devices", nil)
+	reqKey.AddCookie(&http.Cookie{Name: "dcim_token", Value: "jwt-cookie-val"})
+	reqKey.Header.Set("X-API-Key", "sw_pat_dummy")
+	reqKey.Header.Set("Origin", "https://evil.example.com")
+	recKey := httptest.NewRecorder()
+	h.ServeHTTP(recKey, reqKey)
+	if recKey.Code != http.StatusOK {
+		t.Fatalf("expected 200 for explicit X-API-Key request, got %d", recKey.Code)
+	}
+}

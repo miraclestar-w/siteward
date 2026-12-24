@@ -69,6 +69,14 @@ export function SettingsUsersTab({ currentUser, rooms, onNotify }: Props) {
     onError: (e: Error) => onNotify(e.message, true),
   })
 
+  const revokeSessionsMut = useMutation({
+    mutationFn: (id: string) => api.revokeUserSessions(id),
+    onSuccess: (res) => {
+      onNotify(`已强制吊销 ${res.username} 的全部在线会话并解除登录锁定`)
+    },
+    onError: (e: Error) => onNotify(e.message, true),
+  })
+
   const openEdit = (u: AuthUser) => {
     setEditingUserId(u.id)
     setEditRole((u.role as RoleKind) || 'site_owner')
@@ -252,6 +260,14 @@ export function SettingsUsersTab({ currentUser, rooms, onNotify }: Props) {
                     权限
                   </button>
                   <button
+                    disabled={revokeSessionsMut.isPending}
+                    onClick={() => revokeSessionsMut.mutate(u.id)}
+                    className="sw-btn-ghost py-1 px-2"
+                    title="强制吊销该账号全部在线登录会话"
+                  >
+                    踢下线
+                  </button>
+                  <button
                     onClick={() => updateUserMut.mutate({ id: u.id, is_active: !u.is_active })}
                     className="sw-btn-ghost py-1 px-2"
                   >
@@ -293,6 +309,14 @@ export function SettingsUsersTab({ currentUser, rooms, onNotify }: Props) {
                     <>
                       <button onClick={() => openEdit(u)} className="sw-btn-ghost py-1 px-2">
                         编辑范围
+                      </button>
+                      <button
+                        disabled={revokeSessionsMut.isPending}
+                        onClick={() => revokeSessionsMut.mutate(u.id)}
+                        className="sw-btn-ghost py-1 px-2"
+                        title="强制吊销该账号全部在线会话并清除锁定"
+                      >
+                        踢下线
                       </button>
                       <button
                         onClick={() => updateUserMut.mutate({ id: u.id, is_active: !u.is_active })}

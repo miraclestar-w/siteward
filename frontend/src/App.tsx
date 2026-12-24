@@ -15,7 +15,7 @@ import {
   ShieldCheck,
   Wrench,
 } from 'lucide-react'
-import { AuthError, api } from './api/client'
+import { AuthError, api, setUnauthorizedHandler } from './api/client'
 import { useLiveWS } from './api/useLiveWS'
 import { useUrlRouter, type RoutePage } from './app/router'
 import type { AuthUser, Location } from './api/types'
@@ -195,6 +195,17 @@ export function App() {
   const telemetryEnabled = session?.telemetry_enabled ?? false
   const demoNoAuth = session?.demo_no_auth ?? false
   const isAuthenticated = Boolean(user) && !(authError instanceof AuthError)
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      if (qc.getQueryData(['auth-me'])) {
+        qc.setQueryData(['auth-me'], null)
+        qc.removeQueries({ predicate: (q) => q.queryKey[0] !== 'auth-me' })
+        setLoginErr('当前会话已过期或被管理员吊销，请重新登录')
+      }
+    })
+    return () => setUnauthorizedHandler(null)
+  }, [qc])
 
   // Only open live WS when authenticated & telemetry plugin is enabled
   useLiveWS(isAuthenticated && telemetryEnabled, state.page === 'room' ? state.roomId : undefined)

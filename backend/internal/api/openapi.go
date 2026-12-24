@@ -92,6 +92,12 @@ func (s *Server) buildOpenAPISpec() map[string]any {
 			"/api/v1/devices/export.csv": map[string]any{
 				"get": map[string]any{"tags": []string{"Assets"}, "summary": "Export RBAC-scoped device inventory as formula-safe UTF-8 CSV", "responses": map[string]any{"200": map[string]any{"description": "CSV download"}}},
 			},
+			"/api/v1/devices/import-template.csv": map[string]any{
+				"get": map[string]any{"tags": []string{"Assets"}, "summary": "Download UTF-8 CSV template for batch device import", "responses": map[string]any{"200": map[string]any{"description": "CSV template"}}},
+			},
+			"/api/v1/devices/import-csv": map[string]any{
+				"post": map[string]any{"tags": []string{"Assets"}, "summary": "Dry-run validate or batch import devices from CSV with RBAC and rack U-slot overlap checks", "responses": map[string]any{"200": map[string]any{"description": "Import summary"}}},
+			},
 			"/api/v1/governance/rectifications/export.csv": map[string]any{
 				"get": map[string]any{"tags": []string{"Governance"}, "summary": "Export RBAC-scoped rectification tickets as formula-safe UTF-8 CSV", "responses": map[string]any{"200": map[string]any{"description": "CSV download"}}},
 			},
@@ -146,6 +152,9 @@ func (s *Server) buildOpenAPISpec() map[string]any {
 			},
 			"/api/v1/system/backup/verify": map[string]any{
 				"post": map[string]any{"tags": []string{"Backup"}, "summary": "Non-destructive restore drill: verifies decryption, SHA-256 integrity, schema version, and table counts", "responses": map[string]any{"200": map[string]any{"description": "Verification result"}}},
+			},
+			"/api/v1/system/users/{id}/revoke-sessions": map[string]any{
+				"post": map[string]any{"tags": []string{"System"}, "summary": "Force-revoke all active JWT sessions and clear login lockout for a user (admin only)", "responses": map[string]any{"200": map[string]any{"description": "Sessions revoked"}}},
 			},
 			"/api/v1/system/api-tokens": map[string]any{
 				"get":  map[string]any{"tags": []string{"Integrations"}, "summary": "List scoped machine/integration API tokens (admin only)", "responses": map[string]any{"200": map[string]any{"description": "Token list"}}},

@@ -340,6 +340,8 @@ func (s *Server) handleGetAttachment(w http.ResponseWriter, r *http.Request) {
 		safeFile = "evidence"
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, safeFile))
 	if att.ContentType != "" {
 		w.Header().Set("Content-Type", att.ContentType)

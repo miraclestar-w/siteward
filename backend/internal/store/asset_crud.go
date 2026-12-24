@@ -455,6 +455,24 @@ func (s *PGStore) UpdateUserAdmin(ctx context.Context, actor, userID string, dis
 	return nil
 }
 
+// GetUsernameByID resolves a user's username by UUID for lockout reset and auditing.
+func (s *PGStore) GetUsernameByID(ctx context.Context, userID string) (string, error) {
+	var username string
+	err := s.Pool.QueryRow(ctx, `SELECT username FROM users WHERE id = $1`, userID).Scan(&username)
+	return username, err
+}
+
+// RevokeUserSessionsAdmin immediately invalidates all active JWT sessions for a user and records an audit event.
+func (s *PGStore) RevokeUserSessionsAdmin(ctx context.Context, actor, userID string) (string, error) {
+	var username string
+	err := s.Pool.QueryRow(ctx, `UPDATE users SET token_valid_after = NOW() WHERE id = $1 RETURNING username`, userID).Scan(&username)
+	if err != nil {
+		return "", err
+	}
+	s.recordAudit(ctx, actor, "revoke_sessions", "user", userID, map[string]any{"username": username})
+	return username, nil
+}
+
 type AuditLogFilter struct {
 	Actor  string
 	Action string

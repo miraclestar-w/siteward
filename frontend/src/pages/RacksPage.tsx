@@ -18,6 +18,9 @@ const PowerRoutingMap = lazy(() =>
 const QrLabelModal = lazy(() =>
   import('../components/ui/QrLabelModal').then((m) => ({ default: m.QrLabelModal })),
 )
+const DeviceBatchImportModal = lazy(() =>
+  import('../components/rack/DeviceBatchImportModal').then((m) => ({ default: m.DeviceBatchImportModal })),
+)
 
 type RackEditOp =
   | {
@@ -107,6 +110,7 @@ export function RacksPage({
   })
 
   const [panelMode, setPanelMode] = useState<'none' | 'edit_room' | 'new_room' | 'new_rack' | 'new_device'>('none')
+  const [importModalOpen, setImportModalOpen] = useState(false)
   const [formMsg, setFormMsg] = useState('')
   const [editMode, setEditMode] = useState(false)
   const [actionMenuOpen, setActionMenuOpen] = useState(false)
@@ -466,6 +470,16 @@ export function RacksPage({
             >
               导出设备 CSV
             </a>
+          )}
+          {canEdit && activeRoomId && (
+            <button
+              type="button"
+              onClick={() => setImportModalOpen(true)}
+              className="sw-btn-ghost py-1 px-2 text-[11px] shrink-0 hidden sm:inline-flex items-center"
+              title="通过 CSV 模板预检并批量导入设备"
+            >
+              批量导入
+            </button>
           )}
         </div>
 
@@ -966,6 +980,21 @@ export function RacksPage({
               `高度 ${activeRack.u_height}U · 额定 ${(activeRack.rated_power_w / 1000).toFixed(1)} kW`,
               `已上架 ${activeRack.device_count ?? 0} 台设备`,
             ]}
+          />
+        </Suspense>
+      )}
+
+      {importModalOpen && activeRoomId && (
+        <Suspense fallback={null}>
+          <DeviceBatchImportModal
+            defaultRoomId={activeRoomId}
+            defaultRoomName={activeRoom?.name}
+            onClose={() => setImportModalOpen(false)}
+            onImported={async (created) => {
+              setFormMsg(`已通过 CSV 成功批量导入 ${created} 台设备`)
+              await qc.invalidateQueries({ queryKey: ['room-view', activeRoomId] })
+              await qc.invalidateQueries({ queryKey: ['devices'] })
+            }}
           />
         </Suspense>
       )}

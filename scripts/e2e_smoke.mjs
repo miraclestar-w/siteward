@@ -432,23 +432,101 @@ async function runClosureFlow(token) {
   const revMe2 = await apiReq('/api/v1/auth/me', {}, token)
   assert(revMe2.status === 200, `expected 200 with fresh JWT right after logout, got ${revMe2.status}`)
   console.log('  [PASS] Server-side JWT revocation: logged-out cookie -> 401 & immediate re-login -> 200')
+
+  // 7b4. CSRF Origin guard: cross-origin state-changing request with ambient cookie -> 403
+  const csrfRes = await apiReq(
+    '/api/v1/system/api-tokens',
+    {
+      method: 'POST',
+      headers: { Origin: 'https://evil.example.com' },
+      body: JSON.stringify({ name: 'Should Block', role: 'viewer' }),
+    },
+    token,
+  )
+  assert(csrfRes.status === 403, `expected 403 for cross-origin cookie POST, got ${csrfRes.status}`)
+  console.log('  [PASS] CSRF Origin guard blocked cross-origin cookie POST -> 403')
+
+  // 7b5. Admin force-revoke sessions on e2e_reviewer -> reviewer session immediately returns 401
+  const usersList = await apiReq('/api/v1/system/users', {}, token)
+  const reviewerUser = (usersList.json?.items || []).find((u) => u.username === 'e2e_reviewer')
+  assert(reviewerUser && reviewerUser.id, 'e2e_reviewer not found in /api/v1/system/users')
+  const revSessionBefore = await apiReq('/api/v1/auth/me', {}, revCookie)
+  assert(revSessionBefore.status === 200, `expected reviewer session active before revoke, got ${revSessionBefore.status}`)
+  const forceRevoke = await apiReq(`/api/v1/system/users/${reviewerUser.id}/revoke-sessions`, { method: 'POST' }, token)
+  assert(forceRevoke.status === 200 && forceRevoke.json?.status === 'revoked', `force revoke failed: ${forceRevoke.status} ${forceRevoke.text}`)
+  const revSessionAfter = await apiReq('/api/v1/auth/me', {}, revCookie)
+  assert(revSessionAfter.status === 401, `expected 401 for force-revoked reviewer session, got ${revSessionAfter.status}`)
+  console.log('  [PASS] Admin force-revoke sessions invalidated e2e_reviewer JWT immediately -> 401')
+
+  // 7b6. Device CSV import template + dry-run U-slot conflict check + batch apply
+  const refreshedCookieHeader = token.startsWith('Cookie:')
+    ? { Cookie: token.slice('Cookie:'.length).trim() }
+    : { Authorization: `Bearer ${token}` }
+  const tplCsvRes = await fetch(`${API_BASE}/api/v1/devices/import-template.csv`, { headers: refreshedCookieHeader })
+  const tplCsvText = await tplCsvRes.text()
+  assert(tplCsvRes.status === 200 && tplCsvText.includes('name,room_code,rack_code'), `import template failed: ${tplCsvRes.status}`)
+
+  // Ensure a rack exists in roomId for batch CSV import test
+  const existingRacks = await apiReq(`/api/v1/racks?room_id=${encodeURIComponent(roomId)}`, {}, token)
+  let importRackCode = existingRacks.json?.items?.[0]?.code
+  if (!importRackCode) {
+    const newRk = await apiReq(
+      '/api/v1/racks',
+      { method: 'POST', body: JSON.stringify({ room_id: roomId, code: 'E2E-R01', name: 'E2E 机柜 01', u_height: 42, rated_power_w: 6000 }) },
+      token,
+    )
+    assert(newRk.status === 201 && newRk.json?.code, `create rack for CSV import failed: ${newRk.status} ${newRk.text}`)
+    importRackCode = newRk.json.code
+  }
+  const importCsvBody = [
+    'name,rack_code,u_position,mgmt_ip,asset_tag,status,mount_face',
+    `E2E-CSV-SW-01,${importRackCode},35,10.99.0.11,E2E-AST-11,online,front`,
+    `E2E-CSV-SW-DUP,${importRackCode},35,10.99.0.12,E2E-AST-12,online,front`,
+  ].join('\n')
+  const dryRes = await apiReq(
+    '/api/v1/devices/import-csv',
+    { method: 'POST', body: JSON.stringify({ csv_text: importCsvBody, default_room_id: roomId, dry_run: true }) },
+    token,
+  )
+  assert(
+    dryRes.status === 200 && dryRes.json?.dry_run === true && dryRes.json?.valid === 1 && dryRes.json?.failed === 1,
+    `dry-run CSV import expected 1 valid + 1 U-overlap error, got ${dryRes.status} ${dryRes.text}`,
+  )
+  const applyCsvBody = [
+    'name,rack_code,u_position,mgmt_ip,asset_tag,status,mount_face',
+    `E2E-CSV-SW-OK,${importRackCode},36,10.99.0.16,E2E-AST-16,online,front`,
+  ].join('\n')
+  const applyRes = await apiReq(
+    '/api/v1/devices/import-csv',
+    { method: 'POST', body: JSON.stringify({ csv_text: applyCsvBody, default_room_id: roomId, dry_run: false }) },
+    token,
+  )
+  assert(
+    applyRes.status === 200 && applyRes.json?.created === 1 && applyRes.json?.failed === 0,
+    `apply CSV import failed: ${applyRes.status} ${applyRes.text}`,
+  )
+  console.log('  [PASS] Device CSV import template, dry-run U-slot overlap detection & real batch import verified')
+
   console.log('  [PASS] OpenAPI 3.1, security headers, conditional ETag 304, and audit log filter/CSV export verified')
 
-  // 8. Auth rate-limiting verification (isolated disposable username so admin stays clean)
+  // 8. Auth brute-force account lockout verification (isolated disposable username so admin stays clean)
   let got429 = false
-  for (let i = 0; i < 18; i++) {
+  let lockoutAttempt = 0
+  for (let i = 1; i <= 10; i++) {
     const r = await apiReq('/api/v1/auth/login', {
       method: 'POST',
       body: JSON.stringify({ username: 'ratelimit_probe_user', password: 'wrong' }),
     })
     if (r.status === 429) {
-      assert(r.headers.get('retry-after') === '60', '429 missing Retry-After: 60 header')
+      const ra = Number(r.headers.get('retry-after') || '0')
+      assert(ra >= 1 && ra <= 60, `429 invalid Retry-After header: ${r.headers.get('retry-after')}`)
       got429 = true
+      lockoutAttempt = i
       break
     }
   }
-  assert(got429, 'expected login brute-force probe to hit HTTP 429 rate limit')
-  console.log('  [PASS] Auth login rate limiter enforced HTTP 429 + Retry-After: 60')
+  assert(got429 && lockoutAttempt <= 6, `expected account lockout HTTP 429 within 6 attempts, got got429=${got429} attempt=${lockoutAttempt}`)
+  console.log(`  [PASS] Auth account lockout enforced HTTP 429 + Retry-After on attempt #${lockoutAttempt}`)
 
   // 9. Scoped API Token (sw_pat_) lifecycle, X-Request-ID echo & 413 body limit protection
   const reqIdProbe = await apiReq('/api/v1/profiles', { headers: { 'X-Request-ID': 'e2e-trace-001' } }, token)

@@ -69,6 +69,27 @@ export class AuthError extends Error {
   }
 }
 
+export interface DeviceImportRowError {
+  line: number
+  name?: string
+  error: string
+}
+
+export interface DeviceImportResult {
+  dry_run: boolean
+  total: number
+  valid: number
+  created: number
+  failed: number
+  errors: DeviceImportRowError[]
+}
+
+let unauthorizedHandler: ((path: string) => void) | null = null
+
+export function setUnauthorizedHandler(fn: ((path: string) => void) | null) {
+  unauthorizedHandler = fn
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const resp = await fetch(path, {
     ...init,
@@ -79,6 +100,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     },
   })
   if (resp.status === 401) {
+    if (unauthorizedHandler && !path.startsWith('/api/v1/auth/login') && !path.startsWith('/api/v1/auth/me')) {
+      unauthorizedHandler(path)
+    }
     throw new AuthError('unauthorized')
   }
   if (!resp.ok) {
@@ -571,6 +595,11 @@ export const api = {
     request<{ status: string; id: string }>(`/api/v1/system/api-tokens/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
+  revokeUserSessions: (id: string) =>
+    request<{ status: string; user_id: string; username: string }>(
+      `/api/v1/system/users/${encodeURIComponent(id)}/revoke-sessions`,
+      { method: 'POST' },
+    ),
   rectificationsExportUrl: (params?: { status?: string; location_id?: string }) => {
     const sp = new URLSearchParams()
     if (params?.status) sp.set('status', params.status)
@@ -582,6 +611,12 @@ export const api = {
     `/api/v1/governance/circuits/export.csv${locationId ? `?location_id=${encodeURIComponent(locationId)}` : ''}`,
   devicesExportUrl: (roomId?: string) =>
     `/api/v1/devices/export.csv${roomId ? `?room_id=${encodeURIComponent(roomId)}` : ''}`,
+  deviceImportTemplateUrl: () => '/api/v1/devices/import-template.csv',
+  importDevicesCSV: (body: { csv_text: string; default_room_id?: string; dry_run?: boolean }) =>
+    request<DeviceImportResult>('/api/v1/devices/import-csv', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 }
 
 export function formatBps(bps?: number): string {

@@ -86,5 +86,17 @@ describe('SettingsUsersTab', () => {
     })
     expect(container.textContent).toContain('调整权限范围：bj_ops')
     expect(container.textContent).toContain('上海核心机房')
+
+    const revokeSpy = vi.spyOn(api, 'revokeUserSessions').mockResolvedValue({
+      status: 'revoked',
+      user_id: 'u-owner',
+      username: 'bj_ops',
+    })
+    const kickBtn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.includes('踢下线'))
+    expect(kickBtn).toBeTruthy()
+    await act(async () => {
+      kickBtn!.click()
+    })
+    expect(revokeSpy).toHaveBeenCalledWith('u-owner')
   })
 })

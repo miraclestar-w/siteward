@@ -46,6 +46,13 @@ type rateWindow struct {
 	resetAt time.Time
 }
 
+type accountLockoutEntry struct {
+	failures    int
+	strikes     int
+	lockedUntil time.Time
+	lastFailAt  time.Time
+}
+
 type AuthManager struct {
 	secret     []byte
 	peerSecret []byte
@@ -54,6 +61,7 @@ type AuthManager struct {
 	demoClaims         *Claims
 	wsTickets          map[string]wsTicketEntry
 	loginRate          map[string]rateWindow
+	accountLockouts    map[string]accountLockoutEntry
 	apiTokenResolver   func(ctx context.Context, rawToken string) (*Claims, error)
 	userSessionChecker func(ctx context.Context, userID string) (active bool, validAfter time.Time, err error)
 	userSessionCache   map[string]userSessionState
@@ -176,6 +184,7 @@ func NewAuthManager(secret, peerSecret string) *AuthManager {
 		peerSecret:       []byte(peerSecret),
 		wsTickets:        make(map[string]wsTicketEntry),
 		loginRate:        make(map[string]rateWindow),
+		accountLockouts:  make(map[string]accountLockoutEntry),
 		userSessionCache: make(map[string]userSessionState),
 	}
 }
@@ -320,6 +329,93 @@ func (a *AuthManager) AllowLoginWithLimit(key string, limit int) bool {
 	w.count++
 	a.loginRate[key] = w
 	return true
+}
+
+const (
+	accountLockoutThreshold = 5
+	accountLockoutWindow    = 15 * time.Minute
+	accountLockoutBaseSec   = 60
+	accountLockoutRepeatSec = 300
+)
+
+func normalizeLockoutKey(username string) string {
+	return strings.ToLower(strings.TrimSpace(username))
+}
+
+// CheckAccountLockout reports whether a username is currently locked after repeated failed logins
+// across any source IP, along with the remaining Retry-After seconds.
+func (a *AuthManager) CheckAccountLockout(username string) (int, bool) {
+	key := normalizeLockoutKey(username)
+	if key == "" {
+		return 0, false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	e, ok := a.accountLockouts[key]
+	if !ok {
+		return 0, false
+	}
+	now := time.Now()
+	if now.Before(e.lockedUntil) {
+		rem := int((e.lockedUntil.Sub(now) + time.Second - 1) / time.Second)
+		if rem < 1 {
+			rem = 1
+		}
+		return rem, true
+	}
+	if !e.lastFailAt.IsZero() && now.Sub(e.lastFailAt) > accountLockoutWindow {
+		delete(a.accountLockouts, key)
+	}
+	return 0, false
+}
+
+// RecordFailedLogin records a failed login attempt for username and activates a temporary lockout
+// (60s on first trigger, 300s on repeated strikes) when consecutive failures reach the threshold.
+func (a *AuthManager) RecordFailedLogin(username string) (bool, int) {
+	key := normalizeLockoutKey(username)
+	if key == "" {
+		return false, 0
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := time.Now()
+	if len(a.accountLockouts) > 512 {
+		for k, v := range a.accountLockouts {
+			if now.After(v.lockedUntil) && now.Sub(v.lastFailAt) > accountLockoutWindow {
+				delete(a.accountLockouts, k)
+			}
+		}
+	}
+	e := a.accountLockouts[key]
+	if !e.lastFailAt.IsZero() && now.Sub(e.lastFailAt) > accountLockoutWindow {
+		e = accountLockoutEntry{}
+	}
+	e.failures++
+	e.lastFailAt = now
+	if e.failures >= accountLockoutThreshold {
+		e.strikes++
+		e.failures = 0
+		durSec := accountLockoutBaseSec
+		if e.strikes >= 2 {
+			durSec = accountLockoutRepeatSec
+		}
+		e.lockedUntil = now.Add(time.Duration(durSec) * time.Second)
+		a.accountLockouts[key] = e
+		return true, durSec
+	}
+	a.accountLockouts[key] = e
+	return false, 0
+}
+
+// ClearFailedLogins resets any lockout / failed-attempt counter on successful login or admin unlock.
+func (a *AuthManager) ClearFailedLogins(username string) {
+	key := normalizeLockoutKey(username)
+	if key == "" {
+		return
+	}
+	a.mu.Lock()
+	delete(a.accountLockouts, key)
+	a.mu.Unlock()
 }
 
 func (a *AuthManager) RequireRole(allowed []string, next http.HandlerFunc) http.HandlerFunc {

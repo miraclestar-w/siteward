@@ -45,6 +45,7 @@ func (s *Server) registerAssetAndSettingsRoutes() {
 	s.mux.HandleFunc("GET /api/v1/system/users", adminAuth(s.handleListUsers))
 	s.mux.HandleFunc("POST /api/v1/system/users", adminAuth(s.handleCreateUser))
 	s.mux.HandleFunc("PATCH /api/v1/system/users/{id}", adminAuth(s.handleUpdateUser))
+	s.mux.HandleFunc("POST /api/v1/system/users/{id}/revoke-sessions", adminAuth(s.handleRevokeUserSessions))
 	s.mux.HandleFunc("GET /api/v1/system/audit-logs", reviewAuth(s.handleListAuditLogs))
 	s.mux.HandleFunc("GET /api/v1/system/audit-logs/export.csv", reviewAuth(s.handleExportAuditLogsCSV))
 }
@@ -305,7 +306,29 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.auth.InvalidateUserSessionCache(targetID)
+	if (body.NewPassword != nil && *body.NewPassword != "") || (body.IsActive != nil && *body.IsActive) {
+		if uname, err := s.pg.GetUsernameByID(r.Context(), targetID); err == nil && uname != "" {
+			s.auth.ClearFailedLogins(uname)
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "updated"})
+}
+
+func (s *Server) handleRevokeUserSessions(w http.ResponseWriter, r *http.Request) {
+	actor := ClaimsFromContext(r.Context()).Username
+	targetID := r.PathValue("id")
+	uname, err := s.pg.RevokeUserSessionsAdmin(r.Context(), actor, targetID)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "user not found"})
+		return
+	}
+	s.auth.InvalidateUserSessionCache(targetID)
+	s.auth.ClearFailedLogins(uname)
+	writeJSON(w, http.StatusOK, map[string]string{
+		"status":   "revoked",
+		"user_id":  targetID,
+		"username": uname,
+	})
 }
 
 func parseAuditLogFilter(r *http.Request, defaultLimit int) store.AuditLogFilter {

@@ -78,3 +78,27 @@ func TestWSRejectsExplicitInvalidTokenEvenInDemoMode(t *testing.T) {
 		t.Fatalf("expected 401 for explicit invalid token on /ws, got %d", rec.Code)
 	}
 }
+
+func TestAccountLockoutAndUnlock(t *testing.T) {
+	auth := NewAuthManager("lockout-test-secret", "peer-secret")
+	for i := 1; i < accountLockoutThreshold; i++ {
+		if lockedNow, _ := auth.RecordFailedLogin("Alice"); lockedNow {
+			t.Fatalf("should not lock on attempt %d", i)
+		}
+		if _, locked := auth.CheckAccountLockout("alice"); locked {
+			t.Fatalf("expected unlocked before threshold on attempt %d", i)
+		}
+	}
+	lockedNow, durSec := auth.RecordFailedLogin("ALICE")
+	if !lockedNow || durSec != accountLockoutBaseSec {
+		t.Fatalf("expected lockout %ds on threshold attempt, got locked=%v dur=%d", accountLockoutBaseSec, lockedNow, durSec)
+	}
+	rem, locked := auth.CheckAccountLockout("alice")
+	if !locked || rem < 1 || rem > accountLockoutBaseSec {
+		t.Fatalf("expected active lockout with 1..%ds remaining, got locked=%v rem=%d", accountLockoutBaseSec, locked, rem)
+	}
+	auth.ClearFailedLogins("alice")
+	if _, stillLocked := auth.CheckAccountLockout("alice"); stillLocked {
+		t.Fatalf("expected lockout cleared after ClearFailedLogins")
+	}
+}
