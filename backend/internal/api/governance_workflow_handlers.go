@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -289,6 +290,141 @@ func (s *Server) handleVerifyRectification(w http.ResponseWriter, r *http.Reques
 	}
 	s.autoSyncWikiAsync(c, "rectification_"+body.Decision)
 	writeJSON(w, http.StatusOK, map[string]string{"status": body.Decision})
+}
+
+const maxBatchRectificationIDs = 100
+
+type batchRectificationItemResult struct {
+	ID     string `json:"id"`
+	Code   string `json:"code,omitempty"`
+	OK     bool   `json:"ok"`
+	Status string `json:"status,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
+func dedupeNonEmptyIDs(raw []string, limit int) []string {
+	seen := make(map[string]bool, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, id := range raw {
+		trimmed := strings.TrimSpace(id)
+		if trimmed == "" || seen[trimmed] {
+			continue
+		}
+		seen[trimmed] = true
+		out = append(out, trimmed)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out
+}
+
+func (s *Server) handleBatchRectifications(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	c := ClaimsFromContext(ctx)
+	var body struct {
+		IDs    []string `json:"ids"`
+		Action string   `json:"action"` // verify_approve | remind
+		Notes  string   `json:"notes"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	action := strings.ToLower(strings.TrimSpace(body.Action))
+	if action != "verify_approve" && action != "remind" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "action 必须为 verify_approve 或 remind"})
+		return
+	}
+	if len(body.IDs) > maxBatchRectificationIDs {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("单次批量操作最多支持 %d 条整改单", maxBatchRectificationIDs)})
+		return
+	}
+	ids := dedupeNonEmptyIDs(body.IDs, maxBatchRectificationIDs)
+	if len(ids) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "请至少选择一条整改单"})
+		return
+	}
+
+	notes := strings.TrimSpace(body.Notes)
+	results := make([]batchRectificationItemResult, 0, len(ids))
+	succeeded := 0
+	remindedLines := make([]string, 0)
+
+	for _, id := range ids {
+		rec, err := s.pg.GetRectificationActionSummary(ctx, id)
+		if err != nil {
+			results = append(results, batchRectificationItemResult{ID: id, OK: false, Error: "整改单不存在"})
+			continue
+		}
+		if !s.canAccessRoom(ctx, c, rec.LocationID) {
+			results = append(results, batchRectificationItemResult{ID: id, Code: rec.Code, OK: false, Error: "无权操作非管辖职场整改单"})
+			continue
+		}
+
+		switch action {
+		case "verify_approve":
+			vNote := notes
+			if vNote == "" {
+				vNote = "批量复验通过，闭环"
+			}
+			if err := s.pg.VerifyRectification(ctx, id, c.Username, "verified", vNote); err != nil {
+				results = append(results, batchRectificationItemResult{ID: id, Code: rec.Code, OK: false, Status: rec.Status, Error: err.Error()})
+				continue
+			}
+			succeeded++
+			results = append(results, batchRectificationItemResult{ID: id, Code: rec.Code, OK: true, Status: "verified"})
+
+		case "remind":
+			if rec.Status == "verified" {
+				results = append(results, batchRectificationItemResult{ID: id, Code: rec.Code, OK: false, Status: rec.Status, Error: "已闭环整改单无需催办"})
+				continue
+			}
+			rNote := notes
+			if rNote == "" {
+				rNote = "管理员批量催办，请尽快完成现场整改并上传凭证"
+			}
+			_ = s.pg.RecordRectificationReminder(ctx, id, rec.Status, c.Username, "催办提醒: "+rNote)
+			succeeded++
+			owner := rec.OwnerName
+			if owner == "" {
+				owner = "未指定"
+			}
+			remindedLines = append(remindedLines, fmt.Sprintf("- [%s] %s（%s / 责任人:%s / 截止:%s）", rec.Code, rec.Title, rec.LocationName, owner, rec.DueDate))
+			results = append(results, batchRectificationItemResult{ID: id, Code: rec.Code, OK: true, Status: rec.Status})
+		}
+	}
+
+	notifSent := false
+	notifDetail := ""
+	if action == "remind" && len(remindedLines) > 0 {
+		msgTitle := fmt.Sprintf("SiteWard 整改单批量催办（%d 项）", len(remindedLines))
+		msgBody := fmt.Sprintf("发起人：%s\n备注：%s\n\n待闭环整改清单：\n%s", c.Username, notes, strings.Join(remindedLines, "\n"))
+		if rep, err := s.pg.DispatchAlertNotificationByActor(ctx, msgTitle, msgBody, "warning", "", c.Username); err == nil && rep != nil {
+			notifSent = rep.TotalSent > 0
+			notifDetail = fmt.Sprintf("渠道发送成功 %d / %d", rep.TotalSent, len(rep.Results))
+		} else if err != nil {
+			notifDetail = err.Error()
+		}
+		s.pg.RecordAudit(ctx, c.Username, "rectification_batch_remind", "rectification", "", map[string]any{
+			"total": len(ids), "succeeded": succeeded, "notification_sent": notifSent, "notes": notes,
+		})
+	} else if action == "verify_approve" && succeeded > 0 {
+		s.autoSyncWikiAsync(c, "rectification_batch_verified")
+		s.pg.RecordAudit(ctx, c.Username, "rectification_batch_verify", "rectification", "", map[string]any{
+			"total": len(ids), "succeeded": succeeded, "skipped": len(ids) - succeeded, "notes": notes,
+		})
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"action":              action,
+		"total":               len(ids),
+		"succeeded":           succeeded,
+		"skipped":             len(ids) - succeeded,
+		"notification_sent":   notifSent,
+		"notification_detail": notifDetail,
+		"results":             results,
+	})
 }
 
 func (s *Server) handleListIncidents(w http.ResponseWriter, r *http.Request) {

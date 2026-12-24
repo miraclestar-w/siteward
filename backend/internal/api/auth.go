@@ -418,6 +418,29 @@ func (a *AuthManager) ClearFailedLogins(username string) {
 	a.mu.Unlock()
 }
 
+// ActiveLockoutCount returns the number of usernames currently under brute-force lockout.
+func (a *AuthManager) ActiveLockoutCount() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := time.Now()
+	cnt := 0
+	for _, e := range a.accountLockouts {
+		if now.Before(e.lockedUntil) {
+			cnt++
+		}
+	}
+	return cnt
+}
+
+// SecretStrengthOK reports whether the JWT signing secret meets production entropy guidelines.
+func (a *AuthManager) SecretStrengthOK() bool {
+	if len(a.secret) < 32 {
+		return false
+	}
+	s := string(a.secret)
+	return !strings.Contains(s, "dev-secret") && !strings.Contains(s, "change-me")
+}
+
 func (a *AuthManager) RequireRole(allowed []string, next http.HandlerFunc) http.HandlerFunc {
 	allowSet := make(map[string]bool, len(allowed))
 	for _, r := range allowed {

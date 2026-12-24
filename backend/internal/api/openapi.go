@@ -117,9 +117,15 @@ func (s *Server) buildOpenAPISpec() map[string]any {
 			"/api/v1/governance/inspections/{id}/items/{itemId}": map[string]any{
 				"patch": map[string]any{"tags": []string{"Inspections"}, "summary": "Update single inspection checklist item result, notes, and photo evidence", "responses": map[string]any{"200": map[string]any{"description": "Updated"}}},
 			},
+			"/api/v1/search": map[string]any{
+				"get": map[string]any{"tags": []string{"Search"}, "summary": "RBAC-scoped global search across rooms, devices, rectifications, circuits, incidents, and wiki pages", "responses": map[string]any{"200": map[string]any{"description": "Grouped search hits"}}},
+			},
 			"/api/v1/governance/rectifications": map[string]any{
 				"get":  map[string]any{"tags": []string{"Rectifications"}, "summary": "List rectification tickets (site & vendor scoped)", "responses": map[string]any{"200": map[string]any{"description": "Rectification list"}}},
 				"post": map[string]any{"tags": []string{"Rectifications"}, "summary": "Create rectification ticket", "responses": map[string]any{"201": map[string]any{"description": "Created"}}},
+			},
+			"/api/v1/governance/rectifications/batch": map[string]any{
+				"post": map[string]any{"tags": []string{"Rectifications"}, "summary": "Batch verify_approve (four-eyes enforced) or batch remind rectifications", "responses": map[string]any{"200": map[string]any{"description": "Per-ticket batch result summary"}}},
 			},
 			"/api/v1/governance/rectifications/{id}/submit": map[string]any{
 				"post": map[string]any{"tags": []string{"Rectifications"}, "summary": "Submit remediation evidence for four-eyes review", "responses": map[string]any{"200": map[string]any{"description": "Submitted"}}},
@@ -155,6 +161,12 @@ func (s *Server) buildOpenAPISpec() map[string]any {
 			},
 			"/api/v1/system/users/{id}/revoke-sessions": map[string]any{
 				"post": map[string]any{"tags": []string{"System"}, "summary": "Force-revoke all active JWT sessions and clear login lockout for a user (admin only)", "responses": map[string]any{"200": map[string]any{"description": "Sessions revoked"}}},
+			},
+			"/api/v1/system/diagnostics": map[string]any{
+				"get": map[string]any{"tags": []string{"System"}, "summary": "Runtime health, DB pool/table stats, security baseline checks, and orphan attachment storage diagnostics (admin only)", "responses": map[string]any{"200": map[string]any{"description": "System diagnostics report"}}},
+			},
+			"/api/v1/system/diagnostics/cleanup-attachments": map[string]any{
+				"post": map[string]any{"tags": []string{"System"}, "summary": "Dry-run or safely reclaim unreferenced orphan files from the upload directory (admin only)", "responses": map[string]any{"200": map[string]any{"description": "Cleanup report"}}},
 			},
 			"/api/v1/system/api-tokens": map[string]any{
 				"get":  map[string]any{"tags": []string{"Integrations"}, "summary": "List scoped machine/integration API tokens (admin only)", "responses": map[string]any{"200": map[string]any{"description": "Token list"}}},

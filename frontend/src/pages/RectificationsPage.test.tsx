@@ -105,5 +105,36 @@ describe('RectificationsPage', () => {
     expect(container.textContent).toContain('上海总部机房')
     const exportLink = container.querySelector('a[href="/api/v1/governance/rectifications/export.csv"]')
     expect(exportLink).not.toBeNull()
+
+    // Select the submitted ticket and trigger batch verify_approve
+    const batchSpy = vi.spyOn(api, 'batchRectifications').mockResolvedValue({
+      action: 'verify_approve',
+      total: 1,
+      succeeded: 1,
+      skipped: 0,
+      notification_sent: false,
+      results: [{ id: 'rect-1', code: 'RECT-2026-001', ok: true, status: 'verified' }],
+    })
+    const cb = container.querySelector('input[aria-label="选择整改单 RECT-2026-001"]') as HTMLInputElement
+    expect(cb).not.toBeNull()
+    await act(async () => {
+      cb.click()
+    })
+    const approveBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('批量复验通过'),
+    ) as HTMLButtonElement
+    expect(approveBtn).toBeDefined()
+    await act(async () => {
+      approveBtn.click()
+    })
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 30))
+    })
+    expect(batchSpy).toHaveBeenCalledWith({
+      ids: ['rect-1'],
+      action: 'verify_approve',
+      notes: undefined,
+    })
+    expect(container.textContent).toContain('批量复验结果：成功 1 / 1')
   })
 })

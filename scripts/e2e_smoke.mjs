@@ -507,6 +507,68 @@ async function runClosureFlow(token) {
   )
   console.log('  [PASS] Device CSV import template, dry-run U-slot overlap detection & real batch import verified')
 
+  // 7b7. Global RBAC search, batch rectification remind/verify, and system diagnostics + orphan attachment cleanup
+  const searchRes = await apiReq('/api/v1/search?q=E2E-CSV-SW-OK&limit=5', {}, token)
+  assert(
+    searchRes.status === 200 && Array.isArray(searchRes.json?.devices) && searchRes.json.devices.some((d) => d.title === 'E2E-CSV-SW-OK'),
+    `global search failed to find imported device: ${searchRes.status} ${searchRes.text}`,
+  )
+  // Create a fresh open rectification and exercise batch remind + verify_approve (expect open ticket skipped for verify_approve)
+  const batchRectCreate = await apiReq(
+    '/api/v1/governance/rectifications',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        location_id: roomId,
+        title: 'E2E 批量催办与复核验证单',
+        description: '用于验证 batch remind 与 verify_approve 状态约束',
+        risk_level: 'medium',
+        owner_name: '值班运维',
+        due_date: '2027-01-15',
+      }),
+    },
+    token,
+  )
+  assert(batchRectCreate.status === 201 && batchRectCreate.json?.id, `create batch test rect failed: ${batchRectCreate.status} ${batchRectCreate.text}`)
+  const batchRectId = batchRectCreate.json.id
+  const batchRemindRes = await apiReq(
+    '/api/v1/governance/rectifications/batch',
+    { method: 'POST', body: JSON.stringify({ ids: [batchRectId], action: 'remind', notes: 'E2E 批量催办' }) },
+    token,
+  )
+  assert(
+    batchRemindRes.status === 200 && batchRemindRes.json?.succeeded === 1 && batchRemindRes.json?.skipped === 0,
+    `batch remind failed: ${batchRemindRes.status} ${batchRemindRes.text}`,
+  )
+  const batchVerifyOpenRes = await apiReq(
+    '/api/v1/governance/rectifications/batch',
+    { method: 'POST', body: JSON.stringify({ ids: [batchRectId], action: 'verify_approve', notes: 'E2E 越态复验应跳过' }) },
+    token,
+  )
+  assert(
+    batchVerifyOpenRes.status === 200 && batchVerifyOpenRes.json?.succeeded === 0 && batchVerifyOpenRes.json?.skipped === 1,
+    `batch verify_approve on open ticket should skip: ${batchVerifyOpenRes.status} ${batchVerifyOpenRes.text}`,
+  )
+  const diagRes = await apiReq('/api/v1/system/diagnostics', {}, token)
+  assert(
+    diagRes.status === 200 &&
+      diagRes.json?.runtime?.go_version &&
+      diagRes.json?.database?.table_counts &&
+      Array.isArray(diagRes.json?.security_checks) &&
+      diagRes.json.security_checks.length >= 4,
+    `system diagnostics failed: ${diagRes.status} ${diagRes.text}`,
+  )
+  const cleanupDryRes = await apiReq(
+    '/api/v1/system/diagnostics/cleanup-attachments',
+    { method: 'POST', body: JSON.stringify({ dry_run: true, min_age_hours: 24 }) },
+    token,
+  )
+  assert(
+    cleanupDryRes.status === 200 && cleanupDryRes.json?.dry_run === true && typeof cleanupDryRes.json?.scanned_files === 'number',
+    `cleanup orphan attachments dry-run failed: ${cleanupDryRes.status} ${cleanupDryRes.text}`,
+  )
+  console.log('  [PASS] Global RBAC search, batch rectification remind/verify, and system diagnostics/cleanup verified')
+
   console.log('  [PASS] OpenAPI 3.1, security headers, conditional ETag 304, and audit log filter/CSV export verified')
 
   // 8. Auth brute-force account lockout verification (isolated disposable username so admin stays clean)
@@ -728,20 +790,20 @@ async function runBrowserE2E(shareToken) {
     })()`)
     await waitForText('快速跳转')
     await evalJS(`(() => {
-      const input = document.querySelector('input[placeholder*="搜索功能模块"]');
+      const input = document.querySelector('input[placeholder*="全站检索"]');
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
       setter.call(input, 'openapi');
       input.dispatchEvent(new Event('input', { bubbles: true }));
     })()`)
-    await new Promise((r) => setTimeout(r, 150))
+    await new Promise((r) => setTimeout(r, 200))
     await evalJS(`(() => {
-      const input = document.querySelector('input[placeholder*="搜索功能模块"]');
+      const input = document.querySelector('input[placeholder*="全站检索"]');
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     })()`)
     await waitForText('系统状态与审计')
     console.log('  [PASS] Cmd+K Command Palette fuzzy jump -> SettingsPage via keyboard Enter')
 
-    // 3b. Switch to Audit & Backup tab -> verify OpenAPI 3.1 & Scoped API Token panel
+    // 3b. Switch to Audit & Backup tab -> verify OpenAPI 3.1, Scoped API Token & System Diagnostics panel
     await evalJS(`(() => {
       const btns = Array.from(document.querySelectorAll('button'));
       const tab = btns.find((b) => b.textContent && b.textContent.includes('系统状态与审计'));
@@ -749,7 +811,8 @@ async function runBrowserE2E(shareToken) {
     })()`)
     await waitForText('API 访问令牌（Scoped PAT）')
     await waitForText('查看 OpenAPI 3.1 JSON')
-    console.log('  [PASS] Settings -> Audit renders Scoped API Token (PAT) manager & OpenAPI 3.1 links')
+    await waitForText('系统运行诊断、安全基线与附件存储体检')
+    console.log('  [PASS] Settings -> Audit renders Scoped API Token, OpenAPI 3.1 & System Diagnostics panel')
 
     // 3c. Switch to Alerts tab & confirm WeCom + Feishu + DingTalk inputs render
     await evalJS(`(() => {

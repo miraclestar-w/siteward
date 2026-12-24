@@ -4,15 +4,15 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CommandPalette } from './CommandPalette'
 
-const { mockLocationsTree, mockDevices } = vi.hoisted(() => ({
+const { mockLocationsTree, mockGlobalSearch } = vi.hoisted(() => ({
   mockLocationsTree: vi.fn(),
-  mockDevices: vi.fn(),
+  mockGlobalSearch: vi.fn(),
 }))
 
 vi.mock('../../api/client', () => ({
   api: {
     locationsTree: mockLocationsTree,
-    devices: mockDevices,
+    globalSearch: mockGlobalSearch,
   },
 }))
 
@@ -28,17 +28,35 @@ describe('CommandPalette', () => {
     mockLocationsTree.mockResolvedValue({
       rooms: [{ id: 'rm-1', name: '北京总部核心机房', code: 'BJ-HQ-01', rack_count: 8 }],
     })
-    mockDevices.mockResolvedValue({
-      items: [
+    mockGlobalSearch.mockResolvedValue({
+      query: 'CE6881',
+      rooms: [],
+      devices: [
         {
+          kind: 'device',
           id: 'dev-1',
-          name: 'BJ-CORE-SW01',
-          vendor: 'Huawei',
-          model: 'CE6881',
-          mgmt_ip: '10.10.1.1',
-          asset_tag: 'AST-001',
+          title: 'BJ-CORE-SW01',
+          subtitle: 'Huawei CE6881',
+          badge: '10.10.1.1',
+          location_id: 'rm-1',
+          status: 'online',
         },
       ],
+      rectifications: [
+        {
+          kind: 'rectification',
+          id: 'rect-1',
+          title: 'RECT-2026-009 更换核心交换机双电源模块',
+          subtitle: '北京总部核心机房 · 风险 HIGH',
+          badge: 'open',
+          location_id: 'rm-1',
+          status: 'open',
+        },
+      ],
+      circuits: [],
+      incidents: [],
+      wiki_pages: [],
+      total: 2,
     })
   })
 
@@ -50,7 +68,7 @@ describe('CommandPalette', () => {
     vi.clearAllMocks()
   })
 
-  it('supports keyboard navigation (ArrowDown + Enter) across pages, rooms, and devices', async () => {
+  it('supports keyboard navigation (Enter) and debounced global server search', async () => {
     const onClose = vi.fn()
     const onPickPage = vi.fn()
     const onPickRoom = vi.fn()
@@ -77,19 +95,29 @@ describe('CommandPalette', () => {
     const input = container.querySelector('input') as HTMLInputElement
     expect(input).not.toBeNull()
     expect(container.textContent).toContain('北京总部核心机房')
-    expect(container.textContent).toContain('BJ-CORE-SW01')
 
-    // Filter to "openapi" -> matches 系统设置与审计, press Enter to jump directly
+    // Type query to trigger debounced /api/v1/search across devices and rectifications
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
-      setter?.call(input, 'openapi')
+      setter?.call(input, 'CE6881')
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
     await act(async () => {
-      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await new Promise((r) => setTimeout(r, 200))
+    })
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 40))
     })
 
-    expect(onPickPage).toHaveBeenCalledWith('settings')
+    expect(mockGlobalSearch).toHaveBeenCalledWith('CE6881', 6)
+    expect(container.textContent).toContain('BJ-CORE-SW01')
+    expect(container.textContent).toContain('RECT-2026-009')
+
+    // Press Enter on first matched device -> opens device drawer
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+    expect(onPickDevice).toHaveBeenCalledWith('dev-1')
     expect(onClose).toHaveBeenCalled()
   })
 })

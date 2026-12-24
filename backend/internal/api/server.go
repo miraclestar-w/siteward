@@ -39,6 +39,7 @@ type Server struct {
 	enableSim        bool
 	telemetryEnabled bool
 	allowedOrigins   map[string]bool
+	startedAt        time.Time
 	mux              *http.ServeMux
 
 	cacheMu         sync.RWMutex
@@ -72,6 +73,7 @@ func NewServer(pg *store.PGStore, vm *store.VMClient, bus *store.Bus, cm *cluste
 		enableSim:        enableSim,
 		telemetryEnabled: telemetryEnabled,
 		allowedOrigins:   origSet,
+		startedAt:        time.Now(),
 		mux:              http.NewServeMux(),
 		apiTokenTouched:  make(map[string]time.Time),
 	}
@@ -183,6 +185,8 @@ func (s *Server) routes() {
 	s.registerAPITokenRoutes()
 	s.registerExportCSVRoutes()
 	s.registerDeviceImportRoutes()
+	s.registerSearchRoutes(anyAuth)
+	s.registerDiagnosticsRoutes(adminAuth)
 	s.registerAssetAndSettingsRoutes()
 	s.registerIngestAndScaleRoutes()
 

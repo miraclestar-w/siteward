@@ -46,6 +46,7 @@ func (s *Server) registerGovernanceRoutes() {
 
 	s.mux.HandleFunc("GET /api/v1/governance/rectifications", anyAuth(s.handleListRectifications))
 	s.mux.HandleFunc("POST /api/v1/governance/rectifications", govWrite(s.handleCreateRectification))
+	s.mux.HandleFunc("POST /api/v1/governance/rectifications/batch", reviewAuth(s.handleBatchRectifications))
 	s.mux.HandleFunc("POST /api/v1/governance/rectifications/{id}/start", rectSubmitAuth(s.handleStartRectification))
 	s.mux.HandleFunc("POST /api/v1/governance/rectifications/{id}/submit", rectSubmitAuth(s.handleSubmitRectification))
 	s.mux.HandleFunc("POST /api/v1/governance/rectifications/{id}/verify", reviewAuth(s.handleVerifyRectification))

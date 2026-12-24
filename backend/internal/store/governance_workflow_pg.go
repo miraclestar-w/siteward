@@ -501,6 +501,41 @@ func (s *PGStore) VerifyRectification(ctx context.Context, id, actor, decision, 
 	return tx.Commit(ctx)
 }
 
+type RectificationActionSummary struct {
+	ID           string
+	Code         string
+	Title        string
+	LocationID   string
+	LocationName string
+	OwnerName    string
+	Status       string
+	DueDate      string
+}
+
+func (s *PGStore) GetRectificationActionSummary(ctx context.Context, id string) (*RectificationActionSummary, error) {
+	var out RectificationActionSummary
+	err := s.Pool.QueryRow(ctx, `
+		SELECT r.id::text, r.code, r.title, r.location_id::text, COALESCE(l.name,''),
+		       COALESCE(r.owner_name,''), r.status, to_char(r.due_date, 'YYYY-MM-DD')
+		FROM rectifications r
+		LEFT JOIN locations l ON l.id = r.location_id
+		WHERE r.id = $1`, id).Scan(
+		&out.ID, &out.Code, &out.Title, &out.LocationID, &out.LocationName,
+		&out.OwnerName, &out.Status, &out.DueDate,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (s *PGStore) RecordRectificationReminder(ctx context.Context, id, curStatus, actor, notes string) error {
+	_, err := s.Pool.Exec(ctx, `
+		INSERT INTO rectification_transitions (rectification_id, from_status, to_status, actor, notes)
+		VALUES ($1,$2,$2,$3,$4)`, id, curStatus, actor, notes)
+	return err
+}
+
 // --- Incidents & Cross-Workplace Similar-Cause Search ---
 
 func (s *PGStore) ListIncidents(ctx context.Context, category, carrier, deviceModel, vendorID, profileID string, scope *domain.ScopeFilter) ([]domain.Incident, error) {

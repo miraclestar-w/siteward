@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { BellOff, Download, ShieldAlert } from 'lucide-react'
-import { api } from '../api/client'
+import { Bell, BellOff, CheckSquare, Download, ShieldAlert } from 'lucide-react'
+import { api, type BatchRectificationResult } from '../api/client'
 import type { RectificationEscalationItem } from '../api/types'
 import { StatusBadge } from '../components/ui/StatusBadge'
 import { DonutBreakdownChart, HorizontalBarChart } from '../components/telemetry/GovernanceCharts'
@@ -18,6 +18,9 @@ export function RectificationsPage({ role, onOpenDevice }: Props) {
   const [noteInput, setNoteInput] = useState('')
   const [evidenceURLs, setEvidenceURLs] = useState<string[]>([])
   const [actionErr, setActionErr] = useState('')
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [batchNote, setBatchNote] = useState('')
+  const [batchResult, setBatchResult] = useState<BatchRectificationResult | null>(null)
 
   const { data } = useQuery({
     queryKey: ['gov-rectifications', filter],
@@ -70,10 +73,33 @@ export function RectificationsPage({ role, onOpenDevice }: Props) {
     onError: (e: Error) => setActionErr(e.message),
   })
 
+  const batchMut = useMutation({
+    mutationFn: (action: 'verify_approve' | 'remind') =>
+      api.batchRectifications({
+        ids: selectedIds,
+        action,
+        notes: batchNote.trim() || undefined,
+      }),
+    onSuccess: (res) => {
+      setActionErr('')
+      setBatchResult(res)
+      setSelectedIds([])
+      setBatchNote('')
+      void qc.invalidateQueries({ queryKey: ['gov-rectifications'] })
+      void qc.invalidateQueries({ queryKey: ['gov-overview'] })
+    },
+    onError: (e: Error) => setActionErr(e.message),
+  })
+
   const canSubmit = role === 'admin' || role === 'reviewer' || role === 'site_owner' || role === 'vendor'
   const canVerify = role === 'admin' || role === 'reviewer'
 
   const allItems = data?.items ?? []
+  const selectableIds = allItems.filter((r) => r.status !== 'verified').map((r) => r.id)
+  const allSelected = selectableIds.length > 0 && selectableIds.every((id) => selectedIds.includes(id))
+  const toggleSelect = (id: string) =>
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+  const toggleSelectAll = () => setSelectedIds(allSelected ? [] : selectableIds)
   const overdueCnt = allItems.filter((r) => r.is_overdue).length
   const openCnt = allItems.filter((r) => !r.is_overdue && (r.status === 'open' || r.status === 'in_progress' || r.status === 'rejected')).length
   const submittedCnt = allItems.filter((r) => r.status === 'submitted').length
@@ -180,10 +206,101 @@ export function RectificationsPage({ role, onOpenDevice }: Props) {
         </div>
       )}
 
+      {canVerify && selectableIds.length > 0 && (
+        <div
+          className="px-3 py-2.5 dcim-subcard flex flex-wrap items-center justify-between gap-2.5 text-xs"
+          style={{ borderColor: selectedIds.length > 0 ? 'var(--accent)' : undefined }}
+        >
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={allSelected}
+                onChange={toggleSelectAll}
+                className="accent-sky-500 cursor-pointer"
+              />
+              <span>全选未闭环（{selectableIds.length}）</span>
+            </label>
+            {selectedIds.length > 0 && (
+              <span className="font-mono text-[11px] text-sky-400">
+                已选 {selectedIds.length} 项
+              </span>
+            )}
+          </div>
+          {selectedIds.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                value={batchNote}
+                onChange={(e) => setBatchNote(e.target.value)}
+                placeholder="批量意见/催办备注（可选）"
+                className="sw-input py-1 px-2 text-xs w-48 sm:w-56"
+              />
+              <button
+                type="button"
+                disabled={batchMut.isPending}
+                onClick={() => batchMut.mutate('verify_approve')}
+                className="sw-btn py-1 px-2.5 text-xs border-emerald-500/45 text-emerald-400 inline-flex items-center gap-1"
+              >
+                <CheckSquare size={12} />
+                批量复验通过
+              </button>
+              <button
+                type="button"
+                disabled={batchMut.isPending}
+                onClick={() => batchMut.mutate('remind')}
+                className="sw-btn-ghost py-1 px-2.5 text-xs text-amber-400 inline-flex items-center gap-1"
+              >
+                <Bell size={12} />
+                批量催办提醒
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedIds([])}
+                className="sw-btn-ghost py-1 px-2 text-xs"
+              >
+                清空
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {batchResult && (
+        <div className="px-3 py-2.5 border border-sky-500/35 bg-sky-500/10 text-xs space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-medium text-sky-300">
+              {batchResult.action === 'verify_approve' ? '批量复验结果' : '批量催办结果'}：成功 {batchResult.succeeded} / {batchResult.total}
+              {batchResult.skipped > 0 ? `，跳过 ${batchResult.skipped} 项` : ''}
+              {batchResult.notification_detail ? `（${batchResult.notification_detail}）` : ''}
+            </span>
+            <button
+              type="button"
+              onClick={() => setBatchResult(null)}
+              className="text-[11px] font-mono hover:underline cursor-pointer"
+              style={{ color: 'var(--text-3)' }}
+            >
+              关闭提示
+            </button>
+          </div>
+          {batchResult.results.some((x) => !x.ok) && (
+            <div className="space-y-0.5 font-mono text-[11px] text-amber-300">
+              {batchResult.results
+                .filter((x) => !x.ok)
+                .map((x) => (
+                  <div key={x.id}>
+                    跳过 {x.code || x.id}：{x.error}
+                  </div>
+                ))}
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="space-y-3 text-xs">
         {(data?.items ?? []).map((r) => {
           const riskSt = r.risk_level === 'critical' ? 'critical' : r.risk_level === 'high' ? 'warning' : 'online'
           const escItem = escById.get(r.id)
+          const isSelected = selectedIds.includes(r.id)
           return (
             <div
               key={r.id}
@@ -192,6 +309,15 @@ export function RectificationsPage({ role, onOpenDevice }: Props) {
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="space-y-1">
                   <div className="flex items-center gap-2 flex-wrap">
+                    {canVerify && r.status !== 'verified' && (
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelect(r.id)}
+                        aria-label={`选择整改单 ${r.code}`}
+                        className="accent-sky-500 cursor-pointer"
+                      />
+                    )}
                     <span className="font-mono" style={{ color: 'var(--text-2)' }}>{r.code}</span>
                     <StatusBadge status={riskSt} label={r.risk_level.toUpperCase()} pulse={r.is_overdue && escItem?.tier !== 'silenced'} />
                     <span className="font-semibold text-sm">{r.title}</span>

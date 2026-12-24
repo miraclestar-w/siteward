@@ -84,6 +84,105 @@ export interface DeviceImportResult {
   errors: DeviceImportRowError[]
 }
 
+export interface SearchHit {
+  kind: 'room' | 'device' | 'rectification' | 'circuit' | 'incident' | 'wiki'
+  id: string
+  title: string
+  subtitle: string
+  badge: string
+  location_id?: string
+  status?: string
+}
+
+export interface GlobalSearchResult {
+  query: string
+  rooms: SearchHit[]
+  devices: SearchHit[]
+  rectifications: SearchHit[]
+  circuits: SearchHit[]
+  incidents: SearchHit[]
+  wiki_pages: SearchHit[]
+  total: number
+}
+
+export interface BatchRectificationItemResult {
+  id: string
+  code?: string
+  ok: boolean
+  status?: string
+  error?: string
+}
+
+export interface BatchRectificationResult {
+  action: 'verify_approve' | 'remind'
+  total: number
+  succeeded: number
+  skipped: number
+  notification_sent: boolean
+  notification_detail?: string
+  results: BatchRectificationItemResult[]
+}
+
+export interface SecurityCheckItem {
+  key: string
+  label: string
+  status: 'pass' | 'warn'
+  detail: string
+}
+
+export interface SystemDiagnosticsReport {
+  generated_at: string
+  runtime: {
+    go_version: string
+    uptime_seconds: number
+    goroutines: number
+    heap_alloc_mb: number
+    sys_mem_mb: number
+    env: string
+    telemetry: boolean
+    simulator: boolean
+    locked_accounts: number
+  }
+  database: {
+    version: string
+    database_bytes: number
+    pool: {
+      max_conns: number
+      total_conns: number
+      acquired_conns: number
+      idle_conns: number
+    }
+    table_counts: Record<string, number>
+    active_api_tokens: number
+    active_users: number
+    attachment_db_rows: number
+  }
+  storage: {
+    upload_dir: string
+    total_files: number
+    total_bytes: number
+    referenced_files: number
+    orphan_files: number
+    orphan_bytes: number
+    reclaimable_files: number
+    reclaimable_bytes: number
+    min_age_hours_default: number
+  }
+  security_checks: SecurityCheckItem[]
+}
+
+export interface OrphanAttachmentCleanupResult {
+  dry_run: boolean
+  min_age_hours: number
+  scanned_files: number
+  orphan_files: number
+  matched_files: number
+  deleted_count: number
+  failed_count: number
+  freed_bytes: number
+  sample_deleted: string[]
+}
+
 let unauthorizedHandler: ((path: string) => void) | null = null
 
 export function setUnauthorizedHandler(fn: ((path: string) => void) | null) {
@@ -614,6 +713,19 @@ export const api = {
   deviceImportTemplateUrl: () => '/api/v1/devices/import-template.csv',
   importDevicesCSV: (body: { csv_text: string; default_room_id?: string; dry_run?: boolean }) =>
     request<DeviceImportResult>('/api/v1/devices/import-csv', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  globalSearch: (q: string, limit = 6) =>
+    request<GlobalSearchResult>(`/api/v1/search?q=${encodeURIComponent(q)}&limit=${limit}`),
+  batchRectifications: (body: { ids: string[]; action: 'verify_approve' | 'remind'; notes?: string }) =>
+    request<BatchRectificationResult>('/api/v1/governance/rectifications/batch', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  systemDiagnostics: () => request<SystemDiagnosticsReport>('/api/v1/system/diagnostics'),
+  cleanupOrphanAttachments: (body: { dry_run: boolean; min_age_hours?: number }) =>
+    request<OrphanAttachmentCleanupResult>('/api/v1/system/diagnostics/cleanup-attachments', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
