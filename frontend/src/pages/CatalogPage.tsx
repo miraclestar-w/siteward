@@ -532,7 +532,7 @@ export function CatalogPage({
 
                         {/* Parametric Dynamic SVG (or custom uploaded real photo) */}
                         <div
-                          className="p-2 border flex items-center justify-center min-h-[58px]"
+                          className="p-2 border flex items-center justify-center h-[88px] overflow-hidden"
                           style={{ background: '#070b14', borderColor: 'var(--border)' }}
                         >
                           <DynamicFaceplateSVG
@@ -544,6 +544,7 @@ export function CatalogPage({
                             portLayout={p.port_layout}
                             frontImageUrl={p.front_image_url}
                             powerInputs={p.power_inputs}
+                            className="w-full h-full"
                           />
                         </div>
 

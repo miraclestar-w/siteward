@@ -194,7 +194,7 @@ export function ProfilePicker({
                       </div>
                     </div>
                   </div>
-                  <div className="w-20 shrink-0 hidden sm:block">
+                  <div className="w-20 h-7 shrink-0 hidden sm:flex items-center justify-center overflow-hidden">
                     <DynamicFaceplateSVG
                       category={p.category}
                       vendor={p.vendor}
@@ -204,6 +204,7 @@ export function ProfilePicker({
                       portLayout={p.port_layout}
                       frontImageUrl={p.front_image_url}
                       compact
+                      className="w-full h-full"
                     />
                   </div>
                 </button>

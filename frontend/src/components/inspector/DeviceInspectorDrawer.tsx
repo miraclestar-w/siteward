@@ -4,7 +4,7 @@ import { Check, ChevronLeft, ChevronRight, Copy, Layers, MapPin, Pencil, QrCode,
 import { api } from '../../api/client'
 import type { InterfaceItem, JSONMap } from '../../api/types'
 import { DynamicFaceplateSVG } from '../catalog/DynamicFaceplateSVG'
-import { DeviceCategoryIcon, categoryMeta } from '../rack/DeviceCategoryIcon'
+import { DeviceCategoryIcon, categoryMeta, formFactorMeta } from '../rack/DeviceCategoryIcon'
 import { DeviceConfigTab, DeviceEventsTab, DeviceTimelineTab } from './DeviceInspectorAuxTabs'
 import { DeviceOverviewTab } from './DeviceOverviewTab'
 import { DevicePortsTab } from './DevicePortsTab'
@@ -420,21 +420,23 @@ export function DeviceInspectorDrawer({
 
         {dev &&
           (interfaces.length === 0 || ['camera', 'access_control', 'ap', 'ups_battery', 'patch_panel', 'cable_manager', 'blank_panel', 'shelf', 'kvm'].includes(dev.category ?? '')) && (
-            <div className="px-5 py-2 border-b flex items-center justify-between gap-3 shrink-0" style={{ background: '#090b0f', borderColor: 'var(--border)' }}>
-              <div className="flex-1 min-w-0 max-h-12 flex items-center">
+            <div className="px-5 py-2 border-b flex items-center justify-between gap-3 shrink-0 overflow-hidden" style={{ background: '#090b0f', borderColor: 'var(--border)' }}>
+              <div className="flex-1 min-w-0 h-14 sm:h-16 flex items-center justify-center overflow-hidden">
                 <DynamicFaceplateSVG
                   category={dev.category}
                   vendor={dev.vendor}
                   model={dev.model}
-                  uSize={uSpan || 1}
+                  uSize={uSpan}
+                  formFactor={dev.form_factor || dev.profile?.form_factor}
                   portLayout={dev.profile?.port_layout || dev.port_layout}
                   frontImageUrl={dev.front_image_url}
                   powerInputs={dev.power_inputs ?? dev.profile?.power_inputs}
                   compact
+                  className="w-full h-full"
                 />
               </div>
               <span className="text-[10px] font-mono shrink-0" style={{ color: 'var(--text-3)' }}>
-                {uSpan > 0 ? `${uSpan}U 物理面板` : '独立安装组件'}
+                {uSpan > 0 ? `${uSpan}U 物理面板` : formFactorMeta(dev.form_factor || dev.profile?.form_factor, uSpan).label}
               </span>
             </div>
           )}

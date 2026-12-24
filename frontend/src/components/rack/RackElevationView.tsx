@@ -655,10 +655,12 @@ export function RackElevationView({
                         vendor={dev.vendor}
                         model={dev.model}
                         uSize={uSpan}
+                        formFactor={dev.form_factor}
                         portLayout={dev.port_layout}
                         frontImageUrl={dev.front_image_url}
                         powerInputs={dev.power_inputs}
                         compact
+                        className="w-full h-full"
                       />
                     </div>
                   )}

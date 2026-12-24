@@ -94,11 +94,13 @@ export function DynamicFaceplateSVG({
   const cat = (category || 'switch').toLowerCase()
   const groups = (portLayout || []).filter((g) => g.count > 0)
   const effFF: DeviceFormFactor = formFactor || (uSize > 0 ? 'rack' : cat === 'ap' || cat === 'camera' ? 'wall_ceiling' : 'tower')
+  const hasExplicitHeight = /\bh-/.test(className)
+  const svgClass = `${hasExplicitHeight ? '' : 'w-full h-auto '}max-w-full max-h-full block select-none ${className}`.trim()
 
   // Non-rack dedicated form-factor visualizers (tower / floor_cabinet / wall_ceiling / desktop)
   if (effFF === 'tower') {
     const W = 560
-    const H = compact ? 76 : 112
+    const H = 112
     const cx = W / 2
     const towerW = 112
     const towerX = cx - towerW / 2
@@ -106,7 +108,8 @@ export function DynamicFaceplateSVG({
     return (
       <svg
         viewBox={`0 0 ${W} ${H}`}
-        className={`w-full h-auto block select-none ${className}`}
+        preserveAspectRatio="xMidYMid meet"
+        className={svgClass}
         role="img"
         aria-label={`${vendor} ${model} 塔式外观`}
       >
@@ -164,7 +167,7 @@ export function DynamicFaceplateSVG({
 
   if (effFF === 'floor_cabinet') {
     const W = 560
-    const H = compact ? 76 : 114
+    const H = 114
     const cx = W / 2
     const cabW = 148
     const cabX = cx - cabW / 2
@@ -172,7 +175,8 @@ export function DynamicFaceplateSVG({
     return (
       <svg
         viewBox={`0 0 ${W} ${H}`}
-        className={`w-full h-auto block select-none ${className}`}
+        preserveAspectRatio="xMidYMid meet"
+        className={svgClass}
         role="img"
         aria-label={`${vendor} ${model} 落地柜外观`}
       >
@@ -225,13 +229,14 @@ export function DynamicFaceplateSVG({
 
   if (effFF === 'wall_ceiling') {
     const W = 560
-    const H = compact ? 64 : 92
+    const H = 92
     const cx = W / 2
     const cy = H / 2
     return (
       <svg
         viewBox={`0 0 ${W} ${H}`}
-        className={`w-full h-auto block select-none ${className}`}
+        preserveAspectRatio="xMidYMid meet"
+        className={svgClass}
         role="img"
         aria-label={`${vendor} ${model} 吸顶壁挂外观`}
       >
@@ -254,7 +259,7 @@ export function DynamicFaceplateSVG({
 
   const uInt = Math.max(1, Math.min(6, Math.round(uSize || 1)))
   const W = 560
-  const H = compact ? Math.max(46, uInt * 44) : Math.max(66, Math.min(180, uInt * 54))
+  const H = compact ? Math.max(46, Math.min(112, uInt * 36)) : Math.max(66, Math.min(180, uInt * 54))
   const isDesktop = effFF === 'desktop'
   const earW = isDesktop ? 0 : 18
   const innerX = isDesktop ? 42 : earW + 4
@@ -636,7 +641,8 @@ export function DynamicFaceplateSVG({
   return (
     <svg
       viewBox={`0 0 ${W} ${H}`}
-      className={`w-full h-auto block select-none ${className}`}
+      preserveAspectRatio="xMidYMid meet"
+      className={svgClass}
       role="img"
       aria-label={`${vendor} ${model} ${uInt}U 前面板`}
     >

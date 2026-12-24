@@ -202,14 +202,16 @@ export function ProfileYamlModal({
                 {previewProfile.weight_kg || 0}kg · {previewProfile.power_inputs || 0}路电源 · {totalPreviewPorts}口
               </span>
             </div>
-            <div className="p-2.5 border" style={{ background: '#070b14', borderColor: 'var(--border)' }}>
+            <div className="p-2.5 border h-[108px] flex items-center justify-center overflow-hidden" style={{ background: '#070b14', borderColor: 'var(--border)' }}>
               <DynamicFaceplateSVG
                 category={previewProfile.category}
                 vendor={previewProfile.vendor}
                 model={previewProfile.model}
                 uSize={previewProfile.u_size}
+                formFactor={previewProfile.form_factor}
                 portLayout={previewProfile.port_layout}
                 powerInputs={previewProfile.power_inputs}
+                className="w-full h-full"
               />
             </div>
             {(previewProfile.port_layout || []).length > 0 && (

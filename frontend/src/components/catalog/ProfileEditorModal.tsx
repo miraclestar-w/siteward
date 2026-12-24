@@ -298,7 +298,7 @@ export function ProfileEditorModal({ profile, onClose, onSaved }: ProfileEditorM
             </div>
           </div>
           <div
-            className="p-3 border rounded-sm flex items-center justify-center min-h-[82px]"
+            className="p-3 border rounded-sm flex items-center justify-center h-[120px] overflow-hidden"
             style={{ background: '#070b14', borderColor: 'var(--border)' }}
           >
             <DynamicFaceplateSVG
@@ -310,6 +310,7 @@ export function ProfileEditorModal({ profile, onClose, onSaved }: ProfileEditorM
               portLayout={form.port_layout}
               frontImageUrl={form.front_image_url}
               powerInputs={form.power_inputs}
+              className="w-full h-full"
             />
           </div>
         </div>
