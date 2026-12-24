@@ -48,10 +48,10 @@ func buildEvidenceBundleZIP(month, actor, scopeKey string, files []bundleFileEnt
 
 	var manifest strings.Builder
 	manifest.WriteString("# SiteWard Compliance Evidence Bundle SHA-256 Manifest\n")
-	manifest.WriteString(fmt.Sprintf("# Month: %s\n", month))
-	manifest.WriteString(fmt.Sprintf("# ExportedBy: %s\n", actor))
-	manifest.WriteString(fmt.Sprintf("# Scope: %s\n", scopeKey))
-	manifest.WriteString(fmt.Sprintf("# GeneratedAtUTC: %s\n\n", time.Now().UTC().Format(time.RFC3339)))
+	fmt.Fprintf(&manifest, "# Month: %s\n", month)
+	fmt.Fprintf(&manifest, "# ExportedBy: %s\n", actor)
+	fmt.Fprintf(&manifest, "# Scope: %s\n", scopeKey)
+	fmt.Fprintf(&manifest, "# GeneratedAtUTC: %s\n\n", time.Now().UTC().Format(time.RFC3339))
 
 	for _, f := range files {
 		w, err := zw.Create(f.Name)
@@ -64,7 +64,7 @@ func buildEvidenceBundleZIP(month, actor, scopeKey string, files []bundleFileEnt
 			return nil, err
 		}
 		sum := sha256.Sum256(f.Data)
-		manifest.WriteString(fmt.Sprintf("%s  %s  (%d bytes)\n", hex.EncodeToString(sum[:]), f.Name, len(f.Data)))
+		fmt.Fprintf(&manifest, "%s  %s  (%d bytes)\n", hex.EncodeToString(sum[:]), f.Name, len(f.Data))
 	}
 
 	mw, err := zw.Create("MANIFEST.sha256")
