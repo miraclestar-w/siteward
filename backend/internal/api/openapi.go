@@ -120,6 +120,15 @@ func (s *Server) buildOpenAPISpec() map[string]any {
 			"/api/v1/search": map[string]any{
 				"get": map[string]any{"tags": []string{"Search"}, "summary": "RBAC-scoped global search across rooms, devices, rectifications, circuits, incidents, and wiki pages", "responses": map[string]any{"200": map[string]any{"description": "Grouped search hits"}}},
 			},
+			"/api/v1/capacity/summary": map[string]any{
+				"get": map[string]any{"tags": []string{"Capacity"}, "summary": "Room and rack U-space, contiguous free blocks, and power capacity utilization summary (RBAC scoped)", "responses": map[string]any{"200": map[string]any{"description": "Capacity summary"}}},
+			},
+			"/api/v1/capacity/recommend": map[string]any{
+				"get": map[string]any{"tags": []string{"Capacity"}, "summary": "Smart rack placement recommendation by U height, power budget, mount face, and depth", "responses": map[string]any{"200": map[string]any{"description": "Ranked placement recommendations"}}},
+			},
+			"/api/v1/devices/{id}/timeline": map[string]any{
+				"get": map[string]any{"tags": []string{"Devices"}, "summary": "Unified device lifecycle timeline (audits, rectifications, incidents, config snapshots, and events)", "responses": map[string]any{"200": map[string]any{"description": "Lifecycle timeline events"}}},
+			},
 			"/api/v1/governance/rectifications": map[string]any{
 				"get":  map[string]any{"tags": []string{"Rectifications"}, "summary": "List rectification tickets (site & vendor scoped)", "responses": map[string]any{"200": map[string]any{"description": "Rectification list"}}},
 				"post": map[string]any{"tags": []string{"Rectifications"}, "summary": "Create rectification ticket", "responses": map[string]any{"201": map[string]any{"description": "Created"}}},
@@ -145,6 +154,9 @@ func (s *Server) buildOpenAPISpec() map[string]any {
 			},
 			"/api/v1/governance/reports/monthly.pdf": map[string]any{
 				"get": map[string]any{"tags": []string{"Reports"}, "summary": "Export monthly governance report as PDF", "responses": map[string]any{"200": map[string]any{"description": "PDF binary"}}},
+			},
+			"/api/v1/governance/reports/monthly/evidence-bundle.zip": map[string]any{
+				"get": map[string]any{"tags": []string{"Reports"}, "summary": "Export compliance audit evidence bundle ZIP (JSON/MD/HTML report + CSV ledgers + SHA-256 manifest)", "responses": map[string]any{"200": map[string]any{"description": "ZIP evidence bundle"}}},
 			},
 			"/api/v1/governance/snapshots": map[string]any{
 				"get":  map[string]any{"tags": []string{"Reports"}, "summary": "List shareable read-only governance snapshots", "responses": map[string]any{"200": map[string]any{"description": "Snapshot list"}}},

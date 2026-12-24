@@ -21,6 +21,9 @@ const QrLabelModal = lazy(() =>
 const DeviceBatchImportModal = lazy(() =>
   import('../components/rack/DeviceBatchImportModal').then((m) => ({ default: m.DeviceBatchImportModal })),
 )
+const RackCapacityPlannerModal = lazy(() =>
+  import('../components/rack/RackCapacityPlannerModal').then((m) => ({ default: m.RackCapacityPlannerModal })),
+)
 
 type RackEditOp =
   | {
@@ -111,6 +114,7 @@ export function RacksPage({
 
   const [panelMode, setPanelMode] = useState<'none' | 'edit_room' | 'new_room' | 'new_rack' | 'new_device'>('none')
   const [importModalOpen, setImportModalOpen] = useState(false)
+  const [capacityModalOpen, setCapacityModalOpen] = useState(false)
   const [formMsg, setFormMsg] = useState('')
   const [editMode, setEditMode] = useState(false)
   const [actionMenuOpen, setActionMenuOpen] = useState(false)
@@ -470,6 +474,16 @@ export function RacksPage({
             >
               导出设备 CSV
             </a>
+          )}
+          {activeRoomId && (
+            <button
+              type="button"
+              onClick={() => setCapacityModalOpen(true)}
+              className="sw-btn-ghost py-1 px-2 text-[11px] shrink-0 hidden sm:inline-flex items-center"
+              title="查看机柜 U 位/电力容量规划并获取新设备智能上架推荐"
+            >
+              容量规划
+            </button>
           )}
           {canEdit && activeRoomId && (
             <button
@@ -980,6 +994,22 @@ export function RacksPage({
               `高度 ${activeRack.u_height}U · 额定 ${(activeRack.rated_power_w / 1000).toFixed(1)} kW`,
               `已上架 ${activeRack.device_count ?? 0} 台设备`,
             ]}
+          />
+        </Suspense>
+      )}
+
+      {capacityModalOpen && (
+        <Suspense fallback={null}>
+          <RackCapacityPlannerModal
+            activeRoomId={activeRoomId}
+            activeRoomName={activeRoom?.name}
+            onLocateRack={(targetRoomId, targetRackId) => {
+              if (targetRoomId && targetRoomId !== activeRoomId) {
+                onSelectRoom(targetRoomId)
+              }
+              onSelectRack(targetRackId)
+            }}
+            onClose={() => setCapacityModalOpen(false)}
           />
         </Suspense>
       )}

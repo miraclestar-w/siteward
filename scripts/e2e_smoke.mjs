@@ -567,6 +567,43 @@ async function runClosureFlow(token) {
     cleanupDryRes.status === 200 && cleanupDryRes.json?.dry_run === true && typeof cleanupDryRes.json?.scanned_files === 'number',
     `cleanup orphan attachments dry-run failed: ${cleanupDryRes.status} ${cleanupDryRes.text}`,
   )
+  console.log('  [PASS] Global RBAC search, batch rectification remind/verify, system diagnostics & orphan dry-run verified')
+
+  // 7b8. Capacity summary, smart placement recommendation, monthly compliance evidence bundle ZIP, and device lifecycle timeline
+  const capSummaryRes = await apiReq(`/api/v1/capacity/summary?room_id=${encodeURIComponent(roomId)}`, {}, token)
+  assert(
+    capSummaryRes.status === 200 && capSummaryRes.json?.totals?.rack_count >= 1 && Array.isArray(capSummaryRes.json?.racks),
+    `capacity summary failed: ${capSummaryRes.status} ${capSummaryRes.text}`,
+  )
+  const capRecRes = await apiReq(
+    `/api/v1/capacity/recommend?u_height=2&power_w=500&mount_face=front&full_depth=true&room_id=${encodeURIComponent(roomId)}`,
+    {},
+    token,
+  )
+  assert(
+    capRecRes.status === 200 && capRecRes.json?.matched_count >= 1 && capRecRes.json?.recommendations?.[0]?.suggested_start_u >= 1,
+    `capacity recommend failed: ${capRecRes.status} ${capRecRes.text}`,
+  )
+  const bundleRes = await fetch(`${API_BASE}/api/v1/governance/reports/monthly/evidence-bundle.zip`, {
+    headers: refreshedCookieHeader,
+  })
+  const bundleBuf = Buffer.from(await bundleRes.arrayBuffer())
+  assert(
+    bundleRes.status === 200 &&
+      bundleBuf.length > 200 &&
+      bundleBuf[0] === 0x50 &&
+      bundleBuf[1] === 0x4b &&
+      bundleBuf.includes(Buffer.from('MANIFEST.sha256')),
+    `evidence bundle ZIP invalid: status=${bundleRes.status} len=${bundleBuf.length}`,
+  )
+  const importedDevHit = searchRes.json.devices.find((d) => d.title === 'E2E-CSV-SW-OK')
+  assert(importedDevHit && importedDevHit.id, 'imported device id missing for timeline check')
+  const timelineRes = await apiReq(`/api/v1/devices/${encodeURIComponent(importedDevHit.id)}/timeline?limit=20`, {}, token)
+  assert(
+    timelineRes.status === 200 && timelineRes.json?.device_id === importedDevHit.id && Array.isArray(timelineRes.json?.items),
+    `device timeline failed: ${timelineRes.status} ${timelineRes.text}`,
+  )
+  console.log('  [PASS] Capacity summary/recommend, compliance evidence-bundle ZIP (SHA-256 manifest) & device timeline verified')
   console.log('  [PASS] Global RBAC search, batch rectification remind/verify, and system diagnostics/cleanup verified')
 
   console.log('  [PASS] OpenAPI 3.1, security headers, conditional ETag 304, and audit log filter/CSV export verified')

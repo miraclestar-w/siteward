@@ -183,6 +183,112 @@ export interface OrphanAttachmentCleanupResult {
   sample_deleted: string[]
 }
 
+export interface FreeUBlock {
+  start_u: number
+  end_u: number
+  size_u: number
+}
+
+export interface RackCapacityItem {
+  rack_id: string
+  rack_code: string
+  rack_name: string
+  room_id: string
+  room_name: string
+  u_height: number
+  used_u: number
+  free_u: number
+  u_utilization_pct: number
+  max_contiguous_free_u: number
+  front_max_contiguous_u: number
+  rear_max_contiguous_u: number
+  free_blocks: FreeUBlock[]
+  rated_power_w: number
+  used_power_w: number
+  free_power_w: number
+  power_utilization_pct: number
+  device_count: number
+  risk_level: 'healthy' | 'warning' | 'critical'
+  risk_reasons?: string[]
+}
+
+export interface RoomCapacitySummary {
+  room_id: string
+  room_code: string
+  room_name: string
+  rack_count: number
+  total_u: number
+  used_u: number
+  free_u: number
+  u_utilization_pct: number
+  rated_power_w: number
+  used_power_w: number
+  free_power_w: number
+  power_utilization_pct: number
+  critical_racks: number
+  warning_racks: number
+}
+
+export interface CapacitySummaryResponse {
+  totals: {
+    room_count: number
+    rack_count: number
+    total_u: number
+    used_u: number
+    free_u: number
+    u_utilization_pct: number
+    rated_power_w: number
+    used_power_w: number
+    free_power_w: number
+    power_utilization_pct: number
+    critical_racks: number
+    warning_racks: number
+  }
+  rooms: RoomCapacitySummary[]
+  racks: RackCapacityItem[]
+}
+
+export interface RackPlacementRecommendation {
+  rack_id: string
+  rack_code: string
+  rack_name: string
+  room_id: string
+  room_name: string
+  suggested_start_u: number
+  suggested_end_u: number
+  block_size_u: number
+  projected_u_pct: number
+  projected_power_pct: number
+  remaining_power_after_w: number
+  score: number
+  reason: string
+}
+
+export interface CapacityRecommendResponse {
+  request: {
+    u_height: number
+    power_w: number
+    mount_face: 'front' | 'rear'
+    full_depth: boolean
+    room_id?: string
+  }
+  matched_count: number
+  recommendations: RackPlacementRecommendation[]
+}
+
+export interface DeviceTimelineEvent {
+  id: string
+  kind: 'audit' | 'rectification' | 'incident' | 'config' | 'event'
+  severity: 'info' | 'warning' | 'critical' | 'success'
+  title: string
+  detail?: string
+  actor?: string
+  ref_code?: string
+  status?: string
+  occurred_at: string
+  meta?: Record<string, unknown>
+}
+
 let unauthorizedHandler: ((path: string) => void) | null = null
 
 export function setUnauthorizedHandler(fn: ((path: string) => void) | null) {
@@ -729,6 +835,32 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  capacitySummary: (roomId?: string) =>
+    request<CapacitySummaryResponse>(
+      `/api/v1/capacity/summary${roomId ? `?room_id=${encodeURIComponent(roomId)}` : ''}`,
+    ),
+  capacityRecommend: (params: {
+    u_height: number
+    power_w: number
+    mount_face: 'front' | 'rear'
+    full_depth: boolean
+    room_id?: string
+  }) => {
+    const sp = new URLSearchParams({
+      u_height: String(params.u_height),
+      power_w: String(params.power_w),
+      mount_face: params.mount_face,
+      full_depth: params.full_depth ? 'true' : 'false',
+    })
+    if (params.room_id) sp.set('room_id', params.room_id)
+    return request<CapacityRecommendResponse>(`/api/v1/capacity/recommend?${sp.toString()}`)
+  },
+  monthlyEvidenceBundleUrl: (month?: string) =>
+    `/api/v1/governance/reports/monthly/evidence-bundle.zip${month ? `?month=${encodeURIComponent(month)}` : ''}`,
+  deviceTimeline: (deviceId: string, limit = 50) =>
+    request<{ device_id: string; total: number; items: DeviceTimelineEvent[] }>(
+      `/api/v1/devices/${encodeURIComponent(deviceId)}/timeline?limit=${limit}`,
+    ),
 }
 
 export function formatBps(bps?: number): string {

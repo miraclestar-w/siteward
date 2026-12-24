@@ -149,6 +149,15 @@ export function IncidentsPage({ canWrite, onOpenDevice }: Props) {
               <Download size={14} />
               <span>导出 MD</span>
             </button>
+            <a
+              href={api.monthlyEvidenceBundleUrl(reportMonth)}
+              download
+              className="sw-btn-ghost inline-flex items-center gap-1"
+              title="打包当月月报（JSON/MD/打印页）+ 飞检/整改/故障 CSV 台账 + SHA-256 完整性校验清单"
+            >
+              <Download size={14} />
+              <span>合规证据包 ZIP</span>
+            </a>
             <button onClick={exportPrintPDF} className="sw-btn">
               <Printer size={14} />
               <span>导出月报 PDF</span>

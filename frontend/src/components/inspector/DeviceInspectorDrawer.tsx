@@ -4,7 +4,7 @@ import { Check, ChevronLeft, ChevronRight, Copy, Layers, MapPin, Pencil, QrCode,
 import { api } from '../../api/client'
 import type { InterfaceItem, JSONMap } from '../../api/types'
 import { DeviceCategoryIcon, categoryMeta } from '../rack/DeviceCategoryIcon'
-import { DeviceConfigTab, DeviceEventsTab } from './DeviceInspectorAuxTabs'
+import { DeviceConfigTab, DeviceEventsTab, DeviceTimelineTab } from './DeviceInspectorAuxTabs'
 import { DeviceOverviewTab } from './DeviceOverviewTab'
 import { DevicePortsTab } from './DevicePortsTab'
 import { QrLabelModal } from '../ui/QrLabelModal'
@@ -36,7 +36,7 @@ export function DeviceInspectorDrawer({
   onLocateRoom,
 }: Props) {
   const qc = useQueryClient()
-  const [tab, setTab] = useState<'overview' | 'ports' | 'events' | 'config'>('overview')
+  const [tab, setTab] = useState<'overview' | 'ports' | 'events' | 'config' | 'timeline'>('overview')
   const [cfgSubTab, setCfgSubTab] = useState<'diff' | 'telegraf'>('diff')
   const [copiedKey, setCopiedKey] = useState('')
   const [collectBusy, setCollectBusy] = useState(false)
@@ -71,6 +71,16 @@ export function DeviceInspectorDrawer({
     queryKey: ['device-telegraf', deviceId],
     queryFn: () => api.deviceTelegrafConfig(deviceId),
     enabled: Boolean(deviceId) && tab === 'config' && cfgSubTab === 'telegraf' && canEdit,
+  })
+
+  const {
+    data: timelineData,
+    isLoading: timelineLoading,
+    refetch: refetchTimeline,
+  } = useQuery({
+    queryKey: ['device-timeline', deviceId],
+    queryFn: () => api.deviceTimeline(deviceId, 60),
+    enabled: Boolean(deviceId) && tab === 'timeline',
   })
 
   const stackMembers = data?.stack_members ?? []
@@ -422,6 +432,7 @@ export function DeviceInspectorDrawer({
             [
               ['ports', `端口与对端 (${interfaces.length})`],
               ['overview', '设备概览与编辑'],
+              ['timeline', '变更轨迹'],
               ['events', `告警事件 (${openEventsCnt > 0 ? `${openEventsCnt}未闭环` : events.length})`],
               ['config', '配置与采集'],
             ] as const
@@ -498,6 +509,14 @@ export function DeviceInspectorDrawer({
               onPatchInterface={async (p) => {
                 await patchIfMut.mutateAsync(p)
               }}
+            />
+          )}
+
+          {tab === 'timeline' && (
+            <DeviceTimelineTab
+              items={timelineData?.items ?? []}
+              isLoading={timelineLoading}
+              onRefresh={() => void refetchTimeline()}
             />
           )}
 

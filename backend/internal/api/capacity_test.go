@@ -1,0 +1,62 @@
+package api
+
+import (
+	"testing"
+
+	"dcim/internal/domain"
+)
+
+func TestComputeRackCapacityAndBestFit(t *testing.T) {
+	rackID := "rk-1"
+	u1, u3, u6 := 1, 3, 6
+	rack := domain.Rack{
+		ID:          rackID,
+		RoomID:      "rm-1",
+		Code:        "A01",
+		Name:        "核心柜 A01",
+		UHeight:     10,
+		RatedPowerW: 4000,
+	}
+	profiles := map[string]domain.DeviceProfile{
+		"p-full":  {ID: "p-full", USize: 2, IsFullDepth: true, RatedPowerW: 1500},
+		"p-front": {ID: "p-front", USize: 1, IsFullDepth: false, RatedPowerW: 400},
+		"p-rear":  {ID: "p-rear", USize: 2, IsFullDepth: false, RatedPowerW: 300},
+	}
+	devs := []domain.Device{
+		{ID: "d1", RackID: &rackID, UPosition: &u1, MountFace: "front", ProfileID: "p-full"},  // U1-U2 front+rear
+		{ID: "d2", RackID: &rackID, UPosition: &u3, MountFace: "front", ProfileID: "p-front"}, // U3 front only
+		{ID: "d3", RackID: &rackID, UPosition: &u6, MountFace: "rear", ProfileID: "p-rear"},   // U6-U7 rear only
+	}
+
+	item, occ := computeRackCapacity(rack, "北京机房", devs, profiles)
+	if item.UsedU != 5 || item.FreeU != 5 {
+		t.Fatalf("expected usedU=5 freeU=5, got used=%d free=%d", item.UsedU, item.FreeU)
+	}
+	if item.UsedPowerW != 2200 || item.FreePowerW != 1800 {
+		t.Fatalf("expected usedPower=2200 freePower=1800, got used=%d free=%d", item.UsedPowerW, item.FreePowerW)
+	}
+	// Full depth free blocks: U4-U5 (2U), U8-U10 (3U)
+	if item.MaxContiguousFreeU != 3 || len(item.FreeBlocks) != 2 {
+		t.Fatalf("unexpected full depth blocks: %+v max=%d", item.FreeBlocks, item.MaxContiguousFreeU)
+	}
+	// Front-only free blocks: U4-U10 (7U) because d3 is rear-only
+	frontBlocks, frontMax := extractFreeBlocks(occ.front, 10)
+	if frontMax != 7 || len(frontBlocks) != 1 || frontBlocks[0].StartU != 4 {
+		t.Fatalf("unexpected front blocks: %+v max=%d", frontBlocks, frontMax)
+	}
+	// Rear-only free blocks: U3-U5 (3U), U8-U10 (3U)
+	rearBlocks, rearMax := extractFreeBlocks(occ.rear, 10)
+	if rearMax != 3 || len(rearBlocks) != 2 || rearBlocks[0].StartU != 3 {
+		t.Fatalf("unexpected rear blocks: %+v max=%d", rearBlocks, rearMax)
+	}
+
+	// Best-fit for 2U full-depth should pick U4-U5 (size 2) over U8-U10 (size 3)
+	best, ok := chooseBestFitBlock(item.FreeBlocks, 2)
+	if !ok || best.StartU != 4 || best.SizeU != 2 {
+		t.Fatalf("expected best-fit U4-U5 (size 2), got %+v ok=%v", best, ok)
+	}
+	// Best-fit for 4U full-depth should not fit
+	if _, ok := chooseBestFitBlock(item.FreeBlocks, 4); ok {
+		t.Fatal("expected 4U full-depth not to fit")
+	}
+}
