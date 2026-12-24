@@ -20,19 +20,19 @@ type FreeUBlock struct {
 
 // RackCapacityItem summarizes space and power utilization for a single rack.
 type RackCapacityItem struct {
-	RackID              string       `json:"rack_id"`
-	RackCode            string       `json:"rack_code"`
-	RackName            string       `json:"rack_name"`
-	RoomID              string       `json:"room_id"`
-	RoomName            string       `json:"room_name"`
-	UHeight             int          `json:"u_height"`
-	UsedU               int          `json:"used_u"`
-	FreeU               int          `json:"free_u"`
-	UUtilizationPct     float64      `json:"u_utilization_pct"`
-	MaxContiguousFreeU  int          `json:"max_contiguous_free_u"`
-	FrontMaxContiguousU int          `json:"front_max_contiguous_u"`
-	RearMaxContiguousU  int          `json:"rear_max_contiguous_u"`
-	FreeBlocks          []FreeUBlock `json:"free_blocks"`
+	RackID               string       `json:"rack_id"`
+	RackCode             string       `json:"rack_code"`
+	RackName             string       `json:"rack_name"`
+	RoomID               string       `json:"room_id"`
+	RoomName             string       `json:"room_name"`
+	UHeight              int          `json:"u_height"`
+	UsedU                int          `json:"used_u"`
+	FreeU                int          `json:"free_u"`
+	UUtilizationPct      float64      `json:"u_utilization_pct"`
+	MaxContiguousFreeU   int          `json:"max_contiguous_free_u"`
+	FrontMaxContiguousU  int          `json:"front_max_contiguous_u"`
+	RearMaxContiguousU   int          `json:"rear_max_contiguous_u"`
+	FreeBlocks           []FreeUBlock `json:"free_blocks"`
 	RatedPowerW          int          `json:"rated_power_w"`
 	UsedPowerW           int          `json:"used_power_w"`
 	FreePowerW           int          `json:"free_power_w"`

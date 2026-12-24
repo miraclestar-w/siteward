@@ -738,4 +738,3 @@ func (s *PGStore) ListDevicesByProfile(ctx context.Context, profileID string) ([
 	}
 	return out, rows.Err()
 }
-
