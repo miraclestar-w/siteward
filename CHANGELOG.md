@@ -5,6 +5,17 @@ All notable changes to **SiteWard** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-24
+
+### Added
+- **Versioned Releases & Multi-Platform Binaries**: Extended `.github/workflows/ci-build.yml` to trigger on `v*` tags, publishing semantic version tags (`vX.Y.Z`, `X.Y`) to GHCR alongside cross-compiled `linux/amd64`, `linux/arm64`, and `darwin/arm64` binaries (`siteward-api-lite` / `siteward-api-full`) with `SHA256SUMS.txt`.
+- **Open-Source Community Baseline**: Added `NOTICE`, `SECURITY.md`, GitHub Bug/Feature Issue Templates, and Pull Request template; aligned `LICENSE` with canonical SPDX Apache-2.0 text so GitHub detects `Apache-2.0` cleanly.
+- **OpenAPI & E2E Coverage**: Documented all 13 Device Model Hub endpoints in `/api/v1/openapi.json` and added end-to-end smoke verification for profile CRUD, YAML export, clone, NetBox import, device drill-down, and cleanup.
+
+### Changed
+- Aligned `WelcomePortalPage` narrative with the dual-engine Workplace Governance + Lightweight DCIM & 89-model catalog positioning.
+- Extracted `assessDeviceRisk` into `frontend/src/lib/deviceRisk.ts` and cleared remaining ESLint `react-refresh` warnings (`0 errors, 0 warnings`).
+
 ## [1.0.0] - 2026-12-24
 
 ### Highlights

@@ -6,7 +6,7 @@ import type { DeviceProfile } from '../../api/types'
 import { DynamicFaceplateSVG } from './DynamicFaceplateSVG'
 import { ProfileEditorModal } from './ProfileEditorModal'
 import { ProfilePicker } from './ProfilePicker'
-import { assessDeviceRisk } from '../ledger/LedgerDeviceRiskTab'
+import { assessDeviceRisk } from '../../lib/deviceRisk'
 
 const SAMPLE_PROFILES: DeviceProfile[] = [
   {

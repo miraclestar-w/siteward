@@ -9,8 +9,8 @@ func (s *Server) buildOpenAPISpec() map[string]any {
 		"openapi": "3.1.0",
 		"info": map[string]any{
 			"title":       "SiteWard DCIM & Multi-Site Governance API",
-			"version":     "1.0.0",
-			"description": "Lightweight workplace & computer-room governance API: asset/rack ledger, mobile offline inspection, four-eyes rectification, incident review, monthly PDF reports, read-only snapshots, SSO, encrypted backups, and audit logs.",
+			"version":     "1.0.1",
+			"description": "Lightweight workplace & computer-room governance API: asset/rack ledger, Device Model Hub, mobile offline inspection, four-eyes rectification, incident review, monthly PDF reports, read-only snapshots, SSO, encrypted backups, and audit logs.",
 		},
 		"servers": []map[string]any{
 			{"url": "/", "description": "Current SiteWard instance"},
@@ -105,7 +105,37 @@ func (s *Server) buildOpenAPISpec() map[string]any {
 				"get": map[string]any{"tags": []string{"Governance"}, "summary": "Export RBAC-scoped carrier circuit ledger as formula-safe UTF-8 CSV", "responses": map[string]any{"200": map[string]any{"description": "CSV download"}}},
 			},
 			"/api/v1/profiles": map[string]any{
-				"get": map[string]any{"tags": []string{"Catalog"}, "summary": "List YAML device catalog profiles (ETag cached)", "responses": map[string]any{"200": map[string]any{"description": "Profile list"}, "304": map[string]any{"description": "Not modified"}}},
+				"get":  map[string]any{"tags": []string{"Catalog"}, "summary": "List device catalog profiles (PG source of truth, ETag cached)", "responses": map[string]any{"200": map[string]any{"description": "Profile list"}, "304": map[string]any{"description": "Not modified"}}},
+				"post": map[string]any{"tags": []string{"Catalog"}, "summary": "Create custom device model profile (operator/admin)", "responses": map[string]any{"201": map[string]any{"description": "Created profile"}}},
+			},
+			"/api/v1/profiles/{id}": map[string]any{
+				"get":    map[string]any{"tags": []string{"Catalog"}, "summary": "Get device profile detail by ID", "responses": map[string]any{"200": map[string]any{"description": "Profile detail"}}},
+				"patch":  map[string]any{"tags": []string{"Catalog"}, "summary": "Update device profile specs, port layout, form factor, or EOS/EOL (with fleet U-collision guard)", "responses": map[string]any{"200": map[string]any{"description": "Updated profile"}, "409": map[string]any{"description": "Fleet rack U-slot conflict"}}},
+				"delete": map[string]any{"tags": []string{"Catalog"}, "summary": "Delete unused custom device profile (admin only)", "responses": map[string]any{"200": map[string]any{"description": "Deleted"}, "409": map[string]any{"description": "Profile in use or builtin"}}},
+			},
+			"/api/v1/profiles/{id}/clone": map[string]any{
+				"post": map[string]any{"tags": []string{"Catalog"}, "summary": "Clone an existing profile into a new custom model", "responses": map[string]any{"201": map[string]any{"description": "Cloned profile"}}},
+			},
+			"/api/v1/profiles/{id}/reset-default": map[string]any{
+				"post": map[string]any{"tags": []string{"Catalog"}, "summary": "Restore a customized builtin profile back to its YAML default", "responses": map[string]any{"200": map[string]any{"description": "Restored builtin profile"}}},
+			},
+			"/api/v1/profiles/{id}/archive": map[string]any{
+				"post": map[string]any{"tags": []string{"Catalog"}, "summary": "Archive or unarchive a device profile", "responses": map[string]any{"200": map[string]any{"description": "Updated archive status"}}},
+			},
+			"/api/v1/profiles/{id}/sync-ports": map[string]any{
+				"post": map[string]any{"tags": []string{"Catalog"}, "summary": "Additively synchronize missing port definitions to deployed devices using this profile", "responses": map[string]any{"200": map[string]any{"description": "Sync summary"}}},
+			},
+			"/api/v1/profiles/{id}/devices": map[string]any{
+				"get": map[string]any{"tags": []string{"Catalog"}, "summary": "List RBAC-scoped deployed devices referencing this profile", "responses": map[string]any{"200": map[string]any{"description": "Device usage list"}}},
+			},
+			"/api/v1/profiles/{id}/export-yaml": map[string]any{
+				"get": map[string]any{"tags": []string{"Catalog"}, "summary": "Export a profile as SiteWard YAML", "responses": map[string]any{"200": map[string]any{"description": "YAML file"}}},
+			},
+			"/api/v1/catalog/import-yaml": map[string]any{
+				"post": map[string]any{"tags": []string{"Catalog"}, "summary": "Import SiteWard YAML device profile", "responses": map[string]any{"201": map[string]any{"description": "Imported profile"}}},
+			},
+			"/api/v1/catalog/import-netbox": map[string]any{
+				"post": map[string]any{"tags": []string{"Catalog"}, "summary": "Import NetBox devicetype-library YAML into SiteWard Device Model Hub (admin only)", "responses": map[string]any{"201": map[string]any{"description": "Imported NetBox profile"}}},
 			},
 			"/api/v1/governance/overview": map[string]any{
 				"get": map[string]any{"tags": []string{"Governance"}, "summary": "Executive governance dashboard KPIs, SLA health, and backup freshness", "responses": map[string]any{"200": map[string]any{"description": "Governance overview"}}},

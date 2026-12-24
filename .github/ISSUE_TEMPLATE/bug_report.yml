@@ -1,0 +1,34 @@
+name: Bug Report
+description: 反馈缺陷或异常行为 / Report a bug or unexpected behavior
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述 / What happened?
+      description: 简明描述你遇到的问题及预期行为。
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤 / Steps to reproduce
+      placeholder: |
+        1. 打开页面 ...
+        2. 点击 ...
+        3. 观察到报错 ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本与部署方式 / Version & Deployment
+      placeholder: "例如: v1.0.1 / Docker Compose prod / PG 16 / ENABLE_TELEMETRY=false"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志或截图 / Logs or screenshots
+      description: 请勿粘贴密码、JWT_SECRET、Token 或内网敏感凭据。

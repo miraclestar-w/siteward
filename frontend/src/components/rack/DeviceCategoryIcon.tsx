@@ -143,6 +143,7 @@ export function categoryMeta(category?: string): {
   }
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const FORM_FACTOR_OPTIONS: Array<{
   value: 'rack' | 'tower' | 'floor_cabinet' | 'desktop' | 'wall_ceiling'
   label: string
@@ -156,6 +157,7 @@ export const FORM_FACTOR_OPTIONS: Array<{
   { value: 'wall_ceiling', label: '吸顶/壁挂式 (Wall/Ceiling)', short: '吸顶/壁挂', color: '#2dd4bf' },
 ]
 
+// eslint-disable-next-line react-refresh/only-export-components
 export function formFactorMeta(formFactor?: string, uSize?: number) {
   const ff = formFactor || (uSize && uSize > 0 ? 'rack' : 'rack')
   return (

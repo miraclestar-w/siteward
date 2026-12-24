@@ -3,6 +3,7 @@ name: SiteWard CI & Container Build
 on:
   push:
     branches: [master, main]
+    tags: ["v*"]
   pull_request:
     branches: [master, main]
   workflow_dispatch:
@@ -144,6 +145,8 @@ jobs:
         with:
           images: ${{ matrix.image }}
           tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable={{is_default_branch}}
             type=sha,prefix=sha-
 
@@ -158,3 +161,48 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.component }}
           cache-to: type=gha,mode=max,scope=${{ matrix.component }}
+
+  release-assets:
+    name: Build & Attach Release Binaries
+    needs: verify
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: "1.25"
+          cache-dependency-path: backend/go.sum
+
+      - name: Cross-compile lean & full server binaries
+        working-directory: backend
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          mkdir -p ../dist-release
+          for pair in "linux amd64" "linux arm64" "darwin arm64"; do
+            set -- $pair
+            GOOS=$1 GOARCH=$2 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -tags "nodemo notelemetry" \
+              -o "../dist-release/siteward-api-lite_${TAG_NAME}_${1}_${2}" ./cmd/server
+            GOOS=$1 GOARCH=$2 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -tags "nodemo" \
+              -o "../dist-release/siteward-api-full_${TAG_NAME}_${1}_${2}" ./cmd/server
+          done
+          cd ../dist-release
+          sha256sum siteward-api-* > SHA256SUMS.txt
+          ls -lh
+
+      - name: Upload binaries & checksums to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" dist-release/* --clobber
+          else
+            gh release create "$TAG_NAME" dist-release/* --title "SiteWard $TAG_NAME" --generate-notes
+          fi

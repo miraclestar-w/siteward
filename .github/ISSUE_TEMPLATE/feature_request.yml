@@ -1,0 +1,31 @@
+name: Feature Request
+description: 提出新能力、硬件型号或体验改进建议 / Suggest a feature or hardware profile
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: 所属模块 / Area
+      options:
+        - 职场治理（验收标准 / 飞检 / 整改 / 月报）
+        - 轻量机房 DCIM（平面图 / 机柜 / 容量 / 链路）
+        - 设备型号中心（YAML 硬件库 / NetBox 导入）
+        - 安全、权限、SSO、备份与部署
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景与痛点 / Problem statement
+      description: 你在什么运维场景下需要这个能力？
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望方案 / Proposed solution
+      description: 简述你期望的交互、数据结构或硬件型号规格。
+    validations:
+      required: true

@@ -162,24 +162,26 @@
       and accept support, warranty, or additional liability obligations
       and/or rights consistent with this License. However, in accepting
       such obligations, You may support only on Your own behalf and on Your
-      own responsibility, and not on Your own responsibility or on behalf
-      of any other Contributor, and only if You agree to indemnify, defend,
-      and hold harmless the Licensor and any other Contributor for any
-      other liability.
+      own responsibility, and not on behalf of any other Contributor, and
+      only if You agree to indemnify, defend, and hold harmless each
+      Contributor for any liability incurred by, or claims asserted against,
+      such Contributor by reason of your accepting any such warranty or
+      additional liability.
 
    END OF TERMS AND CONDITIONS
 
    APPENDIX: How to apply the Apache License to your own work.
 
       To apply the Apache License to your own work, attach the following
-      boilerplate notice, attach the boilerplate notice with the following
-      fields enclosed by brackets "[]" replaced with the appropriate
-      identifying information. (Don't include the brackets!)  The text
-      should be enclosed in the appropriate fields with the actual
-      identifying information. The enclosed format is appropriate for
-      these fields:
+      boilerplate notice, with the fields enclosed by brackets "[]"
+      replaced with your own identifying information. (Don't include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same "printed page" as the copyright notice for easier
+      identification within third-party archives.
 
-   Copyright 2026 miraclestar-w
+   Copyright [yyyy] [name of copyright owner]
 
    Licensed under the Apache License, Version 2.0 (the "License");
    you may not use this file except in compliance with the License.

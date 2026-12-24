@@ -476,12 +476,12 @@ export function WelcomePortalPage({ isAuthenticated, overview, onEnterConsole }:
                 </div>
 
                 <div className="lg:col-span-6 space-y-4">
-                  <h3 className="text-[28px] lg:text-[32px] font-medium leading-tight tracking-[-0.02em]">95 峰值核对、秒级取证与月报导出</h3>
+                  <h3 className="text-[28px] lg:text-[32px] font-medium leading-tight tracking-[-0.02em]">治理月报、合规证据包与 89 款硬件型号库</h3>
                   <p className="text-[16px] max-w-[460px]" style={{ color: '#e5e5e4' }}>
-                    按上海自然日界统计水浸与断网累计时长，平时仅存分钟级健康摘要，拨测异常自动保留秒级明细（on_anomaly），并支持按同运营商、同型号跨城市排查共性隐患。
+                    按自然月一键生成 PDF 治理汇报与带 SHA-256 清单的审计证据包 ZIP，同步结合 89 款多形态硬件型号库识别超期服役（EOL）、单电源与机柜承重风险。
                   </p>
-                  <button onClick={() => onEnterConsole('incidents')} className="text-sm font-medium cursor-pointer hover:underline">
-                    查看故障复盘与月报 →
+                  <button onClick={() => onEnterConsole('catalog')} className="text-sm font-medium cursor-pointer hover:underline">
+                    浏览设备型号中心 →
                   </button>
                 </div>
               </div>
@@ -628,26 +628,26 @@ export function WelcomePortalPage({ isAuthenticated, overview, onEnterConsole }:
               <div className="p-8 border flex flex-col justify-between gap-7" style={{ background: '#121315', borderColor: '#222325' }}>
                 <div>
                   <div className="text-base font-medium" style={{ color: '#e5e5e4' }}>
-                    全量监控与高可用模式
+                    可选高可用与遥测扩展模式
                   </div>
-                  <div className="text-[34px] font-medium tracking-tight mt-2">双节点 + VM + NATS</div>
+                  <div className="text-[34px] font-medium tracking-tight mt-2">PG + 可插拔遥测</div>
                   <p className="text-sm mt-2" style={{ color: '#d6d6d5' }}>
-                    适用于重点机房实时秒级告警与容灾。
+                    默认零时序负担，需要重点机房秒级采集时按需开启。
                   </p>
                   <ul className="mt-6 space-y-3 text-sm" style={{ color: '#e5e5e4' }}>
-                    <li>✓ VictoriaMetrics 64 位端口流量与光功率</li>
-                    <li>✓ NATS JetStream + WebSocket 实时增量推送</li>
-                    <li>✓ NAT 边缘 Telegraf + vmagent + Oxidized</li>
-                    <li>✓ 告警去重、自动消警与维护静默窗口</li>
-                    <li>✓ 双机 PG 租约防脑裂 + 双向健康互检</li>
+                    <li>✓ 单 PostgreSQL 默认启动，分钟级落地职场治理与 DCIM</li>
+                    <li>✓ 内置 89 款 28 厂商硬件型号库 + NetBox YAML 导入</li>
+                    <li>✓ 兼容 Prometheus / Zabbix / Webhook 外部告警接入</li>
+                    <li>✓ 按需开启 VictoriaMetrics + NATS 实时采集与消警</li>
+                    <li>✓ 双机 PG 租约防脑裂 + 加密异地备份与演练校验</li>
                   </ul>
                 </div>
                 <button
-                  onClick={() => onEnterConsole('system')}
+                  onClick={() => onEnterConsole('catalog')}
                   className="w-full py-3 border text-sm font-medium cursor-pointer"
                   style={{ background: 'transparent', borderColor: '#222325', color: '#e5e5e4' }}
                 >
-                  查看集群与采集节点
+                  打开设备型号中心与台账
                 </button>
               </div>
             </div>

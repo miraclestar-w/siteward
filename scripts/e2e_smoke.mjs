@@ -659,6 +659,81 @@ async function runClosureFlow(token) {
   )
   console.log(`  [PASS] Oversized JSON body limit enforced (HTTP ${bodyLimitRes.status}) & X-Request-ID echo verified`)
 
+  // 10. Device Model Hub (Wave 1/2): CRUD, clone, NetBox YAML import, export YAML & archive/delete lifecycle
+  const customProfileId = 'e2e-custom-edge-sw-24p'
+  const createProf = await apiReq(
+    '/api/v1/profiles',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        id: customProfileId,
+        vendor: 'E2E-Vendor',
+        model: 'Edge-SW-24P',
+        category: 'switch',
+        form_factor: 'rack',
+        u_size: 1,
+        depth_mm: 280,
+        weight_kg: 4.6,
+        is_full_depth: false,
+        power_w: 65,
+        power_inputs: 2,
+        airflow: 'front-to-back',
+        port_layout: [
+          { group: 'Access GE', type: 'RJ45', count: 24, speed_mbps: 1000, prefix: 'GE0/0/', start: 1, rows: 2 },
+          { group: 'Uplink SFP+', type: 'SFP+', count: 4, speed_mbps: 10000, prefix: 'XGE0/0/', start: 1, rows: 1 },
+        ],
+      }),
+    },
+    token,
+  )
+  assert(createProf.status === 201 && createProf.json?.id === customProfileId, `create profile failed: ${createProf.status} ${createProf.text}`)
+
+  const exportProf = await fetch(`${API_BASE}/api/v1/profiles/${encodeURIComponent(customProfileId)}/export-yaml`, {
+    headers: refreshedCookieHeader,
+  })
+  const exportYamlText = await exportProf.text()
+  assert(exportProf.status === 200 && exportYamlText.includes('Edge-SW-24P'), `export profile YAML failed: ${exportProf.status}`)
+
+  const cloneProf = await apiReq(
+    `/api/v1/profiles/${encodeURIComponent(customProfileId)}/clone`,
+    { method: 'POST', body: JSON.stringify({ new_id: `${customProfileId}-clone`, model: 'Edge-SW-24P-Clone' }) },
+    token,
+  )
+  assert(cloneProf.status === 201 && cloneProf.json?.id === `${customProfileId}-clone`, `clone profile failed: ${cloneProf.status} ${cloneProf.text}`)
+
+  const netboxYaml = [
+    'manufacturer: E2E-NetBox',
+    'model: NB-Tower-UPS-3K',
+    'slug: e2e-nb-tower-ups-3k',
+    'u_height: 0',
+    'weight: 32.5',
+    'weight_unit: kg',
+    'interfaces:',
+    '  - name: mgmt0',
+    '    type: 1000base-t',
+    'power-ports:',
+    '  - name: AC-IN',
+  ].join('\n')
+  const nbImport = await apiReq(
+    '/api/v1/catalog/import-netbox',
+    { method: 'POST', body: JSON.stringify({ yaml: netboxYaml, category: 'ups', form_factor: 'tower', overwrite: true }) },
+    token,
+  )
+  assert(
+    nbImport.status === 201 && nbImport.json?.profile?.form_factor === 'tower' && nbImport.json?.profile?.u_size === 0,
+    `netbox import failed: ${nbImport.status} ${nbImport.text}`,
+  )
+  const nbId = nbImport.json.profile.id
+
+  const profDevices = await apiReq(`/api/v1/profiles/${encodeURIComponent(customProfileId)}/devices`, {}, token)
+  assert(profDevices.status === 200 && Array.isArray(profDevices.json?.devices), `profile devices drilldown failed: ${profDevices.status}`)
+
+  for (const pid of [customProfileId, `${customProfileId}-clone`, nbId]) {
+    const del = await apiReq(`/api/v1/profiles/${encodeURIComponent(pid)}`, { method: 'DELETE' }, token)
+    assert(del.status === 200, `cleanup delete profile ${pid} failed: ${del.status} ${del.text}`)
+  }
+  console.log('  [PASS] Device Model Hub lifecycle verified (CRUD, YAML export, clone, NetBox import, drilldown, delete)')
+
   return { shareToken }
 }
 
