@@ -1,0 +1,27 @@
+slug: synology-ds1821-tower-nas
+category: storage
+vendor: "Synology"
+model: "DiskStation DS1821+ (8盘桌面/塔式 NAS)"
+u_size: 0
+form_factor: tower
+is_full_depth: false
+rated_power_w: 120
+weight_kg: 6.0
+airflow: front_to_rear
+power_inputs: 1
+specs:
+  drive_bays: "8x 3.5\" SATA + 2x M.2 NVMe"
+  placement: "桌面/机柜托盘/落地立放"
+front_image_url: ""
+rear_image_url: ""
+port_layout:
+  - group: "1GbE RJ45"
+    prefix: "LAN"
+    start: 1
+    count: 4
+    rows: 1
+    port_category: ethernet
+    speed_mbps: 1000
+collect_template:
+  primary_protocol: "snmp"
+  poll_interval_sec: 30

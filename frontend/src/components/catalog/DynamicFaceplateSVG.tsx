@@ -1,11 +1,12 @@
 import { useState } from 'react'
-import type { PortGroupSpec } from '../../api/types'
+import type { DeviceFormFactor, PortGroupSpec } from '../../api/types'
 
 export interface DynamicFaceplateProps {
   category?: string
   vendor?: string
   model?: string
   uSize?: number
+  formFactor?: DeviceFormFactor
   portLayout?: PortGroupSpec[]
   frontImageUrl?: string
   powerInputs?: number
@@ -67,6 +68,7 @@ export function DynamicFaceplateSVG({
   vendor = '',
   model = '',
   uSize = 1,
+  formFactor,
   portLayout = [],
   frontImageUrl,
   powerInputs = 1,
@@ -88,32 +90,202 @@ export function DynamicFaceplateSVG({
     )
   }
 
+  const accent = vendorAccent(vendor, category)
+  const cat = (category || 'switch').toLowerCase()
+  const groups = (portLayout || []).filter((g) => g.count > 0)
+  const effFF: DeviceFormFactor = formFactor || (uSize > 0 ? 'rack' : cat === 'ap' || cat === 'camera' ? 'wall_ceiling' : 'tower')
+
+  // Non-rack dedicated form-factor visualizers (tower / floor_cabinet / wall_ceiling / desktop)
+  if (effFF === 'tower') {
+    const W = 560
+    const H = compact ? 76 : 112
+    const cx = W / 2
+    const towerW = 112
+    const towerX = cx - towerW / 2
+    const isUps = cat === 'ups' || cat === 'ups_battery'
+    return (
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        className={`w-full h-auto block select-none ${className}`}
+        role="img"
+        aria-label={`${vendor} ${model} 塔式外观`}
+      >
+        <rect x={8} y={4} width={W - 16} height={H - 8} rx={4} fill="#090e1a" stroke="#1e293b" strokeWidth={1} />
+        {/* Floor line */}
+        <line x1={28} y1={H - 12} x2={W - 28} y2={H - 12} stroke="#334155" strokeWidth={1} strokeDasharray="4 4" />
+        {/* Tower chassis body */}
+        <rect x={towerX} y={10} width={towerW} height={H - 25} rx={4} fill="#111827" stroke="#475569" strokeWidth={1.3} />
+        <rect x={towerX + 2} y={11} width={towerW - 4} height={3} rx={1} fill={accent} opacity={0.9} />
+        {/* Feet */}
+        <rect x={towerX + 10} y={H - 16} width={18} height={5} rx={1} fill="#334155" />
+        <rect x={towerX + towerW - 28} y={H - 16} width={18} height={5} rx={1} fill="#334155" />
+        {/* Internal tower detail: UPS LCD or Server vertical bays */}
+        {isUps ? (
+          <>
+            <rect x={towerX + 20} y={22} width={towerW - 40} height={22} rx={2} fill="#042f2e" stroke="#10b981" strokeWidth={1} />
+            <text x={cx} y={36} textAnchor="middle" fontSize={8} fill="#34d399" fontFamily="monospace" fontWeight={700}>
+              TOWER UPS
+            </text>
+            {Array.from({ length: 6 }).map((_, i) => (
+              <line key={i} x1={towerX + 16} y1={54 + i * 6} x2={towerX + towerW - 16} y2={54 + i * 6} stroke="#1e293b" strokeWidth={2} />
+            ))}
+          </>
+        ) : (
+          <>
+            <circle cx={towerX + 18} cy={23} r={3} fill="#22c55e" />
+            <circle cx={towerX + 29} cy={23} r={2} fill="#38bdf8" />
+            <text x={towerX + towerW - 12} y={26} textAnchor="end" fontSize={7} fill="#94a3b8" fontFamily="monospace">
+              {powerInputs >= 2 ? '2xPSU' : '1xPSU'}
+            </text>
+            {Array.from({ length: 4 }).map((_, i) => (
+              <g key={i}>
+                <rect x={towerX + 14} y={34 + i * 13} width={towerW - 28} height={9} rx={1.5} fill="#070c16" stroke="#334155" strokeWidth={0.9} />
+                <circle cx={towerX + towerW - 20} cy={38.5 + i * 13} r={1.6} fill="#22c55e" />
+              </g>
+            ))}
+          </>
+        )}
+        {/* Side annotations */}
+        <text x={28} y={34} fontSize={9.5} fill="#f59e0b" fontFamily="monospace" fontWeight={700}>
+          TOWER · 塔式立放
+        </text>
+        <text x={28} y={50} fontSize={8.5} fill="#cbd5e1" fontFamily="monospace">
+          {(vendor || '').slice(0, 18)}
+        </text>
+        <text x={28} y={64} fontSize={8} fill="#94a3b8" fontFamily="monospace">
+          {(model || '').slice(0, 22)}
+        </text>
+        <text x={W - 28} y={34} textAnchor="end" fontSize={8} fill="#64748b" fontFamily="monospace">
+          NON-RACK (0U)
+        </text>
+      </svg>
+    )
+  }
+
+  if (effFF === 'floor_cabinet') {
+    const W = 560
+    const H = compact ? 76 : 114
+    const cx = W / 2
+    const cabW = 148
+    const cabX = cx - cabW / 2
+    const isBat = cat === 'ups_battery'
+    return (
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        className={`w-full h-auto block select-none ${className}`}
+        role="img"
+        aria-label={`${vendor} ${model} 落地柜外观`}
+      >
+        <rect x={8} y={4} width={W - 16} height={H - 8} rx={4} fill="#081014" stroke="#1e3a34" strokeWidth={1} />
+        <line x1={28} y1={H - 12} x2={W - 28} y2={H - 12} stroke="#334155" strokeWidth={1.2} />
+        {/* Cabinet body */}
+        <rect x={cabX} y={10} width={cabW} height={H - 25} rx={3} fill="#0f172a" stroke="#10b981" strokeWidth={1.2} />
+        <rect x={cabX + 2} y={11} width={cabW - 4} height={3} fill={accent} opacity={0.9} />
+        {/* Heavy casters / plinth */}
+        <rect x={cabX + 10} y={H - 16} width={24} height={5} rx={1} fill="#475569" />
+        <rect x={cabX + cabW - 34} y={H - 16} width={24} height={5} rx={1} fill="#475569" />
+        {isBat ? (
+          <>
+            {/* Multi-tier battery pack banks */}
+            {Array.from({ length: 4 }).map((_, r) => (
+              <g key={r}>
+                <rect x={cabX + 12} y={20 + r * 17} width={cabW - 24} height={13} rx={1.5} fill="#052e2b" stroke="#10b981" strokeWidth={0.85} />
+                {Array.from({ length: 4 }).map((__, c) => (
+                  <rect key={c} x={cabX + 16 + c * 29} y={23 + r * 17} width={22} height={7} rx={1} fill="#10b981" opacity={0.35} />
+                ))}
+              </g>
+            ))}
+          </>
+        ) : (
+          <>
+            <rect x={cabX + 22} y={20} width={cabW - 44} height={24} rx={2} fill="#042f2e" stroke="#10b981" strokeWidth={1} />
+            <text x={cx} y={35} textAnchor="middle" fontSize={8.5} fill="#34d399" fontFamily="monospace" fontWeight={700}>
+              FLOOR UPS · 3-PHASE
+            </text>
+            {Array.from({ length: 5 }).map((_, i) => (
+              <rect key={i} x={cabX + 16} y={50 + i * 7} width={cabW - 32} height={4} rx={1} fill="#1e293b" />
+            ))}
+          </>
+        )}
+        <text x={28} y={34} fontSize={9.5} fill="#10b981" fontFamily="monospace" fontWeight={700}>
+          {isBat ? 'BATTERY CABINET' : 'FLOOR CABINET'}
+        </text>
+        <text x={28} y={50} fontSize={8.5} fill="#cbd5e1" fontFamily="monospace">
+          独立落地柜 · 承重监控
+        </text>
+        <text x={28} y={64} fontSize={8} fill="#94a3b8" fontFamily="monospace">
+          {(vendor || '').slice(0, 12)} {(model || '').slice(0, 14)}
+        </text>
+        <text x={W - 28} y={34} textAnchor="end" fontSize={8} fill="#64748b" fontFamily="monospace">
+          FLOOR STANDING (0U)
+        </text>
+      </svg>
+    )
+  }
+
+  if (effFF === 'wall_ceiling') {
+    const W = 560
+    const H = compact ? 64 : 92
+    const cx = W / 2
+    const cy = H / 2
+    return (
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        className={`w-full h-auto block select-none ${className}`}
+        role="img"
+        aria-label={`${vendor} ${model} 吸顶壁挂外观`}
+      >
+        <rect x={8} y={4} width={W - 16} height={H - 8} rx={4} fill="#09101d" stroke="#1e293b" strokeWidth={1} />
+        <circle cx={cx} cy={cy} r={H * 0.36} fill="#111827" stroke="#38bdf8" strokeWidth={1.2} />
+        <circle cx={cx} cy={cy} r={H * 0.22} fill="none" stroke="#2dd4bf" strokeWidth={1} strokeDasharray="3 3" />
+        <circle cx={cx} cy={cy} r={4} fill="#22c55e" />
+        <text x={28} y={cy - 4} fontSize={9.5} fill="#2dd4bf" fontFamily="monospace" fontWeight={700}>
+          WALL / CEILING
+        </text>
+        <text x={28} y={cy + 12} fontSize={8} fill="#94a3b8" fontFamily="monospace">
+          {(vendor || '').slice(0, 12)} {(model || '').slice(0, 16)}
+        </text>
+        <text x={W - 28} y={cy + 3} textAnchor="end" fontSize={8} fill="#64748b" fontFamily="monospace">
+          吸顶 / 壁挂 (0U)
+        </text>
+      </svg>
+    )
+  }
+
   const uInt = Math.max(1, Math.min(6, Math.round(uSize || 1)))
   const W = 560
   const H = compact ? Math.max(46, uInt * 44) : Math.max(66, Math.min(180, uInt * 54))
-  const accent = vendorAccent(vendor, category)
-  const earW = 18
-  const innerX = earW + 4
-  const innerW = W - (earW + 4) * 2
-  const cat = (category || 'switch').toLowerCase()
-  const groups = (portLayout || []).filter((g) => g.count > 0)
+  const isDesktop = effFF === 'desktop'
+  const earW = isDesktop ? 0 : 18
+  const innerX = isDesktop ? 42 : earW + 4
+  const innerW = isDesktop ? W - 84 : W - (earW + 4) * 2
 
-  const renderEars = () => (
-    <>
-      <rect x={1} y={2} width={earW} height={H - 4} rx={2} fill="#1e293b" stroke="#475569" strokeWidth={1} />
-      <rect x={W - earW - 1} y={2} width={earW} height={H - 4} rx={2} fill="#1e293b" stroke="#475569" strokeWidth={1} />
-      {Array.from({ length: Math.min(uInt * 2, 6) }).map((_, i) => {
-        const count = Math.min(uInt * 2, 6)
-        const cy = ((i + 0.5) / count) * (H - 12) + 6
-        return (
-          <g key={i}>
-            <circle cx={earW / 2 + 1} cy={cy} r={2.6} fill="#090d16" stroke="#64748b" strokeWidth={0.8} />
-            <circle cx={W - earW / 2 - 1} cy={cy} r={2.6} fill="#090d16" stroke="#64748b" strokeWidth={0.8} />
-          </g>
-        )
-      })}
-    </>
-  )
+  const renderEars = () => {
+    if (isDesktop) {
+      return (
+        <>
+          <rect x={innerX + 18} y={H - 5} width={22} height={4} rx={1} fill="#475569" />
+          <rect x={innerX + innerW - 40} y={H - 5} width={22} height={4} rx={1} fill="#475569" />
+        </>
+      )
+    }
+    return (
+      <>
+        <rect x={1} y={2} width={earW} height={H - 4} rx={2} fill="#1e293b" stroke="#475569" strokeWidth={1} />
+        <rect x={W - earW - 1} y={2} width={earW} height={H - 4} rx={2} fill="#1e293b" stroke="#475569" strokeWidth={1} />
+        {Array.from({ length: Math.min(uInt * 2, 6) }).map((_, i) => {
+          const count = Math.min(uInt * 2, 6)
+          const cy = ((i + 0.5) / count) * (H - 12) + 6
+          return (
+            <g key={i}>
+              <circle cx={earW / 2 + 1} cy={cy} r={2.6} fill="#090d16" stroke="#64748b" strokeWidth={0.8} />
+              <circle cx={W - earW / 2 - 1} cy={cy} r={2.6} fill="#090d16" stroke="#64748b" strokeWidth={0.8} />
+            </g>
+          )
+        })}
+      </>
+    )
+  }
 
   const renderBodyFrame = (bg = '#111827', border = '#334155') => (
     <>

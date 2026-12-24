@@ -33,13 +33,17 @@ type RackCapacityItem struct {
 	FrontMaxContiguousU int          `json:"front_max_contiguous_u"`
 	RearMaxContiguousU  int          `json:"rear_max_contiguous_u"`
 	FreeBlocks          []FreeUBlock `json:"free_blocks"`
-	RatedPowerW         int          `json:"rated_power_w"`
-	UsedPowerW          int          `json:"used_power_w"`
-	FreePowerW          int          `json:"free_power_w"`
-	PowerUtilizationPct float64      `json:"power_utilization_pct"`
-	DeviceCount         int          `json:"device_count"`
-	RiskLevel           string       `json:"risk_level"` // healthy | warning | critical
-	RiskReasons         []string     `json:"risk_reasons,omitempty"`
+	RatedPowerW          int          `json:"rated_power_w"`
+	UsedPowerW           int          `json:"used_power_w"`
+	FreePowerW           int          `json:"free_power_w"`
+	PowerUtilizationPct  float64      `json:"power_utilization_pct"`
+	MaxLoadKG            float64      `json:"max_load_kg"`
+	UsedWeightKG         float64      `json:"used_weight_kg"`
+	FreeWeightKG         float64      `json:"free_weight_kg"`
+	WeightUtilizationPct float64      `json:"weight_utilization_pct"`
+	DeviceCount          int          `json:"device_count"`
+	RiskLevel            string       `json:"risk_level"` // healthy | warning | critical
+	RiskReasons          []string     `json:"risk_reasons,omitempty"`
 }
 
 // RoomCapacitySummary aggregates capacity metrics per room.
@@ -56,6 +60,10 @@ type RoomCapacitySummary struct {
 	UsedPowerW          int     `json:"used_power_w"`
 	FreePowerW          int     `json:"free_power_w"`
 	PowerUtilizationPct float64 `json:"power_utilization_pct"`
+	MaxLoadKG           float64 `json:"max_load_kg"`
+	UsedWeightKG        float64 `json:"used_weight_kg"`
+	FloorDeviceCount    int     `json:"floor_device_count"`
+	FloorWeightKG       float64 `json:"floor_weight_kg"`
 	CriticalRacks       int     `json:"critical_racks"`
 	WarningRacks        int     `json:"warning_racks"`
 }
@@ -73,6 +81,10 @@ type CapacitySummaryResponse struct {
 		UsedPowerW          int     `json:"used_power_w"`
 		FreePowerW          int     `json:"free_power_w"`
 		PowerUtilizationPct float64 `json:"power_utilization_pct"`
+		MaxLoadKG           float64 `json:"max_load_kg"`
+		UsedWeightKG        float64 `json:"used_weight_kg"`
+		FloorDeviceCount    int     `json:"floor_device_count"`
+		FloorWeightKG       float64 `json:"floor_weight_kg"`
 		CriticalRacks       int     `json:"critical_racks"`
 		WarningRacks        int     `json:"warning_racks"`
 	} `json:"totals"`
@@ -92,6 +104,7 @@ type RackPlacementRecommendation struct {
 	BlockSizeU           int     `json:"block_size_u"`
 	ProjectedUPct        float64 `json:"projected_u_pct"`
 	ProjectedPowerPct    float64 `json:"projected_power_pct"`
+	ProjectedWeightPct   float64 `json:"projected_weight_pct"`
 	RemainingPowerAfterW int     `json:"remaining_power_after_w"`
 	Score                int     `json:"score"`
 	Reason               string  `json:"reason"`
@@ -100,11 +113,12 @@ type RackPlacementRecommendation struct {
 // CapacityRecommendResponse is returned by GET /api/v1/capacity/recommend.
 type CapacityRecommendResponse struct {
 	Request struct {
-		UHeight   int    `json:"u_height"`
-		PowerW    int    `json:"power_w"`
-		MountFace string `json:"mount_face"`
-		FullDepth bool   `json:"full_depth"`
-		RoomID    string `json:"room_id,omitempty"`
+		UHeight   int     `json:"u_height"`
+		PowerW    int     `json:"power_w"`
+		WeightKG  float64 `json:"weight_kg"`
+		MountFace string  `json:"mount_face"`
+		FullDepth bool    `json:"full_depth"`
+		RoomID    string  `json:"room_id,omitempty"`
 	} `json:"request"`
 	MatchedCount    int                           `json:"matched_count"`
 	Recommendations []RackPlacementRecommendation `json:"recommendations"`
@@ -174,10 +188,15 @@ func computeRackCapacity(rack domain.Rack, roomName string, devs []domain.Device
 	if ratedPower <= 0 {
 		ratedPower = 5000
 	}
+	maxLoadKG := rack.MaxLoadKG
+	if maxLoadKG <= 0 {
+		maxLoadKG = 1000
+	}
 
 	frontOcc := make([]bool, uHeight+1)
 	rearOcc := make([]bool, uHeight+1)
 	usedPower := 0
+	usedWeightKG := 0.0
 	devCount := 0
 
 	for _, d := range devs {
@@ -190,6 +209,11 @@ func computeRackCapacity(rack domain.Rack, roomName string, devs []domain.Device
 		// represents output capacity rather than IT load consumption.
 		if prof.RatedPowerW > 0 && !isPowerSupplyCategory(prof.Category) {
 			usedPower += prof.RatedPowerW
+		}
+		if prof.WeightKG > 0 {
+			usedWeightKG += prof.WeightKG
+		} else if d.WeightKG > 0 {
+			usedWeightKG += d.WeightKG
 		}
 		if d.UPosition == nil || *d.UPosition <= 0 {
 			continue
@@ -238,6 +262,11 @@ func computeRackCapacity(rack domain.Rack, roomName string, devs []domain.Device
 	if freePower < 0 {
 		freePower = 0
 	}
+	usedWeightKG = round1(usedWeightKG)
+	freeWeightKG := round1(maxLoadKG - usedWeightKG)
+	if freeWeightKG < 0 {
+		freeWeightKG = 0
+	}
 
 	fullBlocks, maxFull := extractFreeBlocks(bothOcc, uHeight)
 	_, maxFront := extractFreeBlocks(frontOcc, uHeight)
@@ -245,6 +274,7 @@ func computeRackCapacity(rack domain.Rack, roomName string, devs []domain.Device
 
 	uPct := round1(float64(usedU) * 100 / float64(uHeight))
 	pPct := round1(float64(usedPower) * 100 / float64(ratedPower))
+	wPct := round1(usedWeightKG * 100 / maxLoadKG)
 
 	risk := "healthy"
 	var reasons []string
@@ -264,32 +294,45 @@ func computeRackCapacity(rack domain.Rack, roomName string, devs []domain.Device
 		}
 		reasons = append(reasons, fmt.Sprintf("电力负载 %.1f%%", pPct))
 	}
+	if wPct >= 95 {
+		risk = "critical"
+		reasons = append(reasons, fmt.Sprintf("承重负载 %.1f%% (%.0f/%.0fkg)", wPct, usedWeightKG, maxLoadKG))
+	} else if wPct >= 80 {
+		if risk != "critical" {
+			risk = "warning"
+		}
+		reasons = append(reasons, fmt.Sprintf("承重负载 %.1f%% (%.0f/%.0fkg)", wPct, usedWeightKG, maxLoadKG))
+	}
 	if maxFull == 0 && risk == "healthy" {
 		risk = "warning"
 		reasons = append(reasons, "无全深连续空 U")
 	}
 
 	item := RackCapacityItem{
-		RackID:              rack.ID,
-		RackCode:            rack.Code,
-		RackName:            rack.Name,
-		RoomID:              rack.RoomID,
-		RoomName:            roomName,
-		UHeight:             uHeight,
-		UsedU:               usedU,
-		FreeU:               freeU,
-		UUtilizationPct:     uPct,
-		MaxContiguousFreeU:  maxFull,
-		FrontMaxContiguousU: maxFront,
-		RearMaxContiguousU:  maxRear,
-		FreeBlocks:          fullBlocks,
-		RatedPowerW:         ratedPower,
-		UsedPowerW:          usedPower,
-		FreePowerW:          freePower,
-		PowerUtilizationPct: pPct,
-		DeviceCount:         devCount,
-		RiskLevel:           risk,
-		RiskReasons:         reasons,
+		RackID:               rack.ID,
+		RackCode:             rack.Code,
+		RackName:             rack.Name,
+		RoomID:               rack.RoomID,
+		RoomName:             roomName,
+		UHeight:              uHeight,
+		UsedU:                usedU,
+		FreeU:                freeU,
+		UUtilizationPct:      uPct,
+		MaxContiguousFreeU:   maxFull,
+		FrontMaxContiguousU:  maxFront,
+		RearMaxContiguousU:   maxRear,
+		FreeBlocks:           fullBlocks,
+		RatedPowerW:          ratedPower,
+		UsedPowerW:           usedPower,
+		FreePowerW:           freePower,
+		PowerUtilizationPct:  pPct,
+		MaxLoadKG:            maxLoadKG,
+		UsedWeightKG:         usedWeightKG,
+		FreeWeightKG:         freeWeightKG,
+		WeightUtilizationPct: wPct,
+		DeviceCount:          devCount,
+		RiskLevel:            risk,
+		RiskReasons:          reasons,
 	}
 	return item, rackSlotOccupancy{front: frontOcc, rear: rearOcc, both: bothOcc}
 }
@@ -382,6 +425,8 @@ func (s *Server) handleCapacitySummary(w http.ResponseWriter, r *http.Request) {
 		agg.RatedPowerW += item.RatedPowerW
 		agg.UsedPowerW += item.UsedPowerW
 		agg.FreePowerW += item.FreePowerW
+		agg.MaxLoadKG = round1(agg.MaxLoadKG + item.MaxLoadKG)
+		agg.UsedWeightKG = round1(agg.UsedWeightKG + item.UsedWeightKG)
 		if item.RiskLevel == "critical" {
 			agg.CriticalRacks++
 		} else if item.RiskLevel == "warning" {
@@ -395,10 +440,38 @@ func (s *Server) handleCapacitySummary(w http.ResponseWriter, r *http.Request) {
 		resp.Totals.RatedPowerW += item.RatedPowerW
 		resp.Totals.UsedPowerW += item.UsedPowerW
 		resp.Totals.FreePowerW += item.FreePowerW
+		resp.Totals.MaxLoadKG = round1(resp.Totals.MaxLoadKG + item.MaxLoadKG)
+		resp.Totals.UsedWeightKG = round1(resp.Totals.UsedWeightKG + item.UsedWeightKG)
 		if item.RiskLevel == "critical" {
 			resp.Totals.CriticalRacks++
 		} else if item.RiskLevel == "warning" {
 			resp.Totals.WarningRacks++
+		}
+	}
+
+	// Count floor-standing / tower / room-mounted equipment (outside racks) per room
+	for _, d := range devices {
+		agg, ok := roomAgg[d.RoomID]
+		if !ok {
+			continue
+		}
+		if d.RackID != nil && strings.TrimSpace(*d.RackID) != "" {
+			continue
+		}
+		prof := profMap[d.ProfileID]
+		ff := prof.FormFactor
+		if ff == "" {
+			ff = d.FormFactor
+		}
+		w := prof.WeightKG
+		if w <= 0 {
+			w = d.WeightKG
+		}
+		if ff == "tower" || ff == "floor_cabinet" || (strings.EqualFold(d.MountFace, "room") && w > 0) {
+			agg.FloorDeviceCount++
+			agg.FloorWeightKG = round1(agg.FloorWeightKG + w)
+			resp.Totals.FloorDeviceCount++
+			resp.Totals.FloorWeightKG = round1(resp.Totals.FloorWeightKG + w)
 		}
 	}
 
@@ -454,6 +527,15 @@ func (s *Server) handleCapacityRecommend(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		powerW = n
+	}
+	weightKG := 0.0
+	if raw := strings.TrimSpace(q.Get("weight_kg")); raw != "" {
+		wVal, err := strconv.ParseFloat(raw, 64)
+		if err != nil || wVal < 0 || wVal > 5000 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "weight_kg must be between 0 and 5000"})
+			return
+		}
+		weightKG = round1(wVal)
 	}
 	mountFace := strings.ToLower(strings.TrimSpace(q.Get("mount_face")))
 	if mountFace == "" {
@@ -515,6 +597,9 @@ func (s *Server) handleCapacityRecommend(w http.ResponseWriter, r *http.Request)
 		if item.FreePowerW < powerW {
 			continue
 		}
+		if weightKG > 0 && item.FreeWeightKG < weightKG {
+			continue
+		}
 		var candidateBlocks []FreeUBlock
 		if fullDepth {
 			candidateBlocks = item.FreeBlocks
@@ -531,21 +616,23 @@ func (s *Server) handleCapacityRecommend(w http.ResponseWriter, r *http.Request)
 
 		projPowerPct := round1(float64(item.UsedPowerW+powerW) * 100 / float64(item.RatedPowerW))
 		projUPct := round1(float64(item.UsedU+uHeight) * 100 / float64(item.UHeight))
+		projWeightPct := round1((item.UsedWeightKG + weightKG) * 100 / item.MaxLoadKG)
 		remPower := item.RatedPowerW - (item.UsedPowerW + powerW)
 
 		// Score 0-100: reward low projected power utilization (thermal/power balance),
-		// low projected U utilization, and tight best-fit block match (anti-fragmentation).
-		powerScore := math.Max(0, 100-projPowerPct) * 0.55
-		spaceScore := math.Max(0, 100-projUPct) * 0.30
+		// low projected U utilization, low weight concentration, and tight best-fit block match.
+		powerScore := math.Max(0, 100-projPowerPct) * 0.50
+		spaceScore := math.Max(0, 100-projUPct) * 0.25
+		weightScore := math.Max(0, 100-projWeightPct) * 0.10
 		wasteU := block.SizeU - uHeight
 		fitScore := math.Max(0, 15-float64(wasteU)*0.6)
-		score := int(math.Round(powerScore + spaceScore + fitScore))
+		score := int(math.Round(powerScore + spaceScore + weightScore + fitScore))
 		if score > 100 {
 			score = 100
 		}
 
-		reason := fmt.Sprintf("U%d~U%d 连续空槽（所属空段 %dU），上架后电力负载 %.1f%%、U 位占用 %.1f%%",
-			block.StartU, block.StartU+uHeight-1, block.SizeU, projPowerPct, projUPct)
+		reason := fmt.Sprintf("U%d~U%d 连续空槽（所属空段 %dU），上架后电力 %.1f%%、U位 %.1f%%、承重 %.1f%%",
+			block.StartU, block.StartU+uHeight-1, block.SizeU, projPowerPct, projUPct, projWeightPct)
 
 		recs = append(recs, RackPlacementRecommendation{
 			RackID:               item.RackID,
@@ -558,6 +645,7 @@ func (s *Server) handleCapacityRecommend(w http.ResponseWriter, r *http.Request)
 			BlockSizeU:           block.SizeU,
 			ProjectedUPct:        projUPct,
 			ProjectedPowerPct:    projPowerPct,
+			ProjectedWeightPct:   projWeightPct,
 			RemainingPowerAfterW: remPower,
 			Score:                score,
 			Reason:               reason,
@@ -584,6 +672,7 @@ func (s *Server) handleCapacityRecommend(w http.ResponseWriter, r *http.Request)
 	}
 	resp.Request.UHeight = uHeight
 	resp.Request.PowerW = powerW
+	resp.Request.WeightKG = weightKG
 	resp.Request.MountFace = mountFace
 	resp.Request.FullDepth = fullDepth
 	resp.Request.RoomID = roomFilter

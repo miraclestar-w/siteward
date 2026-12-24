@@ -1,0 +1,34 @@
+slug: aten-cl1008m-kvm
+category: kvm
+vendor: "ATEN"
+model: "CL1008M 1U 17寸 8口折叠 LCD KVM"
+u_size: 1
+form_factor: rack
+is_full_depth: true
+rated_power_w: 25
+weight_kg: 13.6
+airflow: passive
+power_inputs: 1
+specs:
+  display: "17\" LCD"
+  kvm_ports: 8
+  resolution: "1280x1024"
+front_image_url: ""
+rear_image_url: ""
+port_layout:
+  - group: "KVM Ports 1-8"
+    prefix: "KVM-"
+    start: 1
+    count: 8
+    rows: 1
+    port_category: console
+    speed_mbps: 0
+  - group: "Local Console"
+    prefix: "Console"
+    start: 0
+    count: 1
+    rows: 1
+    port_category: mgmt
+    speed_mbps: 0
+collect_template:
+  primary_protocol: "none"

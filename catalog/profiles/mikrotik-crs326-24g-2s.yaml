@@ -1,0 +1,35 @@
+slug: mikrotik-crs326-24g-2s
+category: switch
+vendor: "MikroTik"
+model: "CRS326-24G-2S+RM (24口千兆 + 2万兆轻量交换机)"
+u_size: 1
+form_factor: rack
+is_full_depth: false
+rated_power_w: 24
+weight_kg: 1.8
+airflow: passive
+power_inputs: 1
+specs:
+  cooling: "无风扇静音"
+  os: "RouterOS / SwOS"
+front_image_url: ""
+rear_image_url: ""
+port_layout:
+  - group: "GE 1-24"
+    prefix: "ether"
+    start: 1
+    count: 24
+    rows: 2
+    port_category: ethernet
+    speed_mbps: 1000
+  - group: "10G SFP+ 1-2"
+    prefix: "sfp-sfpplus"
+    start: 1
+    count: 2
+    rows: 1
+    port_category: sfp_plus
+    speed_mbps: 10000
+collect_template:
+  primary_protocol: "snmp"
+  fallback_profile: "generic-rfc-switch"
+  poll_interval_sec: 15

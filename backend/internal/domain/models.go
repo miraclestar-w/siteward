@@ -45,6 +45,7 @@ type Rack struct {
 	WidthMM     int      `json:"width_mm"`
 	DepthMM     int      `json:"depth_mm"`
 	RatedPowerW int      `json:"rated_power_w"`
+	MaxLoadKG   float64  `json:"max_load_kg"`
 	PosX        float64  `json:"pos_x"`
 	PosY        float64  `json:"pos_y"`
 	PosZ        float64  `json:"pos_z"`
@@ -52,6 +53,7 @@ type Rack struct {
 	Attrs       JSONMap  `json:"attrs"`
 	UsedU       int      `json:"used_u,omitempty"`
 	EstPowerW   int      `json:"est_power_w,omitempty"`
+	EstWeightKG float64  `json:"est_weight_kg,omitempty"`
 	DeviceCount int      `json:"device_count,omitempty"`
 	Devices     []Device `json:"devices,omitempty"`
 }
@@ -73,6 +75,7 @@ type DeviceProfile struct {
 	Vendor          string          `yaml:"vendor" json:"vendor"`
 	Model           string          `yaml:"model" json:"model"`
 	USize           float64         `yaml:"u_size" json:"u_size"`
+	FormFactor      string          `yaml:"form_factor,omitempty" json:"form_factor"`
 	IsFullDepth     bool            `yaml:"is_full_depth" json:"is_full_depth"`
 	RatedPowerW     int             `yaml:"rated_power_w" json:"rated_power_w"`
 	WeightKG        float64         `yaml:"weight_kg,omitempty" json:"weight_kg"`
@@ -108,10 +111,12 @@ type Device struct {
 	Vendor        string          `json:"vendor,omitempty"`
 	Model         string          `json:"model,omitempty"`
 	USize         float64         `json:"u_size,omitempty"`
+	FormFactor    string          `json:"form_factor,omitempty"`
 	IsFullDepth   bool            `json:"is_full_depth,omitempty"`
 	RatedPowerW   int             `json:"rated_power_w,omitempty"`
 	WeightKG      float64         `json:"weight_kg,omitempty"`
 	PowerInputs   int             `json:"power_inputs,omitempty"`
+	EOSDate       *string         `json:"eos_date,omitempty"`
 	EOLDate       *string         `json:"eol_date,omitempty"`
 	FrontImageURL string          `json:"front_image_url,omitempty"`
 	PortLayout    []PortGroupSpec `json:"port_layout,omitempty"`
@@ -286,6 +291,7 @@ type RackPatch struct {
 	WidthMM     *int     `json:"width_mm"`
 	DepthMM     *int     `json:"depth_mm"`
 	RatedPowerW *int     `json:"rated_power_w"`
+	MaxLoadKG   *float64 `json:"max_load_kg"`
 	PosX        *float64 `json:"pos_x"`
 	PosY        *float64 `json:"pos_y"`
 	PosZ        *float64 `json:"pos_z"`

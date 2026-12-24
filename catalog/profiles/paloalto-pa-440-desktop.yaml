@@ -1,0 +1,36 @@
+slug: paloalto-pa-440-desktop
+category: firewall
+vendor: "Palo Alto"
+model: "PA-440 (分支机构桌面 NGFW 防火墙)"
+u_size: 0
+form_factor: desktop
+is_full_depth: false
+rated_power_w: 32
+weight_kg: 2.3
+airflow: passive
+power_inputs: 2
+specs:
+  firewall_gbps: 2.4
+  psu: "双直流适配器冗余"
+  cooling: "无风扇静音"
+front_image_url: ""
+rear_image_url: ""
+port_layout:
+  - group: "GE RJ45 1/1-1/8"
+    prefix: "ethernet1/"
+    start: 1
+    count: 8
+    rows: 1
+    port_category: ethernet
+    speed_mbps: 1000
+  - group: "MGT"
+    prefix: "mgmt"
+    start: 0
+    count: 1
+    rows: 1
+    port_category: mgmt
+    speed_mbps: 1000
+collect_template:
+  primary_protocol: "snmp"
+  fallback_profile: "generic-rfc-switch"
+  poll_interval_sec: 15

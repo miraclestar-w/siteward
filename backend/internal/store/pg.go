@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"dcim/internal/domain"
+	"dcim/internal/profile"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -102,6 +103,7 @@ var DefaultMigrationFiles = []string{
 	"016_api_tokens.sql",
 	"017_user_token_revocation.sql",
 	"018_device_profile_lifecycle.sql",
+	"019_profile_form_factor_and_rack_weight.sql",
 }
 
 // RunMigrations acquires a dedicated single connection for pg_advisory_lock so session locks
@@ -159,19 +161,24 @@ func (s *PGStore) SyncProfiles(ctx context.Context, profiles []domain.DeviceProf
 		if airflow == "" {
 			airflow = "front_to_rear"
 		}
+		formFactor := p.FormFactor
+		if formFactor == "" {
+			formFactor = profile.DefaultFormFactor(p.Category, p.USize)
+		}
 		_, err := s.Pool.Exec(ctx, `
 			INSERT INTO device_profiles (
-				slug, category, vendor, model, u_size, is_full_depth, rated_power_w,
+				slug, category, vendor, model, u_size, form_factor, is_full_depth, rated_power_w,
 				weight_kg, airflow, power_inputs, eos_date, eol_date,
 				specs, front_image_url, rear_image_url, port_layout, collect_template, custom_schema,
 				source, is_customized, updated_at
 			)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'builtin',FALSE,now())
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,'builtin',FALSE,now())
 			ON CONFLICT (slug) DO UPDATE SET
 				category = EXCLUDED.category,
 				vendor = EXCLUDED.vendor,
 				model = EXCLUDED.model,
 				u_size = EXCLUDED.u_size,
+				form_factor = EXCLUDED.form_factor,
 				is_full_depth = EXCLUDED.is_full_depth,
 				rated_power_w = EXCLUDED.rated_power_w,
 				weight_kg = EXCLUDED.weight_kg,
@@ -187,7 +194,7 @@ func (s *PGStore) SyncProfiles(ctx context.Context, profiles []domain.DeviceProf
 				custom_schema = EXCLUDED.custom_schema,
 				updated_at = now()
 			WHERE device_profiles.source = 'builtin' AND device_profiles.is_customized = FALSE
-		`, p.Slug, p.Category, p.Vendor, p.Model, p.USize, p.IsFullDepth, p.RatedPowerW,
+		`, p.Slug, p.Category, p.Vendor, p.Model, p.USize, formFactor, p.IsFullDepth, p.RatedPowerW,
 			p.WeightKG, airflow, p.PowerInputs, nullableDateArg(p.EOSDate), nullableDateArg(p.EOLDate),
 			specsJSON, p.FrontImageURL, p.RearImageURL, portsJSON, tplJSON, schemaJSON)
 		if err != nil {
@@ -259,7 +266,7 @@ func (s *PGStore) ListLocationsTree(ctx context.Context) ([]*domain.Location, []
 func (s *PGStore) ListRacks(ctx context.Context, roomID string) ([]domain.Rack, error) {
 	query := `
 		SELECT r.id, r.room_id, r.code, r.name, r.u_height, r.width_mm, r.depth_mm, r.rated_power_w,
-		       r.pos_x, r.pos_y, r.pos_z, r.rotation_deg, r.attrs
+		       COALESCE(r.max_load_kg, 1000)::float8, r.pos_x, r.pos_y, r.pos_z, r.rotation_deg, r.attrs
 		FROM racks r`
 	args := []any{}
 	if roomID != "" {
@@ -280,7 +287,7 @@ func (s *PGStore) ListRacks(ctx context.Context, roomID string) ([]domain.Rack, 
 		var r domain.Rack
 		var attrsRaw []byte
 		if err := rows.Scan(&r.ID, &r.RoomID, &r.Code, &r.Name, &r.UHeight, &r.WidthMM, &r.DepthMM,
-			&r.RatedPowerW, &r.PosX, &r.PosY, &r.PosZ, &r.RotationDeg, &attrsRaw); err != nil {
+			&r.RatedPowerW, &r.MaxLoadKG, &r.PosX, &r.PosY, &r.PosZ, &r.RotationDeg, &attrsRaw); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal(attrsRaw, &r.Attrs)
@@ -304,6 +311,7 @@ func (s *PGStore) ListRacks(ctx context.Context, roomID string) ([]domain.Rack, 
 			racks[idx].DeviceCount++
 			racks[idx].UsedU += int(d.USize)
 			racks[idx].EstPowerW += int(float64(d.RatedPowerW) * 0.45)
+			racks[idx].EstWeightKG += d.WeightKG
 		}
 	}
 	return racks, nil
@@ -322,9 +330,9 @@ func (s *PGStore) ListDevicesRawForPoller(ctx context.Context) ([]domain.Device,
 func (s *PGStore) listDevices(ctx context.Context, roomID, rackID string, maskSecrets bool) ([]domain.Device, error) {
 	query := `
 		SELECT d.id, d.room_id, d.rack_id, d.u_position, d.mount_face, d.room_pos_x, d.room_pos_y,
-		       d.profile_id, p.slug, p.category, p.vendor, p.model, p.u_size, p.is_full_depth,
+		       d.profile_id, p.slug, p.category, p.vendor, p.model, p.u_size, COALESCE(p.form_factor, 'rack'), p.is_full_depth,
 		       p.rated_power_w, COALESCE(p.weight_kg, 0)::float8, COALESCE(p.power_inputs, 1),
-		       p.eol_date, COALESCE(p.front_image_url, ''), p.port_layout,
+		       p.eos_date, p.eol_date, COALESCE(p.front_image_url, ''), p.port_layout,
 		       d.collector_id, d.name, d.asset_tag, d.serial_number, d.mgmt_ip, d.protocol_cfg, d.status, d.version, d.attrs, d.updated_at
 		FROM devices d
 		JOIN device_profiles p ON p.id = d.profile_id
@@ -340,12 +348,16 @@ func (s *PGStore) listDevices(ctx context.Context, roomID, rackID string, maskSe
 	for rows.Next() {
 		var d domain.Device
 		var protoRaw, attrsRaw, portsRaw []byte
-		var eolDate *time.Time
+		var eosDate, eolDate *time.Time
 		if err := rows.Scan(&d.ID, &d.RoomID, &d.RackID, &d.UPosition, &d.MountFace, &d.RoomPosX, &d.RoomPosY,
-			&d.ProfileID, &d.ProfileSlug, &d.Category, &d.Vendor, &d.Model, &d.USize, &d.IsFullDepth,
-			&d.RatedPowerW, &d.WeightKG, &d.PowerInputs, &eolDate, &d.FrontImageURL, &portsRaw,
+			&d.ProfileID, &d.ProfileSlug, &d.Category, &d.Vendor, &d.Model, &d.USize, &d.FormFactor, &d.IsFullDepth,
+			&d.RatedPowerW, &d.WeightKG, &d.PowerInputs, &eosDate, &eolDate, &d.FrontImageURL, &portsRaw,
 			&d.CollectorID, &d.Name, &d.AssetTag, &d.SerialNumber, &d.MgmtIP, &protoRaw, &d.Status, &d.Version, &attrsRaw, &d.UpdatedAt); err != nil {
 			return nil, err
+		}
+		if eosDate != nil {
+			ss := eosDate.Format("2006-01-02")
+			d.EOSDate = &ss
 		}
 		if eolDate != nil {
 			es := eolDate.Format("2006-01-02")
@@ -371,7 +383,7 @@ func (s *PGStore) GetDeviceDetail(ctx context.Context, deviceID string) (*domain
 	err := s.Pool.QueryRow(ctx, `
 		SELECT d.id, d.room_id, d.rack_id, d.u_position, d.mount_face, d.room_pos_x, d.room_pos_y,
 		       d.profile_id, d.collector_id, d.name, d.asset_tag, d.serial_number, d.mgmt_ip, d.protocol_cfg, d.status, d.version, d.attrs, d.updated_at,
-		       p.id, p.slug, p.category, p.vendor, p.model, p.u_size, p.is_full_depth, p.rated_power_w,
+		       p.id, p.slug, p.category, p.vendor, p.model, p.u_size, COALESCE(p.form_factor, 'rack'), p.is_full_depth, p.rated_power_w,
 		       COALESCE(p.weight_kg, 0)::float8, COALESCE(p.airflow, 'front_to_rear'), COALESCE(p.power_inputs, 1),
 		       p.eos_date, p.eol_date,
 		       p.specs, COALESCE(p.front_image_url, ''), COALESCE(p.rear_image_url, ''),
@@ -382,7 +394,7 @@ func (s *PGStore) GetDeviceDetail(ctx context.Context, deviceID string) (*domain
 		WHERE d.id = $1`, deviceID).Scan(
 		&d.ID, &d.RoomID, &d.RackID, &d.UPosition, &d.MountFace, &d.RoomPosX, &d.RoomPosY,
 		&d.ProfileID, &d.CollectorID, &d.Name, &d.AssetTag, &d.SerialNumber, &d.MgmtIP, &protoRaw, &d.Status, &d.Version, &attrsRaw, &d.UpdatedAt,
-		&p.ID, &p.Slug, &p.Category, &p.Vendor, &p.Model, &p.USize, &p.IsFullDepth, &p.RatedPowerW,
+		&p.ID, &p.Slug, &p.Category, &p.Vendor, &p.Model, &p.USize, &p.FormFactor, &p.IsFullDepth, &p.RatedPowerW,
 		&p.WeightKG, &p.Airflow, &p.PowerInputs, &eosDate, &eolDate,
 		&specsRaw, &p.FrontImageURL, &p.RearImageURL, &portsRaw, &tplRaw, &schemaRaw,
 		&p.Source, &p.IsCustomized, &p.IsArchived, &profUpdatedAt,
@@ -412,10 +424,12 @@ func (s *PGStore) GetDeviceDetail(ctx context.Context, deviceID string) (*domain
 	d.Vendor = p.Vendor
 	d.Model = p.Model
 	d.USize = p.USize
+	d.FormFactor = p.FormFactor
 	d.IsFullDepth = p.IsFullDepth
 	d.RatedPowerW = p.RatedPowerW
 	d.WeightKG = p.WeightKG
 	d.PowerInputs = p.PowerInputs
+	d.EOSDate = p.EOSDate
 	d.EOLDate = p.EOLDate
 	d.FrontImageURL = p.FrontImageURL
 	d.PortLayout = p.PortLayout

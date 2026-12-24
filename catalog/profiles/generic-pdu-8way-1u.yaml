@@ -1,0 +1,20 @@
+slug: generic-pdu-8way-1u
+category: pdu
+vendor: "Generic"
+model: "1U 16A 8位国标防雷机架 PDU"
+u_size: 1
+form_factor: rack
+is_full_depth: false
+rated_power_w: 3500
+weight_kg: 2.5
+airflow: passive
+power_inputs: 1
+specs:
+  max_current_a: 16
+  outlets: "8x 国标五孔 (10A)"
+  surge_protection: "内置防雷模块"
+front_image_url: ""
+rear_image_url: ""
+port_layout: []
+collect_template:
+  primary_protocol: "none"

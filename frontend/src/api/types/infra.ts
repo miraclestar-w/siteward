@@ -28,6 +28,8 @@ export interface PortGroupSpec {
   speed_mbps: number
 }
 
+export type DeviceFormFactor = 'rack' | 'tower' | 'floor_cabinet' | 'wall_ceiling' | 'desktop'
+
 export interface DeviceProfile {
   id: string
   slug: string
@@ -35,6 +37,7 @@ export interface DeviceProfile {
   vendor: string
   model: string
   u_size: number
+  form_factor?: DeviceFormFactor
   is_full_depth: boolean
   rated_power_w: number
   weight_kg?: number
@@ -54,6 +57,22 @@ export interface DeviceProfile {
   updated_at?: string
   device_count?: number
   incident_count?: number
+}
+
+export interface ProfileDeviceUsage {
+  id: string
+  name: string
+  asset_tag: string
+  serial_number?: string
+  mgmt_ip: string
+  status: string
+  room_id: string
+  room_code: string
+  room_name: string
+  rack_id?: string
+  rack_code?: string
+  u_position?: number
+  mount_face: string
 }
 
 export interface ProfileUConflict {
@@ -118,10 +137,12 @@ export interface Device {
   vendor?: string
   model?: string
   u_size?: number
+  form_factor?: DeviceFormFactor
   is_full_depth?: boolean
   rated_power_w?: number
   weight_kg?: number
   power_inputs?: number
+  eos_date?: string | null
   eol_date?: string | null
   front_image_url?: string
   port_layout?: PortGroupSpec[]
@@ -147,6 +168,7 @@ export interface Rack {
   width_mm: number
   depth_mm: number
   rated_power_w: number
+  max_load_kg?: number
   pos_x: number
   pos_y: number
   pos_z: number
@@ -154,6 +176,7 @@ export interface Rack {
   attrs: JSONMap
   used_u?: number
   est_power_w?: number
+  est_weight_kg?: number
   device_count?: number
   devices?: Device[]
 }

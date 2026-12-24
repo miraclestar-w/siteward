@@ -1,0 +1,42 @@
+slug: dell-poweredge-r650
+category: server
+vendor: "Dell"
+model: "PowerEdge R650 (1U 高密计算服务器)"
+u_size: 1
+form_factor: rack
+is_full_depth: true
+rated_power_w: 800
+weight_kg: 19.6
+airflow: front_to_rear
+power_inputs: 2
+specs:
+  drive_bays: "10x 2.5\" NVMe/SAS"
+  bmc: "iDRAC9 Enterprise"
+front_image_url: ""
+rear_image_url: ""
+port_layout:
+  - group: "1GbE LOM"
+    prefix: "NIC"
+    start: 1
+    count: 2
+    rows: 1
+    port_category: ethernet
+    speed_mbps: 1000
+  - group: "25G SFP28 OCP"
+    prefix: "SFP28-"
+    start: 1
+    count: 2
+    rows: 1
+    port_category: sfp28
+    speed_mbps: 25000
+  - group: "iDRAC9"
+    prefix: "iDRAC"
+    start: 0
+    count: 1
+    rows: 1
+    port_category: mgmt
+    speed_mbps: 1000
+collect_template:
+  primary_protocol: "redfish"
+  fallback_profile: "generic-redfish-server"
+  poll_interval_sec: 30

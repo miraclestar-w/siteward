@@ -44,11 +44,13 @@ export function RackCapacityPlannerModal({
 
   const [uHeight, setUHeight] = useState(2)
   const [powerW, setPowerW] = useState(800)
+  const [weightKg, setWeightKg] = useState(25)
   const [mountFace, setMountFace] = useState<'front' | 'rear'>('front')
   const [fullDepth, setFullDepth] = useState(true)
   const [queryParams, setQueryParams] = useState({
     u_height: 2,
     power_w: 800,
+    weight_kg: 25,
     mount_face: 'front' as 'front' | 'rear',
     full_depth: true,
   })
@@ -79,6 +81,7 @@ export function RackCapacityPlannerModal({
     setQueryParams({
       u_height: Math.max(1, Math.min(48, Number(uHeight) || 1)),
       power_w: Math.max(0, Math.min(50000, Number(powerW) || 0)),
+      weight_kg: Math.max(0, Math.min(5000, Number(weightKg) || 0)),
       mount_face: mountFace,
       full_depth: fullDepth,
     })
@@ -89,10 +92,10 @@ export function RackCapacityPlannerModal({
       title={
         <span className="inline-flex items-center gap-2">
           <Gauge size={15} />
-          机柜空间与电力容量规划
+          机柜空间、电力与承重容量规划
         </span>
       }
-      subtitle="实时计算前后双面连续空 U 槽位、电力余量风险，并为新设备上架提供 Best-Fit 智能推荐"
+      subtitle="实时计算前后双面连续空 U 槽位、电力余量、机柜承重及落地设备荷载，提供 Best-Fit 智能推荐"
       maxWidthClass="max-w-4xl"
       onClose={onClose}
     >
@@ -139,7 +142,7 @@ export function RackCapacityPlannerModal({
             正在计算空间与电力容量...
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
             <div className="dcim-subcard p-3">
               <div className="text-[11px]" style={{ color: 'var(--text-3)' }}>
                 机柜总数 / 机房数
@@ -150,6 +153,11 @@ export function RackCapacityPlannerModal({
                   / {summary.totals.room_count} 机房
                 </span>
               </div>
+              {(summary.totals.floor_device_count ?? 0) > 0 && (
+                <div className="text-[10px] font-mono text-emerald-400">
+                  落地/塔式 {summary.totals.floor_device_count} 台 ({Math.round(summary.totals.floor_weight_kg ?? 0)}kg)
+                </div>
+              )}
             </div>
             <div className="dcim-subcard p-3">
               <div className="text-[11px] inline-flex items-center gap-1" style={{ color: 'var(--text-3)' }}>
@@ -171,6 +179,23 @@ export function RackCapacityPlannerModal({
               </div>
               <div className="text-[10px] font-mono" style={{ color: 'var(--text-3)' }}>
                 {summary.totals.used_power_w}W / {summary.totals.rated_power_w}W
+              </div>
+            </div>
+            <div className="dcim-subcard p-3">
+              <div className="text-[11px]" style={{ color: 'var(--text-3)' }}>
+                机柜承重负载率
+              </div>
+              <div className="text-lg font-mono font-semibold mt-0.5">
+                {(
+                  summary.totals.weight_utilization_pct ??
+                  ((summary.totals.max_load_kg ?? 0) > 0
+                    ? ((summary.totals.used_weight_kg ?? 0) / (summary.totals.max_load_kg ?? 1)) * 100
+                    : 0)
+                ).toFixed(1)}
+                %
+              </div>
+              <div className="text-[10px] font-mono" style={{ color: 'var(--text-3)' }}>
+                {Math.round(summary.totals.used_weight_kg ?? 0)}kg / {Math.round(summary.totals.max_load_kg ?? 0)}kg
               </div>
             </div>
             <div className="dcim-subcard p-3">
@@ -197,7 +222,7 @@ export function RackCapacityPlannerModal({
             </span>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 items-end">
+          <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 items-end">
             <label className="space-y-1">
               <span className="text-[11px]" style={{ color: 'var(--text-3)' }}>
                 设备高度 (U)
@@ -223,6 +248,21 @@ export function RackCapacityPlannerModal({
                 step={100}
                 value={powerW}
                 onChange={(e) => setPowerW(Number(e.target.value))}
+                className="w-full px-2 py-1.5 border text-xs font-mono"
+                style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-[11px]" style={{ color: 'var(--text-3)' }}>
+                设备重量 (kg)
+              </span>
+              <input
+                type="number"
+                min={0}
+                max={5000}
+                step={5}
+                value={weightKg}
+                onChange={(e) => setWeightKg(Number(e.target.value))}
                 className="w-full px-2 py-1.5 border text-xs font-mono"
                 style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}
               />
@@ -288,6 +328,9 @@ export function RackCapacityPlannerModal({
                         </div>
                         <div className="text-[11px]" style={{ color: 'var(--text-3)' }}>
                           {rec.reason}，余电 {rec.remaining_power_after_w}W
+                          {typeof rec.remaining_weight_after_kg === 'number'
+                            ? `，余重 ${Math.round(rec.remaining_weight_after_kg)}kg`
+                            : ''}
                         </div>
                       </div>
                       <button
@@ -320,6 +363,7 @@ export function RackCapacityPlannerModal({
                     <th className="py-2 px-2">U 位占用</th>
                     <th className="py-2 px-2">最大连续空 U</th>
                     <th className="py-2 px-2">电力负载</th>
+                    <th className="py-2 px-2">承重负载</th>
                     <th className="py-2 px-2">状态</th>
                     <th className="py-2 px-2 text-right">操作</th>
                   </tr>
@@ -327,7 +371,7 @@ export function RackCapacityPlannerModal({
                 <tbody>
                   {summary.racks.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="py-5 text-center" style={{ color: 'var(--text-3)' }}>
+                      <td colSpan={7} className="py-5 text-center" style={{ color: 'var(--text-3)' }}>
                         当前范围内暂无机柜数据
                       </td>
                     </tr>
@@ -353,6 +397,10 @@ export function RackCapacityPlannerModal({
                         </td>
                         <td className="py-2 px-2 font-mono">
                           {rk.used_power_w}/{rk.rated_power_w}W ({rk.power_utilization_pct.toFixed(1)}%)
+                        </td>
+                        <td className="py-2 px-2 font-mono">
+                          {Math.round(rk.used_weight_kg ?? 0)}/{Math.round(rk.max_load_kg ?? 1000)}kg (
+                          {(rk.weight_utilization_pct ?? 0).toFixed(1)}%)
                         </td>
                         <td className="py-2 px-2">{riskBadge(rk.risk_level)}</td>
                         <td className="py-2 px-2 text-right">

@@ -1,0 +1,35 @@
+slug: supermicro-sys-620p-trt
+category: server
+vendor: "Supermicro"
+model: "SYS-620P-TRT (2U 12盘服务器)"
+u_size: 2
+form_factor: rack
+is_full_depth: true
+rated_power_w: 1000
+weight_kg: 25.0
+airflow: front_to_rear
+power_inputs: 2
+specs:
+  drive_bays: "12x 3.5\" Hot-Swap"
+  bmc: "IPMI 2.0 / Redfish"
+front_image_url: ""
+rear_image_url: ""
+port_layout:
+  - group: "10GBase-T"
+    prefix: "LAN"
+    start: 1
+    count: 2
+    rows: 1
+    port_category: ethernet
+    speed_mbps: 10000
+  - group: "IPMI Mgmt"
+    prefix: "IPMI"
+    start: 0
+    count: 1
+    rows: 1
+    port_category: mgmt
+    speed_mbps: 1000
+collect_template:
+  primary_protocol: "redfish"
+  fallback_profile: "generic-redfish-server"
+  poll_interval_sec: 30

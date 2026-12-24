@@ -1,0 +1,42 @@
+slug: inspur-nf5280m6
+category: server
+vendor: "Inspur"
+model: "英信 NF5280M6 (2U 机架服务器)"
+u_size: 2
+form_factor: rack
+is_full_depth: true
+rated_power_w: 900
+weight_kg: 26.5
+airflow: front_to_rear
+power_inputs: 2
+specs:
+  cpu: "双路 Xeon Ice Lake"
+  bmc: "Inspur BMC Redfish"
+front_image_url: ""
+rear_image_url: ""
+port_layout:
+  - group: "1GbE Onboard"
+    prefix: "Eth"
+    start: 1
+    count: 4
+    rows: 1
+    port_category: ethernet
+    speed_mbps: 1000
+  - group: "10G SFP+"
+    prefix: "SFP+"
+    start: 1
+    count: 2
+    rows: 1
+    port_category: sfp_plus
+    speed_mbps: 10000
+  - group: "BMC Mgmt"
+    prefix: "BMC"
+    start: 0
+    count: 1
+    rows: 1
+    port_category: mgmt
+    speed_mbps: 1000
+collect_template:
+  primary_protocol: "redfish"
+  fallback_profile: "generic-redfish-server"
+  poll_interval_sec: 30

@@ -1,0 +1,36 @@
+slug: hpe-ml350-gen11-tower
+category: server
+vendor: "HPE"
+model: "ProLiant ML350 Gen11 (塔式服务器)"
+u_size: 0
+form_factor: tower
+is_full_depth: true
+rated_power_w: 800
+weight_kg: 30.0
+airflow: front_to_rear
+power_inputs: 2
+specs:
+  chassis: "立式塔机 (可选机架套件)"
+  bmc: "iLO 6"
+  psu: "双冗余 800W"
+front_image_url: ""
+rear_image_url: ""
+port_layout:
+  - group: "1GbE Embedded"
+    prefix: "NIC"
+    start: 1
+    count: 4
+    rows: 1
+    port_category: ethernet
+    speed_mbps: 1000
+  - group: "iLO 6 Mgmt"
+    prefix: "iLO"
+    start: 0
+    count: 1
+    rows: 1
+    port_category: mgmt
+    speed_mbps: 1000
+collect_template:
+  primary_protocol: "redfish"
+  fallback_profile: "generic-redfish-server"
+  poll_interval_sec: 30

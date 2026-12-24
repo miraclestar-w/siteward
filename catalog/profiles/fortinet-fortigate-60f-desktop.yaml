@@ -1,0 +1,29 @@
+slug: fortinet-fortigate-60f-desktop
+category: firewall
+vendor: "Fortinet"
+model: "FortiGate 60F (桌面分支 SD-WAN 防火墙)"
+u_size: 0
+form_factor: desktop
+is_full_depth: false
+rated_power_w: 19
+weight_kg: 1.0
+airflow: passive
+power_inputs: 1
+specs:
+  firewall_gbps: 10
+  cooling: "无风扇静音"
+  placement: "桌面/机柜托盘"
+front_image_url: ""
+rear_image_url: ""
+port_layout:
+  - group: "GE RJ45 WAN/LAN"
+    prefix: "port"
+    start: 1
+    count: 10
+    rows: 1
+    port_category: ethernet
+    speed_mbps: 1000
+collect_template:
+  primary_protocol: "snmp"
+  fallback_profile: "generic-rfc-switch"
+  poll_interval_sec: 15

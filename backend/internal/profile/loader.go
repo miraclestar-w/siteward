@@ -68,6 +68,9 @@ func LoadDir(dir string) (*Registry, error) {
 		if p.Airflow == "" {
 			p.Airflow = DefaultAirflow(p.Category)
 		}
+		if p.FormFactor == "" {
+			p.FormFactor = DefaultFormFactor(p.Category, p.USize)
+		}
 		if p.PowerInputs == 0 && !IsPassiveCategory(p.Category) {
 			p.PowerInputs = DefaultPowerInputs(p.Category)
 		}
@@ -147,6 +150,12 @@ func (r *Registry) Match(slug, sysObjectID, category string) (domain.DeviceProfi
 		"ap":             "huawei-airengine-ap",
 		"ac":             "huawei-ac6508-ac",
 		"odf":            "generic-odf-48lc",
+		"storage":        "synology-rs1221rp-nas",
+		"patch_panel":    "generic-patch-panel-24-cat6a",
+		"cable_manager":  "generic-cable-manager-1u",
+		"blank_panel":    "generic-blank-panel-1u",
+		"shelf":          "generic-rack-shelf-1u",
+		"kvm":            "aten-cl1008m-kvm",
 	}
 	if fb, ok := fallbackSlugs[category]; ok {
 		if p, exists := r.bySlug[fb]; exists {

@@ -43,6 +43,7 @@ import type {
   PatchPort,
   PeripheralPrinter,
   PowerRedundancyFinding,
+  ProfileDeviceUsage,
   ProfilePortSyncResult,
   ProfileUConflict,
   ProvisioningBundle,
@@ -221,6 +222,10 @@ export interface RackCapacityItem {
   used_power_w: number
   free_power_w: number
   power_utilization_pct: number
+  max_load_kg?: number
+  used_weight_kg?: number
+  free_weight_kg?: number
+  weight_utilization_pct?: number
   device_count: number
   risk_level: 'healthy' | 'warning' | 'critical'
   risk_reasons?: string[]
@@ -239,6 +244,12 @@ export interface RoomCapacitySummary {
   used_power_w: number
   free_power_w: number
   power_utilization_pct: number
+  total_max_load_kg?: number
+  used_weight_kg?: number
+  free_weight_kg?: number
+  weight_utilization_pct?: number
+  floor_device_count?: number
+  floor_weight_kg?: number
   critical_racks: number
   warning_racks: number
 }
@@ -255,6 +266,12 @@ export interface CapacitySummaryResponse {
     used_power_w: number
     free_power_w: number
     power_utilization_pct: number
+    max_load_kg?: number
+    used_weight_kg?: number
+    free_weight_kg?: number
+    weight_utilization_pct?: number
+    floor_device_count?: number
+    floor_weight_kg?: number
     critical_racks: number
     warning_racks: number
   }
@@ -274,6 +291,8 @@ export interface RackPlacementRecommendation {
   projected_u_pct: number
   projected_power_pct: number
   remaining_power_after_w: number
+  projected_weight_pct?: number
+  remaining_weight_after_kg?: number
   score: number
   reason: string
 }
@@ -282,6 +301,7 @@ export interface CapacityRecommendResponse {
   request: {
     u_height: number
     power_w: number
+    weight_kg?: number
     mount_face: 'front' | 'rear'
     full_depth: boolean
     room_id?: string
@@ -379,10 +399,10 @@ export const api = {
       body: JSON.stringify(body),
     }),
 
-  createRack: (body: { room_id: string; code: string; name: string; u_height: number; width_mm?: number; depth_mm?: number; rated_power_w: number; pos_x?: number; pos_y?: number; pos_z?: number; rotation_deg?: number; attrs?: JSONMap }) =>
+  createRack: (body: { room_id: string; code: string; name: string; u_height: number; width_mm?: number; depth_mm?: number; rated_power_w: number; max_load_kg?: number; pos_x?: number; pos_y?: number; pos_z?: number; rotation_deg?: number; attrs?: JSONMap }) =>
     request<Rack>('/api/v1/racks', { method: 'POST', body: JSON.stringify(body) }),
 
-  updateRack: (id: string, body: { code?: string; name?: string; u_height?: number; rated_power_w?: number; pos_x?: number; pos_y?: number; pos_z?: number; rotation_deg?: number; attrs?: JSONMap }) =>
+  updateRack: (id: string, body: { code?: string; name?: string; u_height?: number; rated_power_w?: number; max_load_kg?: number; pos_x?: number; pos_y?: number; pos_z?: number; rotation_deg?: number; attrs?: JSONMap }) =>
     request<{ status: string }>(`/api/v1/racks/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(body),
@@ -462,6 +482,11 @@ export const api = {
   profiles: () => request<{ items: DeviceProfile[] }>('/api/v1/profiles'),
 
   profile: (id: string) => request<DeviceProfile>(`/api/v1/profiles/${encodeURIComponent(id)}`),
+
+  profileDevices: (id: string) =>
+    request<{ profile_id: string; total: number; items: ProfileDeviceUsage[] }>(
+      `/api/v1/profiles/${encodeURIComponent(id)}/devices`,
+    ),
 
   createProfile: (body: Partial<DeviceProfile>) =>
     request<DeviceProfile>('/api/v1/profiles', {
@@ -919,6 +944,7 @@ export const api = {
   capacityRecommend: (params: {
     u_height: number
     power_w: number
+    weight_kg?: number
     mount_face: 'front' | 'rear'
     full_depth: boolean
     room_id?: string
@@ -929,6 +955,7 @@ export const api = {
       mount_face: params.mount_face,
       full_depth: params.full_depth ? 'true' : 'false',
     })
+    if (params.weight_kg && params.weight_kg > 0) sp.set('weight_kg', String(params.weight_kg))
     if (params.room_id) sp.set('room_id', params.room_id)
     return request<CapacityRecommendResponse>(`/api/v1/capacity/recommend?${sp.toString()}`)
   },

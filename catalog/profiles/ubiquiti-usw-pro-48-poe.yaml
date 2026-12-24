@@ -1,0 +1,35 @@
+slug: ubiquiti-usw-pro-48-poe
+category: switch
+vendor: "Ubiquiti"
+model: "UniFi USW-Pro-48-PoE (48口 PoE+ 交换机)"
+u_size: 1
+form_factor: rack
+is_full_depth: false
+rated_power_w: 660
+weight_kg: 6.2
+airflow: front_to_rear
+power_inputs: 1
+specs:
+  poe_budget_w: 600
+  touchscreen: "1.3\" LCM"
+front_image_url: ""
+rear_image_url: ""
+port_layout:
+  - group: "GE PoE 1-48"
+    prefix: "Port"
+    start: 1
+    count: 48
+    rows: 2
+    port_category: ethernet
+    speed_mbps: 1000
+  - group: "10G SFP+ 49-52"
+    prefix: "SFP+"
+    start: 49
+    count: 4
+    rows: 2
+    port_category: sfp_plus
+    speed_mbps: 10000
+collect_template:
+  primary_protocol: "snmp"
+  fallback_profile: "generic-rfc-switch"
+  poll_interval_sec: 15

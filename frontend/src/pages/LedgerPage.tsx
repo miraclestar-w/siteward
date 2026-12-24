@@ -4,6 +4,7 @@ import { api } from '../api/client'
 import { StatusBadge } from '../components/ui/StatusBadge'
 import { DonutBreakdownChart, GroupedBarChart, HorizontalBarChart } from '../components/telemetry/GovernanceCharts'
 import { LedgerCablingTab, LedgerPrintersTab } from '../components/ledger/LedgerAuxTabs'
+import { LedgerDeviceRiskTab } from '../components/ledger/LedgerDeviceRiskTab'
 
 interface Props {
   canWrite: boolean
@@ -13,7 +14,7 @@ interface Props {
 
 export function LedgerPage({ canWrite, onOpenRoom, onOpenDevice }: Props) {
   const qc = useQueryClient()
-  const [tab, setTab] = useState<'circuits' | 'vendors' | 'zones' | 'cabling' | 'printers'>('circuits')
+  const [tab, setTab] = useState<'circuits' | 'vendors' | 'zones' | 'cabling' | 'printers' | 'device_risk'>('circuits')
   const { data: circuitsData } = useQuery({ queryKey: ['gov-circuits'], queryFn: () => api.circuits() })
   const { data: peak95Data } = useQuery({ queryKey: ['gov-peak95'], queryFn: () => api.peak95Reports(), enabled: tab === 'circuits' })
   const { data: vendorsData } = useQuery({ queryKey: ['gov-vendors'], queryFn: api.vendors })
@@ -22,7 +23,7 @@ export function LedgerPage({ canWrite, onOpenRoom, onOpenDevice }: Props) {
   const { data: devicesData } = useQuery({
     queryKey: ['devices-all'],
     queryFn: () => api.devices(),
-    enabled: tab === 'cabling' || tab === 'zones',
+    enabled: tab === 'cabling' || tab === 'zones' || tab === 'device_risk',
   })
 
   // Quick Add Circuit / CSV Import / Vendor / Zone Forms
@@ -121,6 +122,7 @@ export function LedgerPage({ canWrite, onOpenRoom, onOpenDevice }: Props) {
               ['vendors', `供应商与 SLA (${vendorsData?.items.length ?? 0})`],
               ['zones', `UPS 保障工位 (${zonesData?.items.length ?? 0})`],
               ['cabling', '线缆与双路供电'],
+              ['device_risk', '设备风险 (EOL/单电源)'],
               ['printers', '办公打印机'],
             ] as const
           ).map(([k, label]) => (
@@ -179,7 +181,7 @@ export function LedgerPage({ canWrite, onOpenRoom, onOpenDevice }: Props) {
               导出 CSV
             </a>
           )}
-          {canWrite && (
+          {canWrite && tab !== 'device_risk' && (
             <button
               onClick={() => {
                 setShowAdd(!showAdd)
@@ -682,6 +684,15 @@ export function LedgerPage({ canWrite, onOpenRoom, onOpenDevice }: Props) {
           showAdd={showAdd}
           onAdded={() => setShowAdd(false)}
           devices={devicesData?.items ?? []}
+          onOpenDevice={onOpenDevice}
+        />
+      )}
+
+      {tab === 'device_risk' && (
+        <LedgerDeviceRiskTab
+          devices={devicesData?.items ?? []}
+          rooms={locData?.rooms ?? []}
+          onOpenRoom={onOpenRoom}
           onOpenDevice={onOpenDevice}
         />
       )}

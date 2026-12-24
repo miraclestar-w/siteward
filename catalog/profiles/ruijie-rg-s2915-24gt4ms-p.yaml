@@ -1,0 +1,35 @@
+slug: ruijie-rg-s2915-24gt4ms-p
+category: switch
+vendor: "Ruijie"
+model: "RG-S2915-24GT4MS-P (24口 PoE+ 职场交换机)"
+u_size: 1
+form_factor: rack
+is_full_depth: false
+rated_power_w: 400
+weight_kg: 3.9
+airflow: front_to_rear
+power_inputs: 1
+specs:
+  poe_budget_w: 370
+  uplinks: "4x 2.5G/1G SFP"
+front_image_url: ""
+rear_image_url: ""
+port_layout:
+  - group: "GE PoE+ 1-24"
+    prefix: "GigabitEthernet0/"
+    start: 1
+    count: 24
+    rows: 2
+    port_category: ethernet
+    speed_mbps: 1000
+  - group: "SFP Uplinks"
+    prefix: "TFGigabitEthernet0/"
+    start: 25
+    count: 4
+    rows: 1
+    port_category: sfp
+    speed_mbps: 2500
+collect_template:
+  primary_protocol: "snmp"
+  fallback_profile: "generic-rfc-switch"
+  poll_interval_sec: 15

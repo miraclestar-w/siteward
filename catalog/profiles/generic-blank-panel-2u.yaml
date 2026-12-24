@@ -1,0 +1,19 @@
+slug: generic-blank-panel-2u
+category: blank_panel
+vendor: "Generic"
+model: "2U 机柜防尘盲板"
+u_size: 2
+form_factor: rack
+is_full_depth: false
+rated_power_w: 0
+weight_kg: 1.4
+airflow: passive
+power_inputs: 0
+specs:
+  purpose: "防止冷热气流短路"
+  material: "磨砂钢板"
+front_image_url: ""
+rear_image_url: ""
+port_layout: []
+collect_template:
+  primary_protocol: "none"

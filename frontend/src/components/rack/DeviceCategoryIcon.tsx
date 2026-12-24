@@ -143,6 +143,31 @@ export function categoryMeta(category?: string): {
   }
 }
 
+export const FORM_FACTOR_OPTIONS: Array<{
+  value: 'rack' | 'tower' | 'floor_cabinet' | 'desktop' | 'wall_ceiling'
+  label: string
+  short: string
+  color: string
+}> = [
+  { value: 'rack', label: '标准机架式 (Rack)', short: '机架式', color: '#38bdf8' },
+  { value: 'tower', label: '塔式立放 (Tower)', short: '塔式', color: '#f59e0b' },
+  { value: 'floor_cabinet', label: '独立落地柜 (Floor Cabinet)', short: '落地柜', color: '#10b981' },
+  { value: 'desktop', label: '桌面/托盘式 (Desktop)', short: '桌面', color: '#a78bfa' },
+  { value: 'wall_ceiling', label: '吸顶/壁挂式 (Wall/Ceiling)', short: '吸顶/壁挂', color: '#2dd4bf' },
+]
+
+export function formFactorMeta(formFactor?: string, uSize?: number) {
+  const ff = formFactor || (uSize && uSize > 0 ? 'rack' : 'rack')
+  return (
+    FORM_FACTOR_OPTIONS.find((item) => item.value === ff) || {
+      value: 'rack' as const,
+      label: '标准机架式 (Rack)',
+      short: '机架式',
+      color: '#38bdf8',
+    }
+  )
+}
+
 export function DeviceCategoryIcon({ category, size = 14 }: { category?: string; size?: number }) {
   const { color, bg, label, Icon } = categoryMeta(category)
   return (

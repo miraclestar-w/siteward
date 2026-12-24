@@ -26,6 +26,18 @@ var validCategorySet = func() map[string]bool {
 	return m
 }()
 
+var ValidFormFactors = []string{
+	"rack", "tower", "floor_cabinet", "wall_ceiling", "desktop",
+}
+
+var validFormFactorSet = map[string]bool{
+	"rack":          true,
+	"tower":         true,
+	"floor_cabinet": true,
+	"wall_ceiling":  true,
+	"desktop":       true,
+}
+
 var validAirflowSet = map[string]bool{
 	"":              true,
 	"front_to_rear": true,
@@ -44,6 +56,29 @@ func IsValidCategory(cat string) bool {
 func IsPassiveCategory(cat string) bool {
 	switch strings.ToLower(strings.TrimSpace(cat)) {
 	case "patch_panel", "cable_manager", "blank_panel", "shelf", "odf":
+		return true
+	default:
+		return false
+	}
+}
+
+func DefaultFormFactor(cat string, uSize float64) string {
+	if uSize > 0 {
+		return "rack"
+	}
+	switch strings.ToLower(strings.TrimSpace(cat)) {
+	case "ap", "camera", "access_control", "temp_humi", "water_leak", "ac":
+		return "wall_ceiling"
+	case "ups_battery", "ups":
+		return "floor_cabinet"
+	default:
+		return "desktop"
+	}
+}
+
+func IsNonRackFormFactor(ff string) bool {
+	switch strings.ToLower(strings.TrimSpace(ff)) {
+	case "tower", "floor_cabinet", "wall_ceiling", "desktop":
 		return true
 	default:
 		return false
@@ -112,6 +147,7 @@ func ValidateAndNormalize(p *domain.DeviceProfile) error {
 	p.Vendor = strings.TrimSpace(p.Vendor)
 	p.Model = strings.TrimSpace(p.Model)
 	p.Category = strings.ToLower(strings.TrimSpace(p.Category))
+	p.FormFactor = strings.ToLower(strings.TrimSpace(p.FormFactor))
 	p.FrontImageURL = strings.TrimSpace(p.FrontImageURL)
 	p.RearImageURL = strings.TrimSpace(p.RearImageURL)
 	p.Airflow = strings.ToLower(strings.TrimSpace(p.Airflow))
@@ -133,10 +169,16 @@ func ValidateAndNormalize(p *domain.DeviceProfile) error {
 	if p.USize < 0 || p.USize > 48 {
 		return fmt.Errorf("设备 U 高必须在 0 ~ 48 之间")
 	}
+	if p.FormFactor == "" {
+		p.FormFactor = DefaultFormFactor(p.Category, p.USize)
+	}
+	if !validFormFactorSet[p.FormFactor] {
+		return fmt.Errorf("不支持的安装形态: %s", p.FormFactor)
+	}
 	if p.RatedPowerW < 0 || p.RatedPowerW > 200000 {
 		return fmt.Errorf("额定功耗超出合理范围")
 	}
-	if p.WeightKG < 0 || p.WeightKG > 2000 {
+	if p.WeightKG < 0 || p.WeightKG > 5000 {
 		return fmt.Errorf("设备承重 (kg) 超出合理范围")
 	}
 	if p.Airflow == "" {

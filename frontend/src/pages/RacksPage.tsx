@@ -7,7 +7,7 @@ import type { Device, Location, Rack } from '../api/types'
 import { ProfileEditorModal } from '../components/catalog/ProfileEditorModal'
 import { ProfilePicker } from '../components/catalog/ProfilePicker'
 import { ArchitecturalFloorplan } from '../components/rack/ArchitecturalFloorplan'
-import { DeviceCategoryIcon } from '../components/rack/DeviceCategoryIcon'
+import { DeviceCategoryIcon, formFactorMeta } from '../components/rack/DeviceCategoryIcon'
 import { RackElevationView, type RackMetaSnapshot } from '../components/rack/RackElevationView'
 import { StatusBadge } from '../components/ui/StatusBadge'
 
@@ -170,6 +170,7 @@ export function RacksPage({
   const [rkName, setRkName] = useState('')
   const [rkUHeight, setRkUHeight] = useState(42)
   const [rkPowerW, setRkPowerW] = useState(8000)
+  const [rkMaxLoadKg, setRkMaxLoadKg] = useState(1000)
   const [rkPosX, setRkPosX] = useState(0)
   const [rkPosY, setRkPosY] = useState(0)
   const [rkRot, setRkRot] = useState(0)
@@ -269,6 +270,7 @@ export function RacksPage({
         name: rkName || rkCode,
         u_height: rkUHeight,
         rated_power_w: rkPowerW,
+        max_load_kg: rkMaxLoadKg,
         pos_x: rkPosX,
         pos_y: rkPosY,
         pos_z: 0,
@@ -756,6 +758,10 @@ export function RacksPage({
               <input type="number" value={rkPowerW} onChange={(e) => setRkPowerW(Number(e.target.value))} className="w-full dcim-subcard px-2.5 py-2 font-mono" style={{ color: 'var(--text)' }} />
             </label>
             <label className="space-y-1">
+              <span style={{ color: 'var(--text-3)' }}>最大承重(kg)</span>
+              <input type="number" min={50} max={20000} step={50} value={rkMaxLoadKg} onChange={(e) => setRkMaxLoadKg(Number(e.target.value))} className="w-full dcim-subcard px-2.5 py-2 font-mono" style={{ color: 'var(--text)' }} />
+            </label>
+            <label className="space-y-1">
               <span style={{ color: 'var(--text-3)' }}>X / Y / 角度</span>
               <div className="grid grid-cols-3 gap-1">
                 <input type="number" step="0.5" value={rkPosX} onChange={(e) => setRkPosX(Number(e.target.value))} className="dcim-subcard px-1.5 py-2 font-mono" style={{ color: 'var(--text)' }} />
@@ -792,7 +798,15 @@ export function RacksPage({
               <ProfilePicker
                 profiles={profData?.items ?? []}
                 value={dvProfileId}
-                onChange={setDvProfileId}
+                onChange={(nextId) => {
+                  setDvProfileId(nextId)
+                  const picked = (profData?.items ?? []).find((p) => p.id === nextId)
+                  if (picked && ((picked.form_factor && picked.form_factor !== 'rack') || picked.u_size === 0)) {
+                    setDvFace('room')
+                  } else if (picked && dvFace === 'room') {
+                    setDvFace('front')
+                  }
+                }}
                 onQuickCreate={() => setQuickProfileModalOpen(true)}
               />
             </div>
@@ -802,7 +816,7 @@ export function RacksPage({
                 <option value="front">机柜前面板</option>
                 <option value="rear">机柜后面板</option>
                 <option value="side">机柜侧装 (PDU)</option>
-                <option value="room">机房环境探头</option>
+                <option value="room">机房落地 / 非机架 (塔式/电池柜/探头)</option>
               </select>
             </label>
             {dvFace !== 'room' && (
@@ -957,7 +971,7 @@ export function RacksPage({
               <div className="flex items-center gap-2 text-xs font-semibold">
                 <ChevronRight size={13} className={`transition-transform ${sensorsOpen ? 'rotate-90' : ''}`} />
                 <Layers size={13} className="text-emerald-400" />
-                <span>动环、安防与无线 AP ({sensors.length} 路)</span>
+                <span>机房落地/塔式设备、动环与安防 ({sensors.length} 台/路)</span>
               </div>
               <div className="flex items-center gap-2 text-[11px] font-mono">
                 <StatusBadge status={hasLeak ? 'critical' : 'online'} label={hasLeak ? '存在水浸告警' : '环境正常'} pulse={hasLeak} />
@@ -1002,9 +1016,24 @@ export function RacksPage({
                       <div className="flex items-center gap-2.5 min-w-0">
                         <DeviceCategoryIcon category={s.category} size={14} />
                         <div className="min-w-0">
-                          <div className="text-xs font-semibold truncate">{s.name}</div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-semibold truncate">{s.name}</span>
+                            {s.form_factor && s.form_factor !== 'rack' && (
+                              <span
+                                className="px-1 py-0.2 border font-mono text-[9px] shrink-0"
+                                style={{
+                                  borderColor: `${formFactorMeta(s.form_factor, s.u_size).color}66`,
+                                  color: formFactorMeta(s.form_factor, s.u_size).color,
+                                }}
+                              >
+                                {formFactorMeta(s.form_factor, s.u_size).short}
+                              </span>
+                            )}
+                          </div>
                           <div className="text-[11px] font-mono mt-0.5 truncate" style={{ color: 'var(--text-3)' }}>
-                            {s.mgmt_ip} {subMeta ? `· ${subMeta}` : ''}
+                            {s.mgmt_ip || s.model || ''}
+                            {s.weight_kg ? ` · ${s.weight_kg}kg` : ''}
+                            {subMeta ? ` · ${subMeta}` : ''}
                           </div>
                         </div>
                       </div>

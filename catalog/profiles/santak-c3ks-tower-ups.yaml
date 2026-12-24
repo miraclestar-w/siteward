@@ -1,0 +1,37 @@
+slug: santak-c3ks-tower-ups
+category: ups
+vendor: "Santak"
+model: "Castle C3KS 3kVA (塔式长效在线 UPS)"
+u_size: 0
+form_factor: tower
+is_full_depth: false
+rated_power_w: 2700
+weight_kg: 12.6
+airflow: front_to_rear
+power_inputs: 1
+specs:
+  kva: "3kVA"
+  topology: "双变换在线式"
+  battery_bus_v: 96
+  placement: "落地立放/长效外接电池"
+front_image_url: ""
+rear_image_url: ""
+port_layout:
+  - group: "SNMP Card"
+    prefix: "Mgmt"
+    start: 0
+    count: 1
+    rows: 1
+    port_category: mgmt
+    speed_mbps: 100
+  - group: "RS232/EPO"
+    prefix: "Serial"
+    start: 0
+    count: 1
+    rows: 1
+    port_category: console
+    speed_mbps: 0
+collect_template:
+  primary_protocol: "snmp"
+  fallback_profile: "generic-rfc1628-ups"
+  poll_interval_sec: 15

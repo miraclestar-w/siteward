@@ -51,7 +51,7 @@ func scanDeviceProfileRow(row pgx.Row) (domain.DeviceProfile, error) {
 	var updatedAt *time.Time
 	err := row.Scan(
 		&p.ID, &p.Slug, &p.Category, &p.Vendor, &p.Model,
-		&p.USize, &p.IsFullDepth, &p.RatedPowerW,
+		&p.USize, &p.FormFactor, &p.IsFullDepth, &p.RatedPowerW,
 		&p.WeightKG, &p.Airflow, &p.PowerInputs, &eosDate, &eolDate,
 		&specsRaw, &p.FrontImageURL, &p.RearImageURL, &portsRaw, &tplRaw, &schemaRaw,
 		&p.Source, &p.IsCustomized, &p.IsArchived, &updatedAt,
@@ -90,7 +90,7 @@ func scanDeviceProfileRow(row pgx.Row) (domain.DeviceProfile, error) {
 
 const profileSelectSQL = `
 	SELECT p.id, p.slug, p.category, p.vendor, p.model,
-	       p.u_size, p.is_full_depth, p.rated_power_w,
+	       p.u_size, COALESCE(p.form_factor, 'rack'), p.is_full_depth, p.rated_power_w,
 	       COALESCE(p.weight_kg, 0)::float8, COALESCE(p.airflow, 'front_to_rear'),
 	       COALESCE(p.power_inputs, 1), p.eos_date, p.eol_date,
 	       p.specs, COALESCE(p.front_image_url, ''), COALESCE(p.rear_image_url, ''),
@@ -149,14 +149,14 @@ func (s *PGStore) CreateProfile(ctx context.Context, actor string, p *domain.Dev
 
 	err := s.Pool.QueryRow(ctx, `
 		INSERT INTO device_profiles (
-			slug, category, vendor, model, u_size, is_full_depth, rated_power_w,
+			slug, category, vendor, model, u_size, form_factor, is_full_depth, rated_power_w,
 			weight_kg, airflow, power_inputs, eos_date, eol_date,
 			specs, front_image_url, rear_image_url, port_layout, collect_template, custom_schema,
 			source, is_customized, is_archived, updated_at
 		)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,FALSE,FALSE,now())
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,FALSE,FALSE,now())
 		RETURNING id, updated_at`,
-		p.Slug, p.Category, p.Vendor, p.Model, p.USize, p.IsFullDepth, p.RatedPowerW,
+		p.Slug, p.Category, p.Vendor, p.Model, p.USize, p.FormFactor, p.IsFullDepth, p.RatedPowerW,
 		p.WeightKG, p.Airflow, p.PowerInputs, nullableDateArg(p.EOSDate), nullableDateArg(p.EOLDate),
 		specsJSON, p.FrontImageURL, p.RearImageURL, portsJSON, tplJSON, schemaJSON, p.Source,
 	).Scan(&p.ID, &p.UpdatedAt)
@@ -372,23 +372,24 @@ func (s *PGStore) UpdateProfile(ctx context.Context, id, actor string, next *dom
 		    vendor = $4,
 		    model = $5,
 		    u_size = $6,
-		    is_full_depth = $7,
-		    rated_power_w = $8,
-		    weight_kg = $9,
-		    airflow = $10,
-		    power_inputs = $11,
-		    eos_date = $12,
-		    eol_date = $13,
-		    specs = $14,
-		    front_image_url = $15,
-		    rear_image_url = $16,
-		    port_layout = $17,
-		    collect_template = $18,
-		    custom_schema = $19,
-		    is_customized = $20,
+		    form_factor = $7,
+		    is_full_depth = $8,
+		    rated_power_w = $9,
+		    weight_kg = $10,
+		    airflow = $11,
+		    power_inputs = $12,
+		    eos_date = $13,
+		    eol_date = $14,
+		    specs = $15,
+		    front_image_url = $16,
+		    rear_image_url = $17,
+		    port_layout = $18,
+		    collect_template = $19,
+		    custom_schema = $20,
+		    is_customized = $21,
 		    updated_at = now()
 		WHERE id = $1`,
-		id, next.Slug, next.Category, next.Vendor, next.Model, next.USize, next.IsFullDepth, next.RatedPowerW,
+		id, next.Slug, next.Category, next.Vendor, next.Model, next.USize, next.FormFactor, next.IsFullDepth, next.RatedPowerW,
 		next.WeightKG, next.Airflow, next.PowerInputs, nullableDateArg(next.EOSDate), nullableDateArg(next.EOLDate),
 		specsJSON, next.FrontImageURL, next.RearImageURL, portsJSON, tplJSON, schemaJSON, nextCustomized,
 	)
@@ -522,23 +523,24 @@ func (s *PGStore) ResetBuiltinProfile(ctx context.Context, id, actor string, bui
 		    vendor = $3,
 		    model = $4,
 		    u_size = $5,
-		    is_full_depth = $6,
-		    rated_power_w = $7,
-		    weight_kg = $8,
-		    airflow = $9,
-		    power_inputs = $10,
-		    eos_date = $11,
-		    eol_date = $12,
-		    specs = $13,
-		    front_image_url = $14,
-		    rear_image_url = $15,
-		    port_layout = $16,
-		    collect_template = $17,
-		    custom_schema = $18,
+		    form_factor = $6,
+		    is_full_depth = $7,
+		    rated_power_w = $8,
+		    weight_kg = $9,
+		    airflow = $10,
+		    power_inputs = $11,
+		    eos_date = $12,
+		    eol_date = $13,
+		    specs = $14,
+		    front_image_url = $15,
+		    rear_image_url = $16,
+		    port_layout = $17,
+		    collect_template = $18,
+		    custom_schema = $19,
 		    is_customized = FALSE,
 		    updated_at = now()
 		WHERE id = $1`,
-		id, builtinDef.Category, builtinDef.Vendor, builtinDef.Model, builtinDef.USize, builtinDef.IsFullDepth, builtinDef.RatedPowerW,
+		id, builtinDef.Category, builtinDef.Vendor, builtinDef.Model, builtinDef.USize, builtinDef.FormFactor, builtinDef.IsFullDepth, builtinDef.RatedPowerW,
 		builtinDef.WeightKG, builtinDef.Airflow, builtinDef.PowerInputs, nullableDateArg(builtinDef.EOSDate), nullableDateArg(builtinDef.EOLDate),
 		specsJSON, builtinDef.FrontImageURL, builtinDef.RearImageURL, portsJSON, tplJSON, schemaJSON,
 	)
@@ -691,3 +693,49 @@ func (s *PGStore) SyncMissingInterfaces(ctx context.Context, profileID, deviceID
 	}
 	return res, nil
 }
+
+type ProfileDeviceUsage struct {
+	ID           string  `json:"id"`
+	Name         string  `json:"name"`
+	RoomID       string  `json:"room_id"`
+	RoomCode     string  `json:"room_code"`
+	RoomName     string  `json:"room_name"`
+	RackID       *string `json:"rack_id,omitempty"`
+	RackCode     string  `json:"rack_code,omitempty"`
+	UPosition    *int    `json:"u_position,omitempty"`
+	MountFace    string  `json:"mount_face"`
+	MgmtIP       string  `json:"mgmt_ip"`
+	AssetTag     string  `json:"asset_tag"`
+	SerialNumber string  `json:"serial_number"`
+	Status       string  `json:"status"`
+}
+
+func (s *PGStore) ListDevicesByProfile(ctx context.Context, profileID string) ([]ProfileDeviceUsage, error) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT d.id::text, d.name, d.room_id::text, COALESCE(l.code, ''), COALESCE(l.name, ''),
+		       d.rack_id::text, COALESCE(r.code, ''), d.u_position, COALESCE(d.mount_face, 'front'),
+		       COALESCE(d.mgmt_ip, ''), COALESCE(d.asset_tag, ''), COALESCE(d.serial_number, ''), COALESCE(d.status, 'online')
+		FROM devices d
+		LEFT JOIN locations l ON l.id = d.room_id
+		LEFT JOIN racks r ON r.id = d.rack_id
+		WHERE d.profile_id = $1
+		ORDER BY l.code, r.code, d.u_position DESC NULLS LAST, d.name`, profileID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]ProfileDeviceUsage, 0)
+	for rows.Next() {
+		var item ProfileDeviceUsage
+		if err := rows.Scan(
+			&item.ID, &item.Name, &item.RoomID, &item.RoomCode, &item.RoomName,
+			&item.RackID, &item.RackCode, &item.UPosition, &item.MountFace,
+			&item.MgmtIP, &item.AssetTag, &item.SerialNumber, &item.Status,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+

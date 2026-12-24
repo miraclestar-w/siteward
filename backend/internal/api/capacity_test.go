@@ -63,3 +63,32 @@ func TestComputeRackCapacityAndBestFit(t *testing.T) {
 		t.Fatal("expected 3U full-depth not to fit")
 	}
 }
+
+func TestComputeRackCapacityWeightRisk(t *testing.T) {
+	rackID := "rk-heavy"
+	u1, u5 := 1, 5
+	rack := domain.Rack{
+		ID:          rackID,
+		RoomID:      "rm-1",
+		Code:        "B01",
+		Name:        "重型电池与计算柜 B01",
+		UHeight:     42,
+		RatedPowerW: 10000,
+		MaxLoadKG:   600,
+	}
+	profiles := map[string]domain.DeviceProfile{
+		"p-bat": {ID: "p-bat", Category: "ups_battery", USize: 4, IsFullDepth: true, WeightKG: 300},
+		"p-srv": {ID: "p-srv", Category: "server", USize: 2, IsFullDepth: true, RatedPowerW: 800, WeightKG: 280},
+	}
+	devs := []domain.Device{
+		{ID: "d1", RackID: &rackID, UPosition: &u1, MountFace: "front", ProfileID: "p-bat"},
+		{ID: "d2", RackID: &rackID, UPosition: &u5, MountFace: "front", ProfileID: "p-srv"},
+	}
+	item, _ := computeRackCapacity(rack, "核心机房", devs, profiles)
+	if item.UsedWeightKG != 580 || item.FreeWeightKG != 20 {
+		t.Fatalf("expected usedWeight=580 freeWeight=20, got used=%.1f free=%.1f", item.UsedWeightKG, item.FreeWeightKG)
+	}
+	if item.RiskLevel != "critical" {
+		t.Fatalf("expected critical risk for >=95%% weight utilization (%.1f%%), got %s", item.WeightUtilizationPct, item.RiskLevel)
+	}
+}

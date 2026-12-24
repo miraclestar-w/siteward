@@ -27,6 +27,7 @@ func (s *Server) registerProfileRoutes(
 	adminAuth func(http.HandlerFunc) http.HandlerFunc,
 ) {
 	s.mux.HandleFunc("GET /api/v1/profiles/{id}", anyAuth(s.handleGetDeviceProfile))
+	s.mux.HandleFunc("GET /api/v1/profiles/{id}/devices", anyAuth(s.handleListProfileDevices))
 	s.mux.HandleFunc("POST /api/v1/profiles", opAuth(s.handleCreateDeviceProfile))
 	s.mux.HandleFunc("PATCH /api/v1/profiles/{id}", opAuth(s.handleUpdateDeviceProfile))
 	s.mux.HandleFunc("POST /api/v1/profiles/{id}/clone", opAuth(s.handleCloneDeviceProfile))
@@ -52,6 +53,35 @@ func (s *Server) handleGetDeviceProfile(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusOK, p)
+}
+
+func (s *Server) handleListProfileDevices(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, err := s.pg.GetProfileByID(r.Context(), id); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "设备型号不存在"})
+			return
+		}
+		writeInternalError(w, "profiles.devices.profile", err)
+		return
+	}
+	items, err := s.pg.ListDevicesByProfile(r.Context(), id)
+	if err != nil {
+		writeInternalError(w, "profiles.devices.list", err)
+		return
+	}
+	claims := ClaimsFromContext(r.Context())
+	filtered := make([]store.ProfileDeviceUsage, 0, len(items))
+	for _, it := range items {
+		if it.RoomID == "" || s.canAccessRoom(r.Context(), claims, it.RoomID) {
+			filtered = append(filtered, it)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"profile_id": id,
+		"count":      len(filtered),
+		"items":      filtered,
+	})
 }
 
 func (s *Server) handleCreateDeviceProfile(w http.ResponseWriter, r *http.Request) {

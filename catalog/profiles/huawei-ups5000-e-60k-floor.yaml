@@ -1,0 +1,37 @@
+slug: huawei-ups5000-e-60k-floor
+category: ups
+vendor: "Huawei"
+model: "UPS5000-E-60K (落地模块化三进三出 UPS)"
+u_size: 0
+form_factor: floor_cabinet
+is_full_depth: true
+rated_power_w: 60000
+weight_kg: 240.0
+airflow: front_to_rear
+power_inputs: 2
+specs:
+  kva: "60kVA"
+  phase: "三进三出 380V"
+  dimensions_mm: "600x850x2000"
+  efficiency_pct: 96.0
+front_image_url: ""
+rear_image_url: ""
+port_layout:
+  - group: "FE NetEco Mgmt"
+    prefix: "FE"
+    start: 1
+    count: 2
+    rows: 1
+    port_category: mgmt
+    speed_mbps: 100
+  - group: "RS485/DryContact"
+    prefix: "COM"
+    start: 1
+    count: 2
+    rows: 1
+    port_category: console
+    speed_mbps: 0
+collect_template:
+  primary_protocol: "snmp"
+  fallback_profile: "generic-rfc1628-ups"
+  poll_interval_sec: 15

@@ -99,4 +99,67 @@ func TestValidateAndNormalize_PassiveAndSecurityGuards(t *testing.T) {
 	if err := ValidateAndNormalize(&xss); err == nil {
 		t.Fatal("expected XSS image URL to be rejected")
 	}
+
+	tower := domain.DeviceProfile{
+		Vendor:      "Dell",
+		Model:       "PowerEdge T550",
+		Category:    "server",
+		USize:       0,
+		FormFactor:  "tower",
+		RatedPowerW: 800,
+		WeightKG:    28.5,
+		PowerInputs: 2,
+	}
+	if err := ValidateAndNormalize(&tower); err != nil {
+		t.Fatalf("unexpected tower validation error: %v", err)
+	}
+	if tower.FormFactor != "tower" {
+		t.Fatalf("expected form_factor tower, got %s", tower.FormFactor)
+	}
+
+	floorBat := domain.DeviceProfile{
+		Vendor:      "Generic",
+		Model:       "Battery Cabinet C32",
+		Category:    "ups_battery",
+		USize:       0,
+		WeightKG:    1080,
+		PowerInputs: 0,
+	}
+	if err := ValidateAndNormalize(&floorBat); err != nil {
+		t.Fatalf("unexpected floor battery validation error: %v", err)
+	}
+	if floorBat.FormFactor != "floor_cabinet" {
+		t.Fatalf("expected inferred floor_cabinet for 0U ups_battery, got %s", floorBat.FormFactor)
+	}
+}
+
+func TestBuiltinCatalogLoadsCleanly(t *testing.T) {
+	reg, err := LoadDir("../../../catalog/profiles")
+	if err != nil {
+		t.Fatalf("LoadDir failed: %v", err)
+	}
+	all := reg.All()
+	if len(all) < 85 {
+		t.Fatalf("expected >= 85 builtin profiles after Wave 2 expansion, got %d", len(all))
+	}
+	seenFormFactors := map[string]int{}
+	seenCategories := map[string]int{}
+	for _, p := range all {
+		cp := p
+		if err := ValidateAndNormalize(&cp); err != nil {
+			t.Fatalf("profile %s failed ValidateAndNormalize: %v", p.Slug, err)
+		}
+		seenFormFactors[cp.FormFactor]++
+		seenCategories[cp.Category]++
+	}
+	for _, ff := range []string{"rack", "tower", "floor_cabinet", "desktop", "wall_ceiling"} {
+		if seenFormFactors[ff] == 0 {
+			t.Fatalf("expected builtin catalog to include form_factor=%s, got counts=%+v", ff, seenFormFactors)
+		}
+	}
+	for _, cat := range []string{"patch_panel", "cable_manager", "blank_panel", "shelf", "kvm", "storage", "ups_battery"} {
+		if seenCategories[cat] == 0 {
+			t.Fatalf("expected builtin catalog to include category=%s, got counts=%+v", cat, seenCategories)
+		}
+	}
 }

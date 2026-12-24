@@ -98,16 +98,19 @@ func (s *PGStore) CreateRack(ctx context.Context, actor string, r *domain.Rack) 
 	if r.RatedPowerW <= 0 {
 		r.RatedPowerW = 8000
 	}
+	if r.MaxLoadKG <= 0 {
+		r.MaxLoadKG = 1000
+	}
 	attrsJSON, _ := json.Marshal(r.Attrs)
 	if len(attrsJSON) == 0 || string(attrsJSON) == "null" {
 		attrsJSON = []byte("{}")
 	}
 	err := s.Pool.QueryRow(ctx, `
-		INSERT INTO racks (room_id, code, name, u_height, width_mm, depth_mm, rated_power_w, pos_x, pos_y, pos_z, rotation_deg, attrs)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+		INSERT INTO racks (room_id, code, name, u_height, width_mm, depth_mm, rated_power_w, max_load_kg, pos_x, pos_y, pos_z, rotation_deg, attrs)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
 		RETURNING id`,
 		r.RoomID, strings.TrimSpace(r.Code), strings.TrimSpace(r.Name),
-		r.UHeight, r.WidthMM, r.DepthMM, r.RatedPowerW, r.PosX, r.PosY, r.PosZ, r.RotationDeg, attrsJSON).Scan(&r.ID)
+		r.UHeight, r.WidthMM, r.DepthMM, r.RatedPowerW, r.MaxLoadKG, r.PosX, r.PosY, r.PosZ, r.RotationDeg, attrsJSON).Scan(&r.ID)
 	if err != nil {
 		return err
 	}
@@ -128,13 +131,14 @@ func (s *PGStore) UpdateRack(ctx context.Context, id, actor string, patch domain
 		    width_mm = COALESCE($5, width_mm),
 		    depth_mm = COALESCE($6, depth_mm),
 		    rated_power_w = COALESCE($7, rated_power_w),
-		    pos_x = COALESCE($8, pos_x),
-		    pos_y = COALESCE($9, pos_y),
-		    pos_z = COALESCE($10, pos_z),
-		    rotation_deg = COALESCE($11, rotation_deg),
-		    attrs = CASE WHEN $12::jsonb IS NOT NULL THEN COALESCE(attrs, '{}'::jsonb) || $12::jsonb ELSE attrs END
+		    max_load_kg = COALESCE($8, max_load_kg),
+		    pos_x = COALESCE($9, pos_x),
+		    pos_y = COALESCE($10, pos_y),
+		    pos_z = COALESCE($11, pos_z),
+		    rotation_deg = COALESCE($12, rotation_deg),
+		    attrs = CASE WHEN $13::jsonb IS NOT NULL THEN COALESCE(attrs, '{}'::jsonb) || $13::jsonb ELSE attrs END
 		WHERE id = $1`,
-		id, patch.Code, patch.Name, patch.UHeight, patch.WidthMM, patch.DepthMM, patch.RatedPowerW,
+		id, patch.Code, patch.Name, patch.UHeight, patch.WidthMM, patch.DepthMM, patch.RatedPowerW, patch.MaxLoadKG,
 		patch.PosX, patch.PosY, patch.PosZ, patch.RotationDeg, attrsBytes)
 	if err != nil {
 		return err

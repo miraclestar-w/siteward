@@ -1,0 +1,36 @@
+slug: kehua-fr-uk3320-floor-ups
+category: ups
+vendor: "Kehua"
+model: "FR-UK3320 20kVA (落地工频在线 UPS)"
+u_size: 0
+form_factor: floor_cabinet
+is_full_depth: true
+rated_power_w: 18000
+weight_kg: 185.0
+airflow: front_to_rear
+power_inputs: 2
+specs:
+  kva: "20kVA"
+  phase: "三进三出"
+  isolation: "内置输出隔离变压器"
+front_image_url: ""
+rear_image_url: ""
+port_layout:
+  - group: "SNMP Mgmt"
+    prefix: "Mgmt"
+    start: 0
+    count: 1
+    rows: 1
+    port_category: mgmt
+    speed_mbps: 100
+  - group: "RS485"
+    prefix: "RS485-"
+    start: 1
+    count: 1
+    rows: 1
+    port_category: console
+    speed_mbps: 0
+collect_template:
+  primary_protocol: "snmp"
+  fallback_profile: "generic-rfc1628-ups"
+  poll_interval_sec: 15

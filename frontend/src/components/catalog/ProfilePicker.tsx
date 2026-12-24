@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, Plus, Search, X } from 'lucide-react'
 import type { DeviceProfile } from '../../api/types'
-import { DeviceCategoryIcon, categoryMeta } from '../rack/DeviceCategoryIcon'
+import { DeviceCategoryIcon, categoryMeta, formFactorMeta } from '../rack/DeviceCategoryIcon'
 import { DynamicFaceplateSVG } from './DynamicFaceplateSVG'
 
 export interface ProfilePickerProps {
@@ -52,7 +52,8 @@ export function ProfilePicker({
         p.model.toLowerCase().includes(q) ||
         p.vendor.toLowerCase().includes(q) ||
         p.slug.toLowerCase().includes(q) ||
-        categoryMeta(p.category).label.toLowerCase().includes(q)
+        categoryMeta(p.category).label.toLowerCase().includes(q) ||
+        formFactorMeta(p.form_factor, p.u_size).label.toLowerCase().includes(q)
       )
     })
   }, [activeProfiles, query, catFilter])
@@ -93,7 +94,8 @@ export function ProfilePicker({
                 {selected.vendor} · {selected.model}
               </div>
               <div className="text-[10px] font-mono truncate" style={{ color: 'var(--text-3)' }}>
-                {categoryMeta(selected.category).label} · {selected.u_size}U · {selected.rated_power_w}W
+                {categoryMeta(selected.category).label} · {selected.u_size > 0 ? `${selected.u_size}U` : formFactorMeta(selected.form_factor, selected.u_size).short} · {selected.rated_power_w}W
+                {selected.weight_kg ? ` · ${selected.weight_kg}kg` : ''}
                 {(selected.port_layout?.length || 0) > 0
                   ? ` · ${selected.port_layout.reduce((a, g) => a + g.count, 0)}口`
                   : ''}
@@ -185,7 +187,8 @@ export function ProfilePicker({
                         {p.vendor} · {p.model}
                       </div>
                       <div className="text-[10px] font-mono truncate" style={{ color: 'var(--text-3)' }}>
-                        {categoryMeta(p.category).label} · {p.u_size}U · {p.rated_power_w}W
+                        {categoryMeta(p.category).label} · {p.u_size > 0 ? `${p.u_size}U` : formFactorMeta(p.form_factor, p.u_size).short} · {p.rated_power_w}W
+                        {p.weight_kg ? ` · ${p.weight_kg}kg` : ''}
                         {ports > 0 ? ` · ${ports}口` : ''}
                         {p.source === 'custom' ? ' · 自定义' : p.source === 'netbox' ? ' · NetBox' : ''}
                       </div>
@@ -197,6 +200,7 @@ export function ProfilePicker({
                       vendor={p.vendor}
                       model={p.model}
                       uSize={p.u_size}
+                      formFactor={p.form_factor}
                       portLayout={p.port_layout}
                       frontImageUrl={p.front_image_url}
                       compact

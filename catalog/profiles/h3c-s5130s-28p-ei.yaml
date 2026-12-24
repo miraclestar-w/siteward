@@ -1,0 +1,35 @@
+slug: h3c-s5130s-28p-ei
+category: switch
+vendor: "H3C"
+model: "S5130S-28P-EI (24口千兆 + 4SFP 交换机)"
+u_size: 1
+form_factor: rack
+is_full_depth: false
+rated_power_w: 45
+weight_kg: 3.6
+airflow: front_to_rear
+power_inputs: 1
+specs:
+  switching_gbps: 336
+  layer: "L2+/L3 Lite"
+front_image_url: ""
+rear_image_url: ""
+port_layout:
+  - group: "GE 1-24"
+    prefix: "GigabitEthernet1/0/"
+    start: 1
+    count: 24
+    rows: 2
+    port_category: ethernet
+    speed_mbps: 1000
+  - group: "1G SFP 25-28"
+    prefix: "GigabitEthernet1/0/"
+    start: 25
+    count: 4
+    rows: 1
+    port_category: sfp
+    speed_mbps: 1000
+collect_template:
+  primary_protocol: "snmp"
+  fallback_profile: "generic-rfc-switch"
+  poll_interval_sec: 15

@@ -1,0 +1,35 @@
+slug: huawei-s5735s-l24p4s-a1
+category: switch
+vendor: "Huawei"
+model: "S5735S-L24P4S-A1 (24口 PoE+ 接入交换机)"
+u_size: 1
+form_factor: rack
+is_full_depth: false
+rated_power_w: 420
+weight_kg: 4.1
+airflow: front_to_rear
+power_inputs: 1
+specs:
+  poe_budget_w: 380
+  switching_gbps: 56
+front_image_url: ""
+rear_image_url: ""
+port_layout:
+  - group: "GE PoE+ 1-24"
+    prefix: "GigabitEthernet0/0/"
+    start: 1
+    count: 24
+    rows: 2
+    port_category: ethernet
+    speed_mbps: 1000
+  - group: "1G SFP 1-4"
+    prefix: "GigabitEthernet0/0/"
+    start: 25
+    count: 4
+    rows: 1
+    port_category: sfp
+    speed_mbps: 1000
+collect_template:
+  primary_protocol: "snmp"
+  fallback_profile: "generic-rfc-switch"
+  poll_interval_sec: 15

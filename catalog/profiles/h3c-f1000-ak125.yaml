@@ -1,0 +1,42 @@
+slug: h3c-f1000-ak125
+category: firewall
+vendor: "H3C"
+model: "SecPath F1000-AK125 (1U 企业边界防火墙)"
+u_size: 1
+form_factor: rack
+is_full_depth: false
+rated_power_w: 65
+weight_kg: 4.5
+airflow: front_to_rear
+power_inputs: 2
+specs:
+  throughput_gbps: 12
+  psu: "双冗余电源"
+front_image_url: ""
+rear_image_url: ""
+port_layout:
+  - group: "GE RJ45 1-8"
+    prefix: "GigabitEthernet1/0/"
+    start: 1
+    count: 8
+    rows: 1
+    port_category: ethernet
+    speed_mbps: 1000
+  - group: "SFP 9-12"
+    prefix: "GigabitEthernet1/0/"
+    start: 9
+    count: 4
+    rows: 1
+    port_category: sfp
+    speed_mbps: 1000
+  - group: "M-GE"
+    prefix: "M-GigabitEthernet0/0/"
+    start: 0
+    count: 1
+    rows: 1
+    port_category: mgmt
+    speed_mbps: 1000
+collect_template:
+  primary_protocol: "snmp"
+  fallback_profile: "generic-rfc-switch"
+  poll_interval_sec: 15

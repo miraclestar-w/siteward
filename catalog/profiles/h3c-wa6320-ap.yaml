@@ -1,0 +1,27 @@
+slug: h3c-wa6320-ap
+category: ap
+vendor: "H3C"
+model: "WA6320 (Wi-Fi 6 吸顶无线 AP)"
+u_size: 0
+form_factor: wall_ceiling
+is_full_depth: false
+rated_power_w: 18
+weight_kg: 0.7
+airflow: passive
+power_inputs: 1
+specs:
+  wifi_std: "802.11ax (Wi-Fi 6)"
+  poe: "802.3at PoE+"
+front_image_url: ""
+rear_image_url: ""
+port_layout:
+  - group: "2.5G PoE Uplink"
+    prefix: "GE"
+    start: 1
+    count: 1
+    rows: 1
+    port_category: ethernet
+    speed_mbps: 2500
+collect_template:
+  primary_protocol: "snmp"
+  poll_interval_sec: 60

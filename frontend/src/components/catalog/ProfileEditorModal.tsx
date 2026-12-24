@@ -2,8 +2,8 @@ import { useMemo, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, ChevronDown, ChevronRight, ImagePlus, Plus, RefreshCw, Trash2, X } from 'lucide-react'
 import { ApiHttpError, api } from '../../api/client'
-import type { DeviceProfile, JSONMap, PortGroupSpec, ProfilePortSyncResult, ProfileUConflict } from '../../api/types'
-import { DEVICE_CATEGORY_GROUPS, isPassiveCategory } from '../rack/DeviceCategoryIcon'
+import type { DeviceFormFactor, DeviceProfile, JSONMap, PortGroupSpec, ProfilePortSyncResult, ProfileUConflict } from '../../api/types'
+import { DEVICE_CATEGORY_GROUPS, FORM_FACTOR_OPTIONS, isPassiveCategory } from '../rack/DeviceCategoryIcon'
 import { ModalShell } from '../ui/ModalShell'
 import { DynamicFaceplateSVG } from './DynamicFaceplateSVG'
 
@@ -58,6 +58,7 @@ function defaultFormFromProfile(p: DeviceProfile | null) {
     vendor: p?.vendor || '',
     model: p?.model || '',
     u_size: p?.u_size ?? 1,
+    form_factor: (p?.form_factor || ((p?.u_size ?? 1) > 0 ? 'rack' : 'tower')) as DeviceFormFactor,
     is_full_depth: p?.is_full_depth ?? true,
     rated_power_w: p?.rated_power_w ?? 120,
     weight_kg: p?.weight_kg ?? 4.5,
@@ -117,6 +118,7 @@ export function ProfileEditorModal({ profile, onClose, onSaved }: ProfileEditorM
         vendor: form.vendor.trim(),
         model: form.model.trim(),
         u_size: Number(form.u_size) || 0,
+        form_factor: form.form_factor,
         is_full_depth: form.is_full_depth,
         rated_power_w: passive ? 0 : Math.max(0, Number(form.rated_power_w) || 0),
         weight_kg: Math.max(0, Number(form.weight_kg) || 0),
@@ -304,6 +306,7 @@ export function ProfileEditorModal({ profile, onClose, onSaved }: ProfileEditorM
               vendor={form.vendor || 'VENDOR'}
               model={form.model || 'MODEL'}
               uSize={form.u_size}
+              formFactor={form.form_factor}
               portLayout={form.port_layout}
               frontImageUrl={form.front_image_url}
               powerInputs={form.power_inputs}
@@ -402,6 +405,31 @@ export function ProfileEditorModal({ profile, onClose, onSaved }: ProfileEditorM
               className="w-full dcim-subcard px-2.5 py-1.5 font-mono disabled:opacity-60"
               style={{ color: 'var(--text)' }}
             />
+          </label>
+
+          <label className="space-y-1">
+            <span className="block text-[11px]" style={{ color: 'var(--text-3)' }}>
+              安装形态 (机架/塔式/落地柜)
+            </span>
+            <select
+              value={form.form_factor}
+              onChange={(e) => {
+                const nextFF = e.target.value as DeviceFormFactor
+                setForm((p) => ({
+                  ...p,
+                  form_factor: nextFF,
+                  u_size: nextFF === 'rack' ? Math.max(1, p.u_size) : 0,
+                }))
+              }}
+              className="w-full dcim-subcard px-2.5 py-1.5"
+              style={{ color: 'var(--text)' }}
+            >
+              {FORM_FACTOR_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
           </label>
 
           <label className="space-y-1">

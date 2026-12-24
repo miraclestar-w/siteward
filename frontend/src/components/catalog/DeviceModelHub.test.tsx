@@ -6,6 +6,7 @@ import type { DeviceProfile } from '../../api/types'
 import { DynamicFaceplateSVG } from './DynamicFaceplateSVG'
 import { ProfileEditorModal } from './ProfileEditorModal'
 import { ProfilePicker } from './ProfilePicker'
+import { assessDeviceRisk } from '../ledger/LedgerDeviceRiskTab'
 
 const SAMPLE_PROFILES: DeviceProfile[] = [
   {
@@ -186,5 +187,41 @@ describe('Device Model Hub Wave 1 components', () => {
       catSelect.dispatchEvent(new Event('change', { bubbles: true }))
     })
     expect(document.body.textContent).toContain('无源 0W')
+  })
+
+  it('renders dedicated tower, floor_cabinet, and wall_ceiling SVG visuals for non-rack hardware', () => {
+    const el = mount(
+      <div>
+        <DynamicFaceplateSVG category="server" vendor="Dell" model="PowerEdge T550" uSize={0} formFactor="tower" powerInputs={2} />
+        <DynamicFaceplateSVG category="ups_battery" vendor="Generic" model="16x100Ah 电池柜" uSize={0} formFactor="floor_cabinet" />
+        <DynamicFaceplateSVG category="ap" vendor="H3C" model="WA6320" uSize={0} formFactor="wall_ceiling" />
+      </div>,
+    )
+    expect(el.querySelectorAll('svg[role="img"]').length).toBe(3)
+    expect(el.textContent).toContain('TOWER · 塔式立放')
+    expect(el.textContent).toContain('BATTERY CABINET')
+    expect(el.textContent).toContain('WALL / CEILING')
+  })
+
+  it('assesses EOL, single-power and non-rack hardware risks accurately', () => {
+    const res = assessDeviceRisk({
+      category: 'storage',
+      u_size: 2,
+      form_factor: 'rack',
+      power_inputs: 1,
+      eol_date: '2024-01-01',
+    })
+    expect(res.eolState).toBe('expired')
+    expect(res.singlePowerRisk).toBe(true)
+    expect(res.isNonRack).toBe(false)
+
+    const batCab = assessDeviceRisk({
+      category: 'ups_battery',
+      u_size: 0,
+      form_factor: 'floor_cabinet',
+      power_inputs: 0,
+    })
+    expect(batCab.isNonRack).toBe(true)
+    expect(batCab.singlePowerRisk).toBe(false)
   })
 })

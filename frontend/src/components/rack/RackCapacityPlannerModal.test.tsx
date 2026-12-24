@@ -17,6 +17,12 @@ const summaryFixture = {
     used_power_w: 1800,
     free_power_w: 3200,
     power_utilization_pct: 36.0,
+    max_load_kg: 1000,
+    used_weight_kg: 320,
+    free_weight_kg: 680,
+    weight_utilization_pct: 32.0,
+    floor_device_count: 2,
+    floor_weight_kg: 680,
     critical_racks: 0,
     warning_racks: 0,
   },
@@ -57,6 +63,10 @@ const summaryFixture = {
       used_power_w: 1800,
       free_power_w: 3200,
       power_utilization_pct: 36.0,
+      max_load_kg: 1000,
+      used_weight_kg: 320,
+      free_weight_kg: 680,
+      weight_utilization_pct: 32.0,
       device_count: 6,
       risk_level: 'healthy' as const,
     },
@@ -64,7 +74,7 @@ const summaryFixture = {
 }
 
 const recFixture = {
-  request: { u_height: 2, power_w: 800, mount_face: 'front' as const, full_depth: true },
+  request: { u_height: 2, power_w: 800, weight_kg: 25, mount_face: 'front' as const, full_depth: true },
   matched_count: 1,
   recommendations: [
     {
@@ -78,7 +88,9 @@ const recFixture = {
       block_size_u: 18,
       projected_u_pct: 38.1,
       projected_power_pct: 52.0,
+      projected_weight_pct: 34.5,
       remaining_power_after_w: 2400,
+      remaining_weight_after_kg: 655,
       score: 79,
       reason: 'U15~U16 连续空槽（所属空段 18U），上架后电力负载 52.0%、U 位占用 38.1%',
     },
@@ -119,8 +131,10 @@ describe('RackCapacityPlannerModal', () => {
       await new Promise((r) => setTimeout(r, 30))
     })
 
-    expect(container.textContent).toContain('机柜空间与电力容量规划')
+    expect(container.textContent).toContain('机柜空间、电力与承重容量规划')
     expect(container.textContent).toContain('33.3%')
+    expect(container.textContent).toContain('320/1000kg')
+    expect(container.textContent).toContain('落地/塔式 2 台')
     expect(container.textContent).toContain('建议 U15~U16')
     expect(container.textContent).toContain('核心网络柜 A01')
 

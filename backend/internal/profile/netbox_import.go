@@ -133,12 +133,23 @@ func ConvertNetBoxToProfile(raw []byte, category string) (domain.DeviceProfile, 
 		specs["notes"] = safeNote
 	}
 
+	formFactor := DefaultFormFactor(cat, uSize)
+	lowModel := strings.ToLower(nb.Model + " " + nb.Comments)
+	if uSize == 0 {
+		if strings.Contains(lowModel, "tower") || strings.Contains(lowModel, "塔式") {
+			formFactor = "tower"
+		} else if strings.Contains(lowModel, "cabinet") || strings.Contains(lowModel, "floor") || strings.Contains(lowModel, "电池柜") {
+			formFactor = "floor_cabinet"
+		}
+	}
+
 	prof := domain.DeviceProfile{
 		Slug:          slug,
 		Category:      cat,
 		Vendor:        strings.TrimSpace(nb.Manufacturer),
 		Model:         strings.TrimSpace(nb.Model),
 		USize:         uSize,
+		FormFactor:    formFactor,
 		IsFullDepth:   fullDepth,
 		RatedPowerW:   ratedW,
 		WeightKG:      weightKG,

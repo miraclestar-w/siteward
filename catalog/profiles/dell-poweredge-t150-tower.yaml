@@ -1,0 +1,37 @@
+slug: dell-poweredge-t150-tower
+category: server
+vendor: "Dell"
+model: "PowerEdge T150 (分支塔式服务器)"
+u_size: 0
+form_factor: tower
+is_full_depth: false
+rated_power_w: 300
+weight_kg: 11.7
+airflow: front_to_rear
+power_inputs: 1
+specs:
+  chassis: "紧凑立式塔机"
+  cpu: "单路 Xeon E-2300"
+  bmc: "iDRAC9 Basic"
+  drive_bays: "4x 3.5\" SATA"
+front_image_url: ""
+rear_image_url: ""
+port_layout:
+  - group: "LOM 1GbE"
+    prefix: "NIC"
+    start: 1
+    count: 2
+    rows: 1
+    port_category: ethernet
+    speed_mbps: 1000
+  - group: "iDRAC Mgmt"
+    prefix: "iDRAC"
+    start: 0
+    count: 1
+    rows: 1
+    port_category: mgmt
+    speed_mbps: 1000
+collect_template:
+  primary_protocol: "redfish"
+  fallback_profile: "generic-redfish-server"
+  poll_interval_sec: 30

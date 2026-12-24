@@ -19,7 +19,9 @@ import type { DeviceProfile } from '../api/types'
 import { DynamicFaceplateSVG } from '../components/catalog/DynamicFaceplateSVG'
 import { ProfileEditorModal } from '../components/catalog/ProfileEditorModal'
 import { ProfileYamlModal } from '../components/catalog/ProfileYamlModal'
-import { DeviceCategoryIcon, categoryMeta } from '../components/rack/DeviceCategoryIcon'
+import { DeviceCategoryIcon, FORM_FACTOR_OPTIONS, categoryMeta, formFactorMeta } from '../components/rack/DeviceCategoryIcon'
+import { ModalShell } from '../components/ui/ModalShell'
+import { StatusBadge } from '../components/ui/StatusBadge'
 import { downloadBlob } from '../lib/download'
 
 const CATEGORY_ORDER = [
@@ -72,9 +74,13 @@ function sourceLabel(src?: string): { label: string; color: string } {
 export function CatalogPage({
   isAdmin = false,
   canEdit = false,
+  onOpenDevice,
+  onOpenRoom,
 }: {
   isAdmin?: boolean
   canEdit?: boolean
+  onOpenDevice?: (deviceId: string) => void
+  onOpenRoom?: (roomId: string) => void
 }) {
   const qc = useQueryClient()
   const allowEdit = canEdit || isAdmin
@@ -84,11 +90,19 @@ export function CatalogPage({
   const [keyword, setKeyword] = useState('')
   const [catFilter, setCatFilter] = useState('all')
   const [vendorFilter, setVendorFilter] = useState('all')
+  const [formFactorFilter, setFormFactorFilter] = useState<string>('all')
   const [sourceFilter, setSourceFilter] = useState<'all' | 'builtin' | 'custom' | 'netbox'>('all')
   const [eolOnly, setEolOnly] = useState(false)
   const [showArchived, setShowArchived] = useState(false)
-  const [expandedCats, setExpandedCats] = useState<Set<string>>(() => new Set(['switch', 'server', 'ups', 'patch_panel']))
+  const [expandedCats, setExpandedCats] = useState<Set<string>>(() => new Set(['switch', 'server', 'ups', 'ups_battery', 'patch_panel']))
   const [expandedSlug, setExpandedSlug] = useState<string>('')
+  const [usageTarget, setUsageTarget] = useState<DeviceProfile | null>(null)
+
+  const { data: usageData, isLoading: usageLoading } = useQuery({
+    queryKey: ['profile-devices', usageTarget?.id],
+    queryFn: () => api.profileDevices(usageTarget!.id),
+    enabled: Boolean(usageTarget?.id),
+  })
 
   const [editorTarget, setEditorTarget] = useState<{ open: boolean; profile: DeviceProfile | null }>({
     open: false,
@@ -164,6 +178,7 @@ export function CatalogPage({
     let customized = 0
     let eolWarn = 0
     let archived = 0
+    let nonRack = 0
     for (const p of items) {
       if (p.is_archived) archived++
       if (p.source === 'custom') custom++
@@ -171,8 +186,9 @@ export function CatalogPage({
       else builtin++
       if (p.is_customized) customized++
       if (eolBadge(p.eol_date)) eolWarn++
+      if (p.form_factor && p.form_factor !== 'rack') nonRack++
     }
-    return { total: items.length, builtin, custom, netbox, customized, eolWarn, archived }
+    return { total: items.length, builtin, custom, netbox, customized, eolWarn, archived, nonRack }
   }, [items])
 
   const vendors = useMemo(
@@ -193,6 +209,9 @@ export function CatalogPage({
       if (!showArchived && p.is_archived) return false
       if (catFilter !== 'all' && p.category !== catFilter) return false
       if (vendorFilter !== 'all' && p.vendor !== vendorFilter) return false
+      if (formFactorFilter !== 'all' && (p.form_factor || (p.u_size > 0 ? 'rack' : 'desktop')) !== formFactorFilter) {
+        return false
+      }
       if (sourceFilter !== 'all' && (p.source || 'builtin') !== sourceFilter) return false
       if (eolOnly && !eolBadge(p.eol_date)) return false
       if (!q) return true
@@ -201,10 +220,11 @@ export function CatalogPage({
         p.vendor.toLowerCase().includes(q) ||
         p.slug.toLowerCase().includes(q) ||
         categoryMeta(p.category).label.toLowerCase().includes(q) ||
+        formFactorMeta(p.form_factor, p.u_size).label.toLowerCase().includes(q) ||
         JSON.stringify(p.specs || {}).toLowerCase().includes(q)
       )
     })
-  }, [items, showArchived, catFilter, vendorFilter, sourceFilter, eolOnly, keyword])
+  }, [items, showArchived, catFilter, vendorFilter, formFactorFilter, sourceFilter, eolOnly, keyword])
 
   const grouped = useMemo(() => {
     const map = new Map<string, DeviceProfile[]>()
@@ -224,7 +244,12 @@ export function CatalogPage({
   }, [filtered])
 
   const hasActiveFilter =
-    keyword.trim() !== '' || catFilter !== 'all' || vendorFilter !== 'all' || sourceFilter !== 'all' || eolOnly
+    keyword.trim() !== '' ||
+    catFilter !== 'all' ||
+    vendorFilter !== 'all' ||
+    formFactorFilter !== 'all' ||
+    sourceFilter !== 'all' ||
+    eolOnly
 
   const toggleCategory = (cat: string) => {
     setExpandedCats((prev) => {
@@ -245,6 +270,7 @@ export function CatalogPage({
             <div className="text-[11px] font-mono mt-0.5 flex flex-wrap gap-x-3 gap-y-1" style={{ color: 'var(--text-3)' }}>
               <span>总计 {stats.total} 款</span>
               <span>内置 {stats.builtin}</span>
+              <span className="text-amber-400">塔式/落地/非机架 {stats.nonRack}</span>
               <span className="text-sky-400">自定义 {stats.custom}</span>
               <span className="text-violet-400">NetBox {stats.netbox}</span>
               {stats.customized > 0 && <span className="text-amber-400">已改写内置 {stats.customized}</span>}
@@ -300,6 +326,21 @@ export function CatalogPage({
             {vendors.map((v) => (
               <option key={v} value={v}>
                 {v}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={formFactorFilter}
+            onChange={(e) => setFormFactorFilter(e.target.value)}
+            aria-label="按安装形态筛选"
+            className="dcim-subcard px-2.5 py-1.5 text-xs"
+            style={{ color: 'var(--text-2)' }}
+          >
+            <option value="all">全部形态</option>
+            {FORM_FACTOR_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
               </option>
             ))}
           </select>
@@ -425,6 +466,7 @@ export function CatalogPage({
                     const detailOpen = expandedSlug === p.slug
                     const src = sourceLabel(p.source)
                     const eol = eolBadge(p.eol_date)
+                    const ff = formFactorMeta(p.form_factor, p.u_size)
                     const totalPorts = (p.port_layout || []).reduce((acc, g) => acc + g.count, 0)
                     return (
                       <div
@@ -437,10 +479,18 @@ export function CatalogPage({
                         <div className="space-y-1.5">
                           <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-mono">
                             <span style={{ color: 'var(--text-3)' }}>
-                              {p.vendor} · {p.u_size}U · {p.rated_power_w}W
+                              {p.vendor} · {p.u_size > 0 ? `${p.u_size}U` : ff.short} · {p.rated_power_w}W
                               {p.weight_kg ? ` · ${p.weight_kg}kg` : ''}
                             </span>
                             <div className="flex flex-wrap items-center gap-1">
+                              {p.form_factor && p.form_factor !== 'rack' && (
+                                <span
+                                  className="px-1.5 py-0.5 border"
+                                  style={{ borderColor: `${ff.color}66`, color: ff.color }}
+                                >
+                                  {ff.short}
+                                </span>
+                              )}
                               <span
                                 className="px-1.5 py-0.5 border"
                                 style={{ borderColor: `${src.color}55`, color: src.color }}
@@ -490,6 +540,7 @@ export function CatalogPage({
                             vendor={p.vendor}
                             model={p.model}
                             uSize={p.u_size}
+                            formFactor={p.form_factor}
                             portLayout={p.port_layout}
                             frontImageUrl={p.front_image_url}
                             powerInputs={p.power_inputs}
@@ -501,9 +552,16 @@ export function CatalogPage({
                           className="flex items-center justify-between text-[11px] font-mono px-2.5 py-1.5 border"
                           style={{ borderColor: 'var(--border)', background: 'rgba(255,255,255,0.02)' }}
                         >
-                          <span style={{ color: (p.device_count || 0) > 0 ? 'var(--text)' : 'var(--text-3)' }}>
-                            在役 <strong>{p.device_count || 0}</strong> 台
-                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setUsageTarget(p)}
+                            disabled={(p.device_count || 0) === 0}
+                            className={`text-left ${(p.device_count || 0) > 0 ? 'text-sky-400 hover:underline cursor-pointer' : 'cursor-default'}`}
+                            style={(p.device_count || 0) === 0 ? { color: 'var(--text-3)' } : undefined}
+                            title={(p.device_count || 0) > 0 ? '点击下钻查看该型号全网在役设备分布' : '暂无在役设备'}
+                          >
+                            在役 <strong>{p.device_count || 0}</strong> 台{(p.device_count || 0) > 0 ? ' ↗' : ''}
+                          </button>
                           <span style={{ color: (p.incident_count || 0) > 0 ? '#fb7185' : 'var(--text-3)' }}>
                             故障 <strong>{p.incident_count || 0}</strong> 次
                           </span>
@@ -648,6 +706,93 @@ export function CatalogPage({
       )}
 
       {yamlModalOpen && <ProfileYamlModal isAdmin={isAdmin} onClose={() => setYamlModalOpen(false)} />}
+
+      {usageTarget && (
+        <ModalShell
+          onClose={() => setUsageTarget(null)}
+          title={`型号在役设备下钻 · ${usageTarget.vendor} ${usageTarget.model}`}
+          subtitle={`${usageTarget.slug} · ${formFactorMeta(usageTarget.form_factor, usageTarget.u_size).label}${usageTarget.weight_kg ? ` · ${usageTarget.weight_kg}kg` : ''}`}
+          maxWidthClass="max-w-3xl"
+        >
+          <div className="space-y-3 text-xs">
+            {usageLoading ? (
+              <div className="py-8 text-center font-mono" style={{ color: 'var(--text-3)' }}>
+                加载全网在役设备分布...
+              </div>
+            ) : !usageData || usageData.items.length === 0 ? (
+              <div className="py-8 text-center font-mono" style={{ color: 'var(--text-3)' }}>
+                当前权限范围内暂无采用该型号的在役设备
+              </div>
+            ) : (
+              <div className="overflow-x-auto border" style={{ borderColor: 'var(--border)' }}>
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b font-mono text-[11px]" style={{ borderColor: 'var(--border)', color: 'var(--text-3)' }}>
+                      <th className="py-2 px-3">设备名称 / 资产编码</th>
+                      <th className="py-2 px-3">所属机房</th>
+                      <th className="py-2 px-3">安装位置</th>
+                      <th className="py-2 px-3">管理 IP</th>
+                      <th className="py-2 px-3">状态</th>
+                      <th className="py-2 px-3 text-right">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {usageData.items.map((u) => (
+                      <tr key={u.id} className="border-b hover:bg-white/[0.02]" style={{ borderColor: 'var(--border)' }}>
+                        <td className="py-2 px-3">
+                          <div className="font-semibold">{u.name}</div>
+                          {u.asset_tag && (
+                            <div className="text-[10px] font-mono" style={{ color: 'var(--text-3)' }}>
+                              {u.asset_tag}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2 px-3">
+                          {onOpenRoom ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setUsageTarget(null)
+                                onOpenRoom(u.room_id)
+                              }}
+                              className="text-sky-400 hover:underline text-left"
+                            >
+                              {u.room_name} ({u.room_code})
+                            </button>
+                          ) : (
+                            <span>{u.room_name}</span>
+                          )}
+                        </td>
+                        <td className="py-2 px-3 font-mono text-[11px]" style={{ color: 'var(--text-2)' }}>
+                          {u.rack_code ? `${u.rack_code} · U${u.u_position || '-'} (${u.mount_face})` : '机房落地/独立部署'}
+                        </td>
+                        <td className="py-2 px-3 font-mono text-[11px]">{u.mgmt_ip || '-'}</td>
+                        <td className="py-2 px-3">
+                          <StatusBadge status={u.status as 'online' | 'warning' | 'critical' | 'offline' | 'maintenance' | 'unknown'} />
+                        </td>
+                        <td className="py-2 px-3 text-right">
+                          {onOpenDevice && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setUsageTarget(null)
+                                onOpenDevice(u.id)
+                              }}
+                              className="sw-btn-ghost px-2 py-0.5 text-[11px] text-sky-400"
+                            >
+                              检查设备 →
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </ModalShell>
+      )}
     </div>
   )
 }

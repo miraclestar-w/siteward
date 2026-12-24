@@ -10,6 +10,7 @@ export interface RackMetaSnapshot {
   name: string
   u_height: number
   rated_power_w: number
+  max_load_kg: number
   pos_x: number
   pos_y: number
   rotation_deg: number
@@ -116,6 +117,7 @@ export function RackElevationView({
   const [rkName, setRkName] = useState(rack.name)
   const [rkUHeight, setRkUHeight] = useState(rack.u_height)
   const [rkPowerW, setRkPowerW] = useState(rack.rated_power_w)
+  const [rkMaxLoadKg, setRkMaxLoadKg] = useState(rack.max_load_kg || 1000)
   const [rkPosX, setRkPosX] = useState(rack.pos_x)
   const [rkPosY, setRkPosY] = useState(rack.pos_y)
   const [rkRot, setRkRot] = useState(rack.rotation_deg)
@@ -125,6 +127,7 @@ export function RackElevationView({
     setRkName(rack.name)
     setRkUHeight(rack.u_height)
     setRkPowerW(rack.rated_power_w)
+    setRkMaxLoadKg(rack.max_load_kg || 1000)
     setRkPosX(rack.pos_x)
     setRkPosY(rack.pos_y)
     setRkRot(rack.rotation_deg)
@@ -198,6 +201,7 @@ export function RackElevationView({
       name: rack.name,
       u_height: rack.u_height,
       rated_power_w: rack.rated_power_w,
+      max_load_kg: rack.max_load_kg || 1000,
       pos_x: rack.pos_x,
       pos_y: rack.pos_y,
       rotation_deg: rack.rotation_deg,
@@ -207,6 +211,7 @@ export function RackElevationView({
       name: rkName,
       u_height: rkUHeight,
       rated_power_w: rkPowerW,
+      max_load_kg: Math.max(50, Number(rkMaxLoadKg) || 1000),
       pos_x: rkPosX,
       pos_y: rkPosY,
       rotation_deg: rkRot,
@@ -214,6 +219,10 @@ export function RackElevationView({
     onSaveRackMeta(rack.id, before, after)
     setShowMetaForm(false)
   }
+
+  const maxLoadKg = rack.max_load_kg && rack.max_load_kg > 0 ? rack.max_load_kg : 1000
+  const estWeightKg = rack.est_weight_kg ?? rackDevices.reduce((sum, d) => sum + (d.weight_kg || 0), 0)
+  const weightPct = (estWeightKg / maxLoadKg) * 100
 
   return (
     <div className="space-y-4">
@@ -247,7 +256,10 @@ export function RackElevationView({
 
         <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums">
           <span style={{ color: 'var(--text-2)' }}>
-            <strong>{rack.used_u ?? 0}U</strong>/{uHeight}U · <strong>{(livePowerW / 1000).toFixed(1)}</strong>/{(rack.rated_power_w / 1000).toFixed(0)}kW
+            <strong>{rack.used_u ?? 0}U</strong>/{uHeight}U · <strong>{(livePowerW / 1000).toFixed(1)}</strong>/{(rack.rated_power_w / 1000).toFixed(0)}kW ·{' '}
+            <span className={weightPct >= 95 ? 'text-rose-400' : weightPct >= 80 ? 'text-amber-400' : ''}>
+              <strong>{Math.round(estWeightKg)}</strong>/{Math.round(maxLoadKg)}kg
+            </span>
           </span>
           {!editMode && (
             <button
@@ -330,6 +342,10 @@ export function RackElevationView({
               <label className="space-y-1">
                 <span style={{ color: 'var(--text-3)' }}>额定功率(W)</span>
                 <input type="number" step={500} value={rkPowerW} onChange={(e) => setRkPowerW(Number(e.target.value))} className="w-full dcim-card px-2 py-1.5 font-mono" style={{ color: 'var(--text)' }} />
+              </label>
+              <label className="space-y-1">
+                <span style={{ color: 'var(--text-3)' }}>最大承重(kg)</span>
+                <input type="number" min={50} max={20000} step={50} value={rkMaxLoadKg} onChange={(e) => setRkMaxLoadKg(Number(e.target.value))} className="w-full dcim-card px-2 py-1.5 font-mono" style={{ color: 'var(--text)' }} />
               </label>
               <label className="space-y-1">
                 <span style={{ color: 'var(--text-3)' }}>X / Y 坐标</span>
