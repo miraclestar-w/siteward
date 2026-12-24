@@ -120,7 +120,7 @@ func (a *AuthManager) verifyUserSession(ctx context.Context, c *Claims) error {
 			if time.UnixMilli(c.IssuedAtMs).Before(cached.validAfter) {
 				return jwt.ErrTokenInvalidClaims
 			}
-		} else if c.IssuedAt != nil && c.IssuedAt.Time.Before(cached.validAfter.Truncate(time.Second)) {
+		} else if c.IssuedAt != nil && c.IssuedAt.Before(cached.validAfter.Truncate(time.Second)) {
 			return jwt.ErrTokenInvalidClaims
 		}
 	}
