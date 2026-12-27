@@ -665,7 +665,7 @@ export const api = {
   updateInspectionItem: (
     inspectionId: string,
     itemId: string,
-    body: { result?: string; measured_value?: string; scanned_code?: string; notes?: string; photo_urls?: string[] },
+    body: { result?: string; measured_value?: string; scanned_code?: string; notes?: string; photo_urls?: string[]; remove_photo_urls?: string[] },
   ) =>
     request<{ status: string }>(
       `/api/v1/governance/inspections/${encodeURIComponent(inspectionId)}/items/${encodeURIComponent(itemId)}`,

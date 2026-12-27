@@ -144,6 +144,14 @@ func (s *Server) handleDeleteChecklist(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleApproveChecklist(w http.ResponseWriter, r *http.Request) {
 	c := ClaimsFromContext(r.Context())
 	if err := s.checklists.ApproveChecklist(r.Context(), r.PathValue("id"), c.Username); err != nil {
+		if errors.Is(err, domain.ErrChecklistNotFound) {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+			return
+		}
+		if errors.Is(err, domain.ErrChecklistNotDraft) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			return
+		}
 		writeInternalError(w, "governance_workflow", err)
 		return
 	}

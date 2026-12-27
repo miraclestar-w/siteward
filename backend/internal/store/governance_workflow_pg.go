@@ -20,6 +20,10 @@ var (
 	ErrChecklistNotDraft = domain.ErrChecklistNotDraft
 )
 
+const insertChecklistSQL = `
+	INSERT INTO checklist_templates (code, name, category, version, status, description, items, created_by)
+	VALUES ($1,$2,$3,$4,'draft',$5,$6,$7) RETURNING id, created_at`
+
 func (s *PGStore) ListChecklists(ctx context.Context) ([]domain.ChecklistTemplate, error) {
 	rows, err := s.Pool.Query(ctx, `
 		SELECT id, code, name, category, version, status, description, items, created_by, approved_by, approved_at, created_at
@@ -64,9 +68,7 @@ func (s *PGStore) CreateChecklist(ctx context.Context, t *domain.ChecklistTempla
 	if t.Version <= 0 {
 		t.Version = 1
 	}
-	return s.Pool.QueryRow(ctx, `
-		INSERT INTO checklist_templates (code, name, category, version, status, description, items, created_by)
-		VALUES ($1,$2,$3,$4,'draft',$5,$6,$7) RETURNING id, created_at`,
+	return s.Pool.QueryRow(ctx, insertChecklistSQL,
 		t.Code, t.Name, t.Category, t.Version, t.Description, raw, t.CreatedBy).Scan(&t.ID, &t.CreatedAt)
 }
 
@@ -114,6 +116,7 @@ func (s *PGStore) CloneChecklist(ctx context.Context, sourceID, mode, newCode, n
 	targetCode := strings.TrimSpace(newCode)
 	targetVersion := 1
 	targetName := strings.TrimSpace(newName)
+	var tx pgx.Tx
 	if mode == "copy" {
 		if targetCode == "" {
 			targetCode = fmt.Sprintf("%s-COPY-%d", src.Code, time.Now().Unix()%10000)
@@ -122,9 +125,17 @@ func (s *PGStore) CloneChecklist(ctx context.Context, sourceID, mode, newCode, n
 			targetName = src.Name + "（副本）"
 		}
 	} else {
-		// Default: new_version under the same template code with MAX(version) + 1
+		// Serialize version allocation across control-plane instances by template code.
 		targetCode = src.Code
-		if err := s.Pool.QueryRow(ctx, `SELECT COALESCE(MAX(version), 0) + 1 FROM checklist_templates WHERE code = $1`, targetCode).Scan(&targetVersion); err != nil {
+		tx, err = s.Pool.Begin(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(7042010, hashtext($1))`, targetCode); err != nil {
+			return nil, err
+		}
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(MAX(version), 0) + 1 FROM checklist_templates WHERE code = $1`, targetCode).Scan(&targetVersion); err != nil {
 			return nil, err
 		}
 		if targetName == "" {
@@ -141,7 +152,20 @@ func (s *PGStore) CloneChecklist(ctx context.Context, sourceID, mode, newCode, n
 		Items:       src.Items,
 		CreatedBy:   createdBy,
 	}
-	if err := s.CreateChecklist(ctx, clone); err != nil {
+	if tx != nil {
+		raw, err := json.Marshal(clone.Items)
+		if err != nil {
+			return nil, err
+		}
+		if err := tx.QueryRow(ctx, insertChecklistSQL,
+			clone.Code, clone.Name, clone.Category, clone.Version, clone.Description, raw, clone.CreatedBy,
+		).Scan(&clone.ID, &clone.CreatedAt); err != nil {
+			return nil, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return nil, err
+		}
+	} else if err := s.CreateChecklist(ctx, clone); err != nil {
 		return nil, err
 	}
 	return clone, nil
@@ -183,8 +207,18 @@ func (s *PGStore) DeleteChecklistDraft(ctx context.Context, id string) error {
 }
 
 func (s *PGStore) ApproveChecklist(ctx context.Context, id, approver string) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE checklist_templates SET status = 'approved', approved_by = $2, approved_at = now() WHERE id = $1`, id, approver)
-	return err
+	tag, err := s.Pool.Exec(ctx, `UPDATE checklist_templates SET status = 'approved', approved_by = $2, approved_at = now() WHERE id = $1 AND status = 'draft'`, id, approver)
+	if err != nil || tag.RowsAffected() > 0 {
+		return err
+	}
+	var exists bool
+	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM checklist_templates WHERE id = $1)`, id).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		return ErrChecklistNotFound
+	}
+	return ErrChecklistNotDraft
 }
 
 // BuiltinChecklistTemplates returns the 4 curated starter governance checklist templates
@@ -613,8 +647,41 @@ func (s *PGStore) UpdateInspectionItem(ctx context.Context, inspectionID, itemID
 		return fmt.Errorf("forbidden: 飞检单已完成归档，现场检查项已锁定不可篡改")
 	}
 	var photosJSON []byte
-	if patch.PhotoURLs != nil {
-		photosJSON, _ = json.Marshal(*patch.PhotoURLs)
+	if patch.PhotoURLs != nil || patch.RemovePhotoURLs != nil {
+		// Lock the item before merging so uploads based on an older client snapshot
+		// cannot discard photos committed by another client.
+		var currentJSON []byte
+		if err := tx.QueryRow(ctx, `SELECT photo_urls FROM inspection_items WHERE id = $1 AND inspection_id = $2 FOR UPDATE`, itemID, inspectionID).Scan(&currentJSON); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("inspection item not found in this inspection")
+			}
+			return err
+		}
+		var current []string
+		if err := json.Unmarshal(currentJSON, &current); err != nil {
+			return err
+		}
+		removed := make(map[string]bool)
+		if patch.RemovePhotoURLs != nil {
+			for _, url := range *patch.RemovePhotoURLs {
+				removed[url] = true
+			}
+		}
+		if patch.PhotoURLs != nil {
+			current = append(current, (*patch.PhotoURLs)...)
+		}
+		photos := make([]string, 0, len(current))
+		seen := make(map[string]bool, len(current))
+		for _, url := range current {
+			if !removed[url] && !seen[url] {
+				photos = append(photos, url)
+				seen[url] = true
+			}
+		}
+		photosJSON, err = json.Marshal(photos)
+		if err != nil {
+			return err
+		}
 	}
 	tag, err := tx.Exec(ctx, `
 		UPDATE inspection_items

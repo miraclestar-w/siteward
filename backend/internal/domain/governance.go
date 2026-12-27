@@ -92,11 +92,12 @@ type InspectionItem struct {
 }
 
 type InspectionItemPatch struct {
-	Result        *string   `json:"result"`
-	MeasuredValue *string   `json:"measured_value"`
-	ScannedCode   *string   `json:"scanned_code"`
-	Notes         *string   `json:"notes"`
-	PhotoURLs     *[]string `json:"photo_urls"`
+	Result          *string   `json:"result"`
+	MeasuredValue   *string   `json:"measured_value"`
+	ScannedCode     *string   `json:"scanned_code"`
+	Notes           *string   `json:"notes"`
+	PhotoURLs       *[]string `json:"photo_urls"`                  // Append and deduplicate; an empty array preserves existing photos.
+	RemovePhotoURLs *[]string `json:"remove_photo_urls,omitempty"` // Explicit removals take precedence over additions.
 }
 
 type Inspection struct {

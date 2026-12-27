@@ -698,7 +698,7 @@ async function runSync(options?: {
       uploadedPhotos.length = 0
       uploadedPhotos.push(...retained)
 
-      // 3. Commit merged item PATCH (draft fields + deduplicated server/new photo_urls)
+      // 3. Commit local additions; the server merges them with its current photo list.
       if (!applyDraft && uploadedPhotos.length === 0) {
         continue
       }
@@ -719,11 +719,11 @@ async function runSync(options?: {
       }
 
       if (uploadedPhotos.length > 0) {
-        const merged = new Set<string>(serverItem.photo_urls ?? [])
+        const additions = new Set<string>()
         for (const p of uploadedPhotos) {
-          if (p.uploadedUrl) merged.add(p.uploadedUrl)
+          if (p.uploadedUrl) additions.add(p.uploadedUrl)
         }
-        body.photo_urls = Array.from(merged)
+        body.photo_urls = Array.from(additions)
       }
 
       try {

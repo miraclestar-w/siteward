@@ -144,8 +144,10 @@ func NormalizeAndValidateChecklist(tpl *domain.ChecklistTemplate) error {
 		key := strings.TrimSpace(it.Key)
 		if key == "" || seenKeys[key] {
 			key = fmt.Sprintf("%02d", i+1)
+			suffix := len(seenKeys) + 1
 			for seenKeys[key] {
-				key = fmt.Sprintf("%02d-%d", i+1, len(seenKeys)+1)
+				key = fmt.Sprintf("%02d-%d", i+1, suffix)
+				suffix++
 			}
 		}
 		it.Key = key

@@ -228,6 +228,23 @@ describe('offlineInspectStore (IndexedDB)', () => {
     expect(drafts[0].patch).toEqual({ result: 'pass', notes: '保留备注' })
   })
 
+  it('sends only new photos so an old snapshot cannot restore remotely removed evidence', async () => {
+    await clearQueues()
+    mockApi.inspectionDetail.mockResolvedValue(makeInspection([makeItem({ photo_urls: ['/uploads/removed.jpg'] })]))
+    await enqueueOfflinePhoto({
+      inspectionId: 'ins-1', itemId: 'item-1', title: 'Photo addition',
+      file: new File(['fixture'], 'new.jpg', { type: 'image/jpeg' }),
+    })
+    mockApi.uploadAttachment.mockResolvedValue({ url: '/uploads/new.jpg' })
+    mockApi.updateInspectionItem.mockResolvedValue({ ok: true })
+
+    expect((await syncOfflineInspectionQueue()).syncedPhotos).toBe(1)
+    expect(mockApi.updateInspectionItem).toHaveBeenCalledWith('ins-1', 'item-1', {
+      photo_urls: ['/uploads/new.jpg'],
+    })
+    expect(await listOfflinePhotos('ins-1')).toHaveLength(0)
+  })
+
   it.each([true, false])('keeps new edits when an in-flight PATCH completes (success=%s)', async (success) => {
     await clearQueues()
     const item = { inspectionId: 'ins-1', itemId: 'item-1', title: '检查项' }
