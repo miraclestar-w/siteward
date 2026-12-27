@@ -40,6 +40,7 @@ export function useLiveWS(enabled: boolean, subscribedRoomId?: string) {
     let flushTimer: number | undefined
     let queue: WSMessage[] = []
     let lastOverviewInvalidated = 0
+    const lastRoomInvalidated = new Map<string,number>()
 
     const flushBatch = () => {
       flushTimer = undefined
@@ -59,11 +60,14 @@ export function useLiveWS(enabled: boolean, subscribedRoomId?: string) {
           sawEvent = true
           const ev = msg.payload as EventItem
           // Targeted cache prepend for open alarms list (no full refetch burst)
-          qc.setQueryData<{ items: EventItem[] }>(['events', ''], (old) => {
-            if (!old) return old
-            if (old.items.some((i) => i.id === ev.id)) return old
-            return { items: [ev, ...old.items].slice(0, 80) }
-          })
+          for (const [key, old] of qc.getQueriesData<{ items: EventItem[] }>({ queryKey: ['events'] })) {
+            if (!old) continue
+            const severity = typeof key[1] === 'string' ? key[1] : ''
+            const matching = !severity || severity === ev.severity
+            const items = old.items.filter((item) => item.id !== ev.id)
+            if (matching) items.push(ev)
+            qc.setQueryData(key, { ...old, items: items.sort((a,b) => b.occurred_at.localeCompare(a.occurred_at)).slice(0,80) })
+          }
           if (ev.location_id) touchedRooms.add(ev.location_id)
           if (ev.device_id) touchedDevices.add(ev.device_id)
         } else if (msg.type === 'status' && msg.payload && typeof msg.payload === 'object') {
@@ -79,7 +83,10 @@ export function useLiveWS(enabled: boolean, subscribedRoomId?: string) {
         void qc.invalidateQueries({ queryKey: ['device-view'] })
       } else {
         for (const rid of touchedRooms) {
-          void qc.invalidateQueries({ queryKey: ['room-view', rid] })
+          if (Date.now() - (lastRoomInvalidated.get(rid) ?? 0) > 5000) {
+            lastRoomInvalidated.set(rid,Date.now())
+            void qc.invalidateQueries({ queryKey: ['room-view', rid] })
+          }
         }
         for (const did of touchedDevices) {
           void qc.invalidateQueries({ queryKey: ['device-view', did] })
@@ -104,6 +111,7 @@ export function useLiveWS(enabled: boolean, subscribedRoomId?: string) {
         wsRef.current = ws
 
         ws.onopen = () => {
+          if (closed || wsRef.current !== ws) { ws.close(); return }
           setConnected(true)
           if (roomRef.current) {
             ws.send(JSON.stringify({ sub: `room:${roomRef.current}` }))
@@ -114,6 +122,7 @@ export function useLiveWS(enabled: boolean, subscribedRoomId?: string) {
         }
 
         ws.onclose = () => {
+          if (closed || wsRef.current !== ws) return
           wsRef.current = null
           setConnected(false)
           if (!closed) {
@@ -122,6 +131,7 @@ export function useLiveWS(enabled: boolean, subscribedRoomId?: string) {
         }
 
         ws.onmessage = (e) => {
+          if (closed || wsRef.current !== ws) return
           try {
             queue.push(JSON.parse(String(e.data)) as WSMessage)
             if (!flushTimer) {

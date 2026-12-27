@@ -3,7 +3,10 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -12,17 +15,78 @@ import (
 
 	"dcim/internal/domain"
 	"dcim/internal/profile"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type PGStore struct {
-	Pool *pgxpool.Pool
+	Pool            *pgxpool.Pool
+	BackupUploadDir string
 }
 
+var errDatabasePurpose = errors.New("PostgreSQL database identity does not match the deployment purpose; verify the target and its database comment")
+
 func NewPGStore(ctx context.Context, dsn string) (*PGStore, error) {
+	marker := os.Getenv("TEST_PG_MARKER")
+	name, err := disposableDatabaseName(dsn, marker)
+	if os.Getenv("TEST_PG_DISPOSABLE") != "true" || err != nil {
+		return nil, fmt.Errorf("disposable PostgreSQL requires an explicit _test database URL and an externally provisioned TEST_PG_MARKER")
+	}
+	pg, err := newPGStore(ctx, dsn, func(ctx context.Context, conn *pgx.Conn) error {
+		actualName, actualMarker, err := readDatabaseIdentity(ctx, conn)
+		if err != nil || actualName != name || actualMarker != "siteward:test:"+marker {
+			return fmt.Errorf("disposable PostgreSQL database identity or marker does not match")
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("disposable PostgreSQL unavailable or its identity could not be verified")
+	}
+	return pg, nil
+}
+
+func disposableDatabaseName(dsn, marker string) (string, error) {
+	addr, err := url.Parse(dsn)
+	if err == nil && (addr.Scheme == "postgres" || addr.Scheme == "postgresql") && addr.Hostname() != "" && !strings.Contains(addr.Host, ",") {
+		name := strings.TrimPrefix(addr.Path, "/")
+		cfg, parseErr := pgxpool.ParseConfig(dsn)
+		if parseErr == nil && len(name) > len("_test") && strings.HasSuffix(name, "_test") && !strings.Contains(name, "/") &&
+			cfg.ConnConfig.Database == name && cfg.ConnConfig.Host == addr.Hostname() &&
+			len(marker) >= 16 && strings.TrimSpace(marker) == marker {
+			return name, nil
+		}
+	}
+	return "", fmt.Errorf("invalid disposable PostgreSQL configuration")
+}
+
+func readDatabaseIdentity(ctx context.Context, conn *pgx.Conn) (name, marker string, err error) {
+	err = conn.QueryRow(ctx, `SELECT pg_catalog.current_database(), COALESCE(pg_catalog.shobj_description(oid, 'pg_database'), '')
+		FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database()`).Scan(&name, &marker)
+	return name, marker, err
+}
+
+func NewPGStoreForPurpose(ctx context.Context, dsn, purpose string) (*PGStore, error) {
+	switch purpose {
+	case "development", "production", "demo":
+	default:
+		return nil, fmt.Errorf("invalid SITEWARD_DATABASE_PURPOSE: expected development, production or demo")
+	}
+	return newPGStore(ctx, dsn, func(ctx context.Context, conn *pgx.Conn) error {
+		name, marker, err := readDatabaseIdentity(ctx, conn)
+		if err != nil {
+			return fmt.Errorf("could not read PostgreSQL database identity")
+		}
+		if !strings.HasSuffix(name, "_test") && (marker == "siteward:"+purpose || (purpose == "development" && marker == "")) {
+			return nil
+		}
+		return errDatabasePurpose
+	})
+}
+
+func newPGStore(ctx context.Context, dsn string, checkConnection func(context.Context, *pgx.Conn) error) (*PGStore, error) {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
-		return nil, fmt.Errorf("parse dsn: %w", err)
+		return nil, fmt.Errorf("invalid PostgreSQL connection configuration")
 	}
 	maxConns := int32(32)
 	if raw := strings.TrimSpace(os.Getenv("PG_MAX_CONNS")); raw != "" {
@@ -36,15 +100,23 @@ func NewPGStore(ctx context.Context, dsn string) (*PGStore, error) {
 	cfg.MaxConnIdleTime = 5 * time.Minute
 	cfg.HealthCheckPeriod = 30 * time.Second
 	cfg.ConnConfig.ConnectTimeout = 5 * time.Second
+	cfg.AfterConnect = checkConnection
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("connect pg: %w", err)
+		return nil, fmt.Errorf("could not create PostgreSQL pool")
 	}
 	if err := pool.Ping(ctx); err != nil {
 		pool.Close()
-		return nil, fmt.Errorf("ping pg: %w", err)
+		if errors.Is(err, errDatabasePurpose) {
+			return nil, errDatabasePurpose
+		}
+		return nil, fmt.Errorf("could not connect to PostgreSQL or verify its identity")
 	}
-	return &PGStore{Pool: pool}, nil
+	uploadDir := os.Getenv("UPLOAD_DIR")
+	if uploadDir == "" {
+		uploadDir = filepath.Join("data", "uploads")
+	}
+	return &PGStore{Pool: pool, BackupUploadDir: uploadDir}, nil
 }
 
 // RunScaleMaintenance ensures future monthly partitions exist on events_archive & audit_logs_archive
@@ -55,6 +127,8 @@ func (s *PGStore) RunScaleMaintenance(ctx context.Context) (eventsArchived, audi
 	}
 	if evCnt, evErr := s.ArchiveOldResolvedEvents(ctx, 30); evErr == nil {
 		eventsArchived = evCnt
+	} else {
+		return 0, 0, fmt.Errorf("archive events: %w", evErr)
 	}
 	cutoffAudit := time.Now().AddDate(0, 0, -90)
 	if tag, aErr := s.Pool.Exec(ctx, `
@@ -63,6 +137,8 @@ func (s *PGStore) RunScaleMaintenance(ctx context.Context) (eventsArchived, audi
 		)
 		INSERT INTO audit_logs_archive SELECT * FROM moved ON CONFLICT (id, occurred_at) DO NOTHING`, cutoffAudit); aErr == nil {
 		auditArchived = tag.RowsAffected()
+	} else {
+		return eventsArchived, 0, fmt.Errorf("archive audit: %w", aErr)
 	}
 	return eventsArchived, auditArchived, nil
 }
@@ -104,11 +180,24 @@ var DefaultMigrationFiles = []string{
 	"017_user_token_revocation.sql",
 	"018_device_profile_lifecycle.sql",
 	"019_profile_form_factor_and_rack_weight.sql",
+	"020_delivery_and_ha.sql",
+	"021_rack_placement_guard.sql",
 }
 
 // RunMigrations acquires a dedicated single connection for pg_advisory_lock so session locks
 // always unlock on the exact same connection, and records applied versions in schema_migrations.
 func (s *PGStore) RunMigrations(ctx context.Context, migrationsDir string, files []string) error {
+	scripts := make(map[string]string, len(files))
+	for _, name := range files {
+		raw, err := os.ReadFile(filepath.Join(migrationsDir, name))
+		if err != nil {
+			return fmt.Errorf("read migration %s: %w", name, err)
+		}
+		if len(strings.TrimSpace(string(raw))) == 0 {
+			return fmt.Errorf("empty migration %s", name)
+		}
+		scripts[name] = string(raw)
+	}
 	conn, err := s.Pool.Acquire(ctx)
 	if err != nil {
 		return fmt.Errorf("acquire migration connection: %w", err)
@@ -132,23 +221,21 @@ func (s *PGStore) RunMigrations(ctx context.Context, migrationsDir string, files
 
 	for _, name := range files {
 		var already bool
-		_ = conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = $1)`, name).Scan(&already)
+		if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = $1)`, name).Scan(&already); err != nil {
+			return fmt.Errorf("lookup migration %s: %w", name, err)
+		}
 		if already {
 			continue
 		}
-		migPath := filepath.Join(migrationsDir, name)
-		if _, statErr := os.Stat(migPath); statErr != nil {
-			continue
-		}
-		sqlBytes, err := os.ReadFile(migPath)
+		err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, scripts[name]); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, `INSERT INTO schema_migrations (version) VALUES ($1)`, name)
+			return err
+		})
 		if err != nil {
-			return fmt.Errorf("read migration %s: %w", name, err)
-		}
-		if _, err := conn.Exec(ctx, string(sqlBytes)); err != nil {
 			return fmt.Errorf("apply migration %s: %w", name, err)
-		}
-		if _, err := conn.Exec(ctx, `INSERT INTO schema_migrations (version) VALUES ($1) ON CONFLICT (version) DO NOTHING`, name); err != nil {
-			return fmt.Errorf("record migration %s: %w", name, err)
 		}
 	}
 	return nil
@@ -302,6 +389,7 @@ func (s *PGStore) ListRacks(ctx context.Context, roomID string) ([]domain.Rack, 
 	if err != nil {
 		return nil, err
 	}
+	occupied := map[string]map[int]struct{}{}
 	for _, d := range devs {
 		if d.RackID == nil {
 			continue
@@ -309,8 +397,18 @@ func (s *PGStore) ListRacks(ctx context.Context, roomID string) ([]domain.Rack, 
 		if idx, ok := rackIdx[*d.RackID]; ok {
 			racks[idx].Devices = append(racks[idx].Devices, d)
 			racks[idx].DeviceCount++
-			racks[idx].UsedU += int(d.USize)
-			racks[idx].EstPowerW += int(float64(d.RatedPowerW) * 0.45)
+			if occupied[*d.RackID] == nil {
+				occupied[*d.RackID] = map[int]struct{}{}
+			}
+			if d.UPosition != nil && (d.MountFace == "front" || d.MountFace == "rear") {
+				for u := *d.UPosition; u < *d.UPosition+int(math.Ceil(d.USize)); u++ {
+					occupied[*d.RackID][u] = struct{}{}
+				}
+			}
+			racks[idx].UsedU = len(occupied[*d.RackID])
+			if d.Category != "ups" && d.Category != "pdu" && d.Category != "ups_battery" {
+				racks[idx].EstPowerW += int(float64(d.RatedPowerW) * 0.45)
+			}
 			racks[idx].EstWeightKG += d.WeightKG
 		}
 	}
@@ -466,7 +564,7 @@ func (s *PGStore) UpdateDevice(ctx context.Context, deviceID, actor string, patc
 		    asset_tag = COALESCE($3, asset_tag),
 		    mgmt_ip = COALESCE($4, mgmt_ip),
 		    u_position = COALESCE($5, u_position),
-		    attrs = CASE WHEN $6::jsonb IS NOT NULL THEN COALESCE(attrs, '{}'::jsonb) || $6::jsonb ELSE attrs END,
+		    attrs = CASE WHEN $6::jsonb IS NOT NULL THEN jsonb_strip_nulls(COALESCE(attrs, '{}'::jsonb) || $6::jsonb) ELSE attrs END,
 		    rack_id = CASE WHEN $8::text IS NULL THEN rack_id WHEN $8::text = '' THEN NULL ELSE $8::uuid END,
 		    mount_face = COALESCE($9, mount_face),
 		    serial_number = COALESCE($10, serial_number),
@@ -549,7 +647,7 @@ func (s *PGStore) UpdateInterface(ctx context.Context, ifID, actor string, patch
 		SET description = COALESCE($2, description),
 		    peer_label = COALESCE($3, peer_label),
 		    admin_status = COALESCE($4, admin_status),
-		    attrs = CASE WHEN $5::jsonb IS NOT NULL THEN COALESCE(attrs, '{}'::jsonb) || $5::jsonb ELSE attrs END
+		    attrs = CASE WHEN $5::jsonb IS NOT NULL THEN jsonb_strip_nulls(COALESCE(attrs, '{}'::jsonb) || $5::jsonb) ELSE attrs END
 		WHERE id = $1`, ifID, patch.Description, patch.PeerLabel, patch.AdminStatus, attrsBytes)
 	if err == nil {
 		diffJSON, _ := json.Marshal(patch)

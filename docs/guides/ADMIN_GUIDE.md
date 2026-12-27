@@ -80,6 +80,31 @@
 
 ## 5. 可选外部边缘增强与 HA 验证
 
-1. **边缘指标磁盘断点续传（可选）**：当分支机房无法直连中心或规模巨大时，可参考 [deploy/telegraf.edge.example.conf](./deploy/telegraf.edge.example.conf) 与 [deploy/vmagent-edge.yml](./deploy/vmagent-edge.yml)，通过 `POST /api/v1/ingest/prometheus` 或外接 `victoriametrics` 上报（需 `--profile external-tsdb`）。
-2. **边缘只读配置推模式（可选）**：参考 [deploy/oxidized.edge.example.yaml](./deploy/oxidized.edge.example.yaml)，通过 `POST /api/v1/edge/config-push` 主动推送；中心可控网络内可直接使用内置 `POST /api/v1/devices/{id}/collect-config` 免部署 Oxidized。
-3. **双节点 HA 故障切换演练**：启动 Docker Compose `--profile ha` 后运行 [deploy/verify-ha.sh](./deploy/verify-ha.sh)，验证停止 `dcim-node-1` 后 `dcim-node-2` 在 10 秒内自动接管 Leader。
+1. **边缘指标磁盘断点续传（可选）**：当分支机房无法直连中心或规模巨大时，可参考 [deploy/telegraf.edge.example.conf](../../deploy/telegraf.edge.example.conf) 与 [deploy/vmagent-edge.yml](../../deploy/vmagent-edge.yml)，通过 `POST /api/v1/ingest/prometheus` 或外接 `victoriametrics` 上报（需 `--profile external-tsdb`）。
+2. **边缘只读配置推模式（可选）**：参考 [deploy/oxidized.edge.example.yaml](../../deploy/oxidized.edge.example.yaml)，通过 `POST /api/v1/edge/config-push` 主动推送；中心可控网络内可直接使用内置 `POST /api/v1/devices/{id}/collect-config` 免部署 Oxidized。
+3. **双节点 HA 故障切换演练**：启动 Docker Compose `--profile ha` 后运行 [deploy/verify-ha.sh](../../deploy/verify-ha.sh)，验证停止 `dcim-node-1` 后 `dcim-node-2` 在 10 秒内自动接管 Leader。
+
+## 旧角色升级
+
+从 001 升级前先备份，清点旧 operator 所属职场。002 将该旧角色转为停用的 viewer，不自动授予全局权限。管理员按实际职责重新分配角色和范围、确认无误后再启用；已有其他角色不变。生产与演示环境禁止共用项目名、环境文件或卷。
+
+
+### 只读 SSH 采集的容器配置
+
+需要自动只读配置抓取时，在受控运行配置中设置 `DEVICE_SSH_USER`、`DEVICE_SSH_PASS`，并使用 `deploy/docker-compose.ssh.yml` 覆盖文件只读挂载已核验的 known_hosts。设置 `SSH_KNOWN_HOSTS_FILE_HOST` 为宿主文件路径；该覆盖将容器内路径设为 `/run/siteward/known_hosts`，启用严格主机密钥验证和自动备份。未提供 known_hosts 时自动抓取启动会明确失败。不要把凭据或真实主机清单提交到仓库。
+
+```sh
+docker compose -f deploy/docker-compose.prod.yml -f deploy/docker-compose.ssh.yml up -d
+```
+
+
+### 备份 v3 与恢复范围
+
+v3 同时保留型号、采集器、事件、机柜承重、手工 Wiki 标记、飞检计划及附件内容。恢复时先写依赖记录；同 slug 型号保留目标库 ID 并重新映射设备及事故引用；缺文件、缺外键或文件冲突会拒绝提交。附件内容总计上限 32 MiB，manifest 与导入载荷上限 64 MiB，超限导出明确失败。v2 仍可导入，但旧包未包含的数据无法凭空恢复。自动 S3 备份按目的地分别检查成功时间；本地成功不会推迟失败的 S3 重试。
+
+目录的标准兜底型号不猜测具体厂商、功率或 U 高。没有标准采集协议时使用 asset-only 的 `none` 协议并明确展示能力边界；原生采集当前支持 SNMP，边缘编译支持 SNMP/Modbus，其他协议返回明确未支持结果，需使用相应外部适配器。
+
+
+### 构建能力与运行开关
+
+生产 Compose 默认本地构建不加标签，与标准预构建 full 镜像能力一致，遥测和演示在运行时默认关闭。`GO_BUILD_TAGS="nodemo notelemetry"` 是明确的本地精简构建选择；该构建不包含模拟器依赖或时序实现，不能用运行开关重新打开。给精简产物单独使用镜像标签，避免与 full 镜像混淆。开启被裁剪能力会明确拒绝启动。Demo 使用 full 能力和独立数据库/卷；禁止复用生产数据。

@@ -34,19 +34,10 @@ func MaskWebhookURL(raw string) string {
 var ErrNoNotificationChannelEnabled = errors.New("未启用任何通知通道（钉钉/企业微信/飞书）或 Webhook 地址为空")
 
 // NotificationChannelResult describes delivery status for one webhook channel.
-type NotificationChannelResult struct {
-	Channel    string `json:"channel"`
-	Sent       bool   `json:"sent"`
-	HTTPStatus int    `json:"http_status,omitempty"`
-	Target     string `json:"-"`
-	Error      string `json:"error,omitempty"`
-}
+type NotificationChannelResult = domain.NotificationChannelResult
 
 // NotificationDispatchReport summarizes a multi-channel notification dispatch attempt.
-type NotificationDispatchReport struct {
-	TotalSent int                         `json:"total_sent"`
-	Results   []NotificationChannelResult `json:"results"`
-}
+type NotificationDispatchReport = domain.NotificationDispatchReport
 
 func cleanAtPhones(atPhones []string) []string {
 	var clean []string

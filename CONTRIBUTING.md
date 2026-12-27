@@ -38,6 +38,12 @@ make dev-frontend
 Before opening a Pull Request, please run the relevant checks locally:
 
 ### Backend (`backend/`)
+
+Live tests never fall back to application database settings. Use a fresh PostgreSQL 16 database on an isolated instance. Set `TEST_PG_DSN` to the explicit URL of a database ending in `_test`, `TEST_PG_DISPOSABLE=true`, and `TEST_PG_MARKER` to a unique opaque marker of at least 16 characters (not a credential). The provisioner must set the database comment to `siteward:test:<marker>` before running tests; the tests check it on every new connection and never provision it themselves. Do not mark an application database for testing.
+
+For Docker, put `TEST_PG_PASSWORD` and `TEST_PG_MARKER` in an untracked `deploy/.env.test` (restrict permissions; optionally set `TEST_PG_PORT`, default `55432`). Run `make up-test-pg`. Use its `siteward_test` database and export the same marker for `make test-backend`. After verifying the project is `siteward-test`, remove only that disposable stack and its volume with `docker compose --env-file deploy/.env.test -f deploy/docker-compose.test.yml down --volumes`; use a new marker and volume for the next run. Do not reuse the app's configuration or volumes.
+
+With no `TEST_PG_DSN`, live tests skip unless `REQUIRE_LIVE_PG=true`. Set that flag for live verification; a wrong marker or an unavailable configured target always fails. For a test-free application rehearsal, use a separate database marked for that deployment, not the test database.
 ```sh
 cd backend
 go vet ./...

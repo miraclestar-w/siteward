@@ -65,18 +65,23 @@ func TestCompileTelegrafConfigMatchesCanonicalContract(t *testing.T) {
 	requiredTokens := []string{
 		`device_id = "dev-uuid-1"`,
 		`name = "if_name"`,
-		`name = "dcim_if_in_octets_total"`,
-		`name = "dcim_if_out_octets_total"`,
-		`name = "dcim_if_optical_rx_dbm"`,
-		`name = "dcim_dev_cpu_pct"`,
+		`name = "in_octets_total"`,
+		`name = "out_octets_total"`,
+		`name = "optical_rx_dbm"`,
+		`name = "dev_cpu_pct"`,
 		`pause_between_requests = "200ms"`,
 		`slave_id = 2`,
-		`name = "dcim_env_temp_c"`,
+		`name = "env_temp_c"`,
 	}
 	for _, tok := range requiredTokens {
 		if !strings.Contains(cfg, tok) {
 			t.Fatalf("compiled Telegraf config missing %q:\n%s", tok, cfg)
 		}
+	}
+	_, modbus, hasModbus := strings.Cut(cfg, "[[inputs.modbus]]\n")
+	fields, tags, hasTags := strings.Cut(modbus, "[inputs.modbus.tags]\n")
+	if !hasModbus || !hasTags || !strings.Contains(fields, "holding_registers = [") || !strings.Contains(tags, `device_id = "dev-uuid-2"`) {
+		t.Fatal("Modbus registers must be defined in the plugin table, before its tags subtable")
 	}
 }
 

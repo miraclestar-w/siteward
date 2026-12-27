@@ -77,7 +77,7 @@ export function GovernanceSnapshotModal({
   onCreate: () => void
   onCopyUrl: (snap: GovernanceSnapshot) => void
   onPreview: (token: string) => void
-  onDelete: (id: string) => void
+  onDelete?: (id: string) => void
   onClose: () => void
 }) {
   return (
@@ -148,9 +148,9 @@ export function GovernanceSnapshotModal({
                   >
                     预览
                   </button>
-                  <button onClick={() => onDelete(snap.id)} className="sw-btn-ghost py-1 px-1.5 text-rose-400" title="删除快照">
+                  {onDelete && <button onClick={() => onDelete(snap.id)} className="sw-btn-ghost py-1 px-1.5 text-rose-400" title="删除快照">
                     <Trash2 size={12} />
-                  </button>
+                  </button>}
                 </div>
               </div>
             ))
@@ -163,6 +163,7 @@ export function GovernanceSnapshotModal({
 export function GovernancePlanModal({
   latestPlan,
   canWrite,
+  canGenerate = canWrite,
   defaultTemplateId,
   generating,
   onGenerate,
@@ -171,6 +172,7 @@ export function GovernancePlanModal({
 }: {
   latestPlan?: InspectionPlan
   canWrite: boolean
+  canGenerate?: boolean
   defaultTemplateId?: string
   generating: boolean
   onGenerate: () => void
@@ -183,7 +185,7 @@ export function GovernancePlanModal({
       subtitle="先纳入必检（逾期/新改造/近期故障/单线），再从候选池按确定性随机种子抽样补足覆盖率"
       onClose={onClose}
     >
-      {canWrite && (
+      {canGenerate && (
         <div className="flex justify-end">
           <button disabled={generating} onClick={onGenerate} className="sw-btn py-1 px-2.5">
             {generating ? '生成中...' : '重新抽签生成'}

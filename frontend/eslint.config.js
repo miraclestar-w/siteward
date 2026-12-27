@@ -28,4 +28,27 @@ export default tseslint.config(
       ],
     },
   },
+  {
+    files: ['src/{api,lib,components,features}/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: [{
+          regex: '^[.]{1,2}/(?:.*/)?(app|pages)(/|$)',
+          message: '底层模块不能依赖 app/pages；共享契约放 lib，业务用例放 features。',
+        }],
+      }],
+    },
+  },
+  {
+    files: ['src/{api,lib}/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: [{
+          regex: '^[.]{1,2}/(?:.*/)?(app|pages|components|features)(/|$)',
+          message: 'API 与共享库不能反向依赖页面、组件或业务用例。',
+        }],
+      }],
+    },
+  },
+
 )

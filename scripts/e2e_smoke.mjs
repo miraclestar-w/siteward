@@ -10,11 +10,13 @@
  *   ADMIN_PASS (required)
  *   METRICS_TOKEN (optional, verifies /metrics auth when set)
  *   MOCK_WEBHOOK_URL (optional, e.g. http://127.0.0.1:18099)
- *   MODE = "prod" | "browser" (default "prod")
+ *   MODE = "prod" | "api" | "browser" | "offline" | "integrity" (default "prod")
  */
 
+import { createHash } from 'node:crypto'
+import { inflateRawSync } from 'node:zlib'
 import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -48,6 +50,32 @@ async function apiReq(path, opts = {}, auth = '') {
     // non-json response (e.g. HTML or Prometheus text)
   }
   return { status: res.status, text, json, headers: res.headers }
+}
+
+function verifyEvidenceZIP(buffer) {
+  const end=buffer.lastIndexOf(Buffer.from([0x50,0x4b,0x05,0x06]));assert(end>=0,'ZIP central directory is missing')
+  let cursor=buffer.readUInt32LE(end+16)
+  const count=buffer.readUInt16LE(end+10),files=new Map()
+  for(let index=0;index<count;index++) {
+    assert(buffer.readUInt32LE(cursor)===0x02014b50,'invalid ZIP directory entry')
+    const method=buffer.readUInt16LE(cursor+10),size=buffer.readUInt32LE(cursor+20)
+    const names=buffer.readUInt16LE(cursor+28),extra=buffer.readUInt16LE(cursor+30),comment=buffer.readUInt16LE(cursor+32)
+    const offset=buffer.readUInt32LE(cursor+42),name=buffer.subarray(cursor+46,cursor+46+names).toString('utf8')
+    const dataOffset=offset+30+buffer.readUInt16LE(offset+26)+buffer.readUInt16LE(offset+28)
+    const compressed=buffer.subarray(dataOffset,dataOffset+size)
+    assert(method===0||method===8,'unsupported ZIP compression')
+    files.set(name,method===8?inflateRawSync(compressed):compressed)
+    cursor+=46+names+extra+comment
+  }
+  const manifest=files.get('MANIFEST.sha256')?.toString('utf8');assert(manifest,'missing checksum manifest')
+  let checked=0
+  for(const line of manifest.split('\n')) {
+    const match=line.match(/^([0-9a-f]{64})  (.+?)  \((\d+) bytes\)$/);if(!match)continue
+    const data=files.get(match[2]);assert(data&&data.length===Number(match[3]),'manifest file or size mismatch')
+    assert(createHash('sha256').update(data).digest('hex')===match[1],'evidence file checksum mismatch');checked++
+  }
+  assert(checked===files.size-1,'manifest did not cover every evidence file')
+  return checked
 }
 
 async function runProdDrill() {
@@ -147,8 +175,15 @@ async function runProdDrill() {
 async function runClosureFlow(token) {
   console.log('\n[E2E] === Part 2: Core Governance Closure Flow (Inspect -> Rectify -> Verify -> Snapshot -> PDF) ===')
 
+  if (process.env.FRESH === 'true') {
+    for (const endpoint of ['/api/v1/racks','/api/v1/devices','/api/v1/governance/inspections','/api/v1/governance/rectifications','/api/v1/governance/incidents','/api/v1/governance/vendors','/api/v1/governance/circuits']) {
+      const response=await apiReq(endpoint,{},token)
+      assert(response.status===200 && (response.json?.items===null || (Array.isArray(response.json?.items) && response.json.items.length===0)), `fresh database contains business data or invalid list response at ${endpoint}`)
+    }
+  }
   const locs = await apiReq('/api/v1/locations/tree', {}, token)
   assert(locs.status === 200, `locations/tree failed: ${locs.status}`)
+  if (process.env.FRESH === 'true') assert((locs.json?.rooms ?? []).length === 0, 'fresh database contains business rooms')
   let roomId = Array.isArray(locs.json?.rooms) && locs.json.rooms.length > 0 ? locs.json.rooms[0].id : ''
   if (!roomId) {
     const createLoc = await apiReq(
@@ -173,6 +208,7 @@ async function runClosureFlow(token) {
   }
 
   const templates = await apiReq('/api/v1/governance/checklists', {}, token)
+  if (process.env.FRESH === 'true') assert((templates.json?.items ?? []).length === 0, 'fresh database contains checklist templates')
   assert(templates.status === 200, `list checklists failed: ${templates.status}`)
   let tplId = Array.isArray(templates.json?.items) && templates.json.items.length > 0 ? templates.json.items[0].id : ''
   if (!tplId) {
@@ -203,7 +239,20 @@ async function runClosureFlow(token) {
   // 2. Load inspection detail & mark first item fail (with photo evidence) and pass remaining required items
   const insDetail = await apiReq(`/api/v1/governance/inspections/${insId}`, {}, token)
   assert(insDetail.status === 200 && Array.isArray(insDetail.json?.items) && insDetail.json.items.length > 0, 'inspection has no items')
-  const samplePhoto = ['/api/v1/governance/evidence/e2e-sample.jpg']
+  const uploadEvidence = async (entityId, entityType) => {
+    const photo = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000b49444154789c636000020000050001a5f645400000000049454e44ae426082', 'hex')
+    const form = new FormData()
+    form.append('file', new Blob([photo], { type: 'image/png' }), 'fixture.png')
+    form.append('location_id', roomId); form.append('entity_type', entityType); form.append('entity_id', entityId)
+    const headers = token.startsWith('Cookie:') ? { Cookie: token.slice(7).trim() } : { Authorization: `Bearer ${token}` }
+    const response = await fetch(`${API_BASE}/api/v1/governance/attachments`, { method: 'POST', headers, body: form })
+    const body = await response.json()
+    assert(response.status === 201 && body.url, `evidence upload failed: ${response.status}`)
+    const downloaded = await fetch(`${API_BASE}${body.url}`, { headers })
+    assert(downloaded.status === 200 && Buffer.from(await downloaded.arrayBuffer()).equals(photo), 'evidence readback differs')
+    return body.url
+  }
+  const samplePhoto = [await uploadEvidence(insId, 'inspection')]
   for (let idx = 0; idx < insDetail.json.items.length; idx++) {
     const it = insDetail.json.items[idx]
     const isFirst = idx === 0
@@ -213,7 +262,7 @@ async function runClosureFlow(token) {
         method: 'PATCH',
         body: JSON.stringify({
           result: isFirst ? 'fail' : 'pass',
-          remark: isFirst ? 'E2E 回归模拟缺陷：弱电间门禁告警异常' : 'E2E 正常核验',
+          notes: isFirst ? 'E2E 回归模拟缺陷：弱电间门禁告警异常' : 'E2E 正常核验',
           photo_urls: isFirst || it.require_photo ? samplePhoto : [],
         }),
       },
@@ -248,15 +297,19 @@ async function runClosureFlow(token) {
 
   const submitRes = await apiReq(
     `/api/v1/governance/rectifications/${spawned.id}/submit`,
-    { method: 'POST', body: JSON.stringify({ notes: 'E2E 已完成门禁整改', evidence_urls: samplePhoto }) },
+    { method: 'POST', body: JSON.stringify({ fix_notes: 'E2E 已完成门禁整改', fix_evidence_urls: [await uploadEvidence(spawned.id, 'rectification')] }) },
     token,
   )
   assert(submitRes.status === 200, `submit rectification failed: ${submitRes.status} ${submitRes.text}`)
 
+  const submittedDetail = await apiReq('/api/v1/governance/rectifications', {}, token)
+  const submittedRecord = submittedDetail.json?.items?.find((item) => item.id === spawned.id)
+  assert(submittedRecord?.fix_notes === 'E2E 已完成门禁整改' && submittedRecord?.fix_evidence_urls?.length === 1, 'rectification evidence or notes were not persisted')
+
   // Verify segregation-of-duties compliance: same submitter must be blocked (400)
   const selfVerify = await apiReq(
     `/api/v1/governance/rectifications/${spawned.id}/verify`,
-    { method: 'POST', body: JSON.stringify({ decision: 'verified', notes: 'self-verify should fail' }) },
+    { method: 'POST', body: JSON.stringify({ decision: 'verified', verify_notes: 'self-verify should fail' }) },
     token,
   )
   assert(selfVerify.status === 400, `four-eyes segregation expected 400 for self-verify, got ${selfVerify.status}`)
@@ -285,7 +338,7 @@ async function runClosureFlow(token) {
 
   const verifyRes = await apiReq(
     `/api/v1/governance/rectifications/${spawned.id}/verify`,
-    { method: 'POST', body: JSON.stringify({ decision: 'verified', notes: 'E2E 复核通过关闭' }) },
+    { method: 'POST', body: JSON.stringify({ decision: 'verified', verify_notes: 'E2E 复核通过关闭' }) },
     revCookie,
   )
   assert(verifyRes.status === 200, `verify rectification failed: ${verifyRes.status} ${verifyRes.text}`)
@@ -588,6 +641,7 @@ async function runClosureFlow(token) {
       bundleBuf.includes(Buffer.from('MANIFEST.sha256')),
     `evidence bundle ZIP invalid: status=${bundleRes.status} len=${bundleBuf.length}`,
   )
+  verifyEvidenceZIP(bundleBuf)
   const importedDevHit = searchRes.json.devices.find((d) => d.title === 'E2E-CSV-SW-OK')
   assert(importedDevHit && importedDevHit.id, 'imported device id missing for timeline check')
   const timelineRes = await apiReq(`/api/v1/devices/${encodeURIComponent(importedDevHit.id)}/timeline?limit=20`, {}, token)
@@ -856,11 +910,12 @@ function findChromeBinary() {
   return candidates.find((p) => existsSync(p)) || candidates[0]
 }
 
-async function runBrowserE2E(shareToken) {
+async function runBrowserE2E(shareToken, offlineInspectionId) {
   console.log(`\n[E2E] === Part 3: Real Headless Chrome UI E2E Regression (${WEB_BASE}) ===`)
   const chromeBin = findChromeBinary()
   const userDataDir = mkdtempSync(join(tmpdir(), 'siteward-chrome-e2e-'))
-  const debugPort = 19222
+  let debugOrigin = ''
+  let browserSocket
 
   const chrome = spawn(
     chromeBin,
@@ -869,14 +924,26 @@ async function runBrowserE2E(shareToken) {
       '--no-sandbox',
       '--disable-gpu',
       '--window-size=1440,900',
-      `--remote-debugging-port=${debugPort}`,
+      // Avoid macOS keychain prompts in an isolated test HOME.
+      ...(process.platform === 'darwin' ? ['--password-store=basic', '--use-mock-keychain'] : []),
+      '--remote-debugging-port=0',
       `--user-data-dir=${userDataDir}`,
       'about:blank',
     ],
-    { stdio: 'ignore' },
+    { stdio: ['ignore', 'ignore', 'pipe'] },
   )
+  // Discover this process's endpoint, never another session's fixed port.
+  let startupOutput = ''
+  let startupError
+  chrome.on('error', (error) => { startupError = error })
+  chrome.stderr.on('data', (chunk) => {
+    startupOutput = (startupOutput + String(chunk)).slice(-8192)
+    const endpoint = startupOutput.match(/DevTools listening on (ws:\/\/[^\s]+)/)?.[1]
+    if (endpoint) debugOrigin = new URL(endpoint).origin.replace('ws:', 'http:')
+  })
 
   const cleanup = () => {
+    browserSocket?.close()
     try {
       chrome.kill('SIGTERM')
     } catch {
@@ -893,8 +960,11 @@ async function runBrowserE2E(shareToken) {
     // Wait for CDP endpoint
     let wsUrl = ''
     for (let i = 0; i < 40; i++) {
+      if (startupError) throw startupError
+      assert(chrome.exitCode === null, 'Headless Chrome exited before its CDP endpoint became ready')
       try {
-        const res = await fetch(`http://127.0.0.1:${debugPort}/json`)
+        if (!debugOrigin) throw new Error('Waiting for owned Chrome endpoint')
+        const res = await fetch(`${debugOrigin}/json`, { signal: AbortSignal.timeout(2000) })
         const tabs = await res.json()
         const pageTab = tabs.find((t) => t.type === 'page' && t.webSocketDebuggerUrl)
         if (pageTab) {
@@ -909,9 +979,11 @@ async function runBrowserE2E(shareToken) {
     assert(wsUrl, 'Failed to connect to headless Chrome CDP')
 
     const ws = new WebSocket(wsUrl)
+    browserSocket = ws
     await new Promise((resolve, reject) => {
-      ws.addEventListener('open', resolve, { once: true })
-      ws.addEventListener('error', reject, { once: true })
+      const timer = setTimeout(() => reject(new Error('CDP connection timeout')), 10000)
+      ws.addEventListener('open', () => { clearTimeout(timer); resolve() }, { once: true })
+      ws.addEventListener('error', () => { clearTimeout(timer); reject(new Error('CDP connection failed')) }, { once: true })
     })
 
     let seq = 1
@@ -934,11 +1006,26 @@ async function runBrowserE2E(shareToken) {
       }
     })
 
+    const rejectPending = () => {
+      for (const { reject } of pending.values()) reject(new Error('CDP connection closed'))
+      pending.clear()
+    }
+    ws.addEventListener('close', rejectPending)
+    ws.addEventListener('error', rejectPending)
+
     const send = (method, params = {}) =>
       new Promise((resolve, reject) => {
         const id = seq++
-        pending.set(id, { resolve, reject })
-        ws.send(JSON.stringify({ id, method, params }))
+        const timer = setTimeout(() => {
+          pending.delete(id)
+          reject(new Error(`CDP command timeout: ${method}`))
+        }, 15000)
+        pending.set(id, {
+          resolve: (result) => { clearTimeout(timer); resolve(result) },
+          reject: (error) => { clearTimeout(timer); reject(error) },
+        })
+        try { ws.send(JSON.stringify({ id, method, params })) }
+        catch (error) { pending.get(id).reject(error); pending.delete(id) }
       })
 
     const evalJS = async (expression) => {
@@ -950,11 +1037,11 @@ async function runBrowserE2E(shareToken) {
     const waitForText = async (needle, timeoutMs = 12000) => {
       const start = Date.now()
       while (Date.now() - start < timeoutMs) {
-        const bodyText = await evalJS('document.body.innerText || ""')
+        const bodyText = await evalJS('document.body?.innerText || ""')
         if (String(bodyText).includes(needle)) return true
         await new Promise((r) => setTimeout(r, 250))
       }
-      const sample = String(await evalJS('document.body.innerText || ""')).slice(0, 400)
+      const sample = String(await evalJS('document.body?.innerText || ""')).slice(0, 400)
       throw new Error(`Timed out waiting for text "${needle}". Page text: ${sample}`)
     }
 
@@ -1044,6 +1131,46 @@ async function runBrowserE2E(shareToken) {
     await waitForText('飞书自定义机器人 Webhook')
     console.log('  [PASS] Settings -> Notifications renders DingTalk, WeCom & Feishu multi-channel webhook controls')
 
+    if (offlineInspectionId) {
+      await send('Network.enable')
+      await send('Page.navigate', { url: `${WEB_BASE}/m/inspect/${offlineInspectionId}` })
+      const prepared = async () => await evalJS(`(() => {const grant=JSON.parse(localStorage.getItem('siteward_offline_access_v1')||'null');return Boolean(grant?.inspections?.includes(${JSON.stringify(offlineInspectionId)})&&navigator.serviceWorker.controller)})()`)
+      const deadline=Date.now()+15000
+      while (!await prepared() && Date.now()<deadline) await new Promise((resolve)=>setTimeout(resolve,100))
+      assert(await prepared(),'offline inspection or service worker was not prepared')
+      const inputBytes=await evalJS(`new Promise((resolve,reject)=>{const canvas=document.createElement('canvas');canvas.width=800;canvas.height=450;const context=canvas.getContext('2d');context.fillStyle='#0f172a';context.fillRect(0,0,800,450);context.fillStyle='#38bdf8';context.fillText('Synthetic SiteWard evidence',24,40);canvas.toBlob(async(blob)=>{if(!blob)return reject(new Error('synthetic image failed'));resolve([...new Uint8Array(await blob.arrayBuffer())])},'image/png')})`)
+      const photoFile=join(userDataDir,'synthetic.png');writeFileSync(photoFile,Buffer.from(inputBytes))
+      const documentNode=await send('DOM.getDocument')
+      const fileNode=await send('DOM.querySelector',{nodeId:documentNode.root.nodeId,selector:'input[type="file"]'})
+      assert(fileNode.nodeId,'photo file input is unavailable')
+      await send('DOM.setFileInputFiles',{nodeId:fileNode.nodeId,files:[photoFile]})
+      await waitForText('已同步')
+      const photoSaved=await evalJS(`fetch('/api/v1/governance/inspections/${offlineInspectionId}').then((response)=>response.json()).then(async(data)=>{const url=data.items?.[0]?.photo_urls?.[0];if(!url?.startsWith('/api/v1/governance/attachments/'))return false;const response=await fetch(url);const bytes=new Uint8Array(await response.arrayBuffer());return response.ok&&response.headers.get('content-type')?.startsWith('image/jpeg')&&bytes[0]===255&&bytes[1]===216})`)
+      assert(photoSaved,'watermarked JPEG was not associated with its inspection item')
+      console.log('  [PASS] Real browser PNG decoding, JPEG watermark, persistent photo queue, and attachment readback')
+
+      await send('Network.emulateNetworkConditions', { offline:true,latency:0,downloadThroughput:0,uploadThroughput:0 })
+      await send('Page.reload', { ignoreCache:true })
+      await waitForText('离线工作区：')
+      await waitForText('正常')
+      await evalJS(`(() => { const button=[...document.querySelectorAll('button')].find((el)=>el.textContent?.includes('✓ 正常'));if(!button||button.disabled)throw new Error('offline result action unavailable');button.click()})()`)
+      await waitForText('离线暂存')
+      const countDrafts = async () => await evalJS(`new Promise((resolve,reject)=>{const grant=JSON.parse(localStorage.getItem('siteward_offline_access_v1'));const request=indexedDB.open('siteward_offline_v1_'+grant.owner,2);request.onerror=()=>reject(request.error);request.onsuccess=()=>{const db=request.result;const query=db.transaction('drafts','readonly').objectStore('drafts').getAll();query.onsuccess=()=>{resolve(query.result.filter((item)=>item.inspectionId===${JSON.stringify(offlineInspectionId)}).length);db.close()};query.onerror=()=>reject(query.error)}})`)
+      assert(await countDrafts()>0,'offline draft was not persisted')
+      await send('Page.reload', { ignoreCache:true })
+      await waitForText('离线工作区：')
+      assert(await countDrafts()>0,'offline reload lost its draft')
+      await send('Network.emulateNetworkConditions', { offline:false,latency:0,downloadThroughput:10000000,uploadThroughput:10000000 })
+      await send('Page.reload', { ignoreCache:true })
+      await waitForText('返回列表')
+      const syncDeadline=Date.now()+15000
+      while (await countDrafts()>0 && Date.now()<syncDeadline) await new Promise((resolve)=>setTimeout(resolve,100))
+      assert(await countDrafts()===0,'authenticated reconnect did not acknowledge the draft')
+      const result=await evalJS(`fetch('/api/v1/governance/inspections/${offlineInspectionId}').then((res)=>res.json()).then((data)=>data.items?.[0]?.result)`)
+      assert(result==='pass','server did not persist the offline result')
+      console.log('  [PASS] Offline cold reload, persistent draft, and authenticated reconnect synchronization')
+    }
+
     // 4. Logout / clear cookie & open public read-only snapshot URL
     await send('Network.clearBrowserCookies')
     await send('Page.navigate', { url: `${WEB_BASE}/snapshot/${encodeURIComponent(shareToken)}` })
@@ -1062,6 +1189,21 @@ async function runBrowserE2E(shareToken) {
 
 async function main() {
   const token = await runProdDrill()
+  if (MODE === 'integrity') {
+    const response=await fetch(`${API_BASE}/api/v1/governance/reports/monthly/evidence-bundle.zip`,{headers:{Cookie:token.slice(7).trim()}})
+    assert(response.status===200,'evidence export failed')
+    console.log(`  [PASS] Verified every evidence file: ${verifyEvidenceZIP(Buffer.from(await response.arrayBuffer()))} SHA-256 checksums`)
+  }
+  if (MODE === 'offline') {
+    const rooms=await apiReq('/api/v1/locations/tree',{},token)
+    const templates=await apiReq('/api/v1/governance/checklists',{},token)
+    const snapshots=await apiReq('/api/v1/governance/snapshots',{},token)
+    const room=rooms.json?.rooms?.[0], template=templates.json?.items?.find((item)=>item.status==='approved')
+    assert(room&&template,'offline browser fixtures require a room and approved template')
+    const inspection=await apiReq('/api/v1/governance/inspections',{method:'POST',body:JSON.stringify({location_id:room.id,template_id:template.id,inspection_type:'spot_check'})},token)
+    assert(inspection.status===201,'could not prepare the offline inspection')
+    await runBrowserE2E(snapshots.json?.items?.[0]?.share_token,inspection.json.id)
+  }
   if (MODE === 'api' || MODE === 'browser') {
     const { shareToken } = await runClosureFlow(token)
     if (MODE === 'browser') {

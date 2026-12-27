@@ -214,9 +214,9 @@
       "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
       "gridPos": { "h": 7, "w": 8, "x": 8, "y": 15 },
       "targets": [
-        { "expr": "rate(siteward_ingest_accepted_points_total[5m])", "legendFormat": "Ingest Accepted/s" },
-        { "expr": "rate(siteward_ingest_dropped_points_total[5m])", "legendFormat": "Ingest Dropped/s" },
-        { "expr": "rate(siteward_poller_errors_total[5m])", "legendFormat": "Poller Errors/s" }
+        { "expr": "rate(siteward_ingest_flushed_events_total[5m])", "legendFormat": "Ingest Accepted/s" },
+        { "expr": "rate(siteward_ingest_dropped_events_total[5m])", "legendFormat": "Ingest Dropped/s" },
+        { "expr": "rate(siteward_poller_samples_written_total[5m])", "legendFormat": "Poller Written/s" }
       ],
       "fieldConfig": { "defaults": { "unit": "ops", "custom": { "fillOpacity": 12 } } }
     },
@@ -227,8 +227,8 @@
       "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
       "gridPos": { "h": 7, "w": 8, "x": 16, "y": 15 },
       "targets": [
-        { "expr": "go_goroutines", "legendFormat": "Goroutines" },
-        { "expr": "go_memstats_heap_alloc_bytes / 1048576", "legendFormat": "Heap Alloc (MiB)" }
+        { "expr": "siteward_go_goroutines", "legendFormat": "Goroutines" },
+        { "expr": "siteward_go_mem_alloc_bytes / 1048576", "legendFormat": "Heap Alloc (MiB)" }
       ],
       "fieldConfig": { "defaults": { "custom": { "fillOpacity": 12 } } }
     }

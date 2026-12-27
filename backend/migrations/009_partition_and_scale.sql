@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS audit_logs_archive_default PARTITION OF audit_logs_ar
 CREATE OR REPLACE FUNCTION ensure_monthly_partitions(months_ahead INT DEFAULT 3)
 RETURNS INT
 LANGUAGE plpgsql
+SET timezone TO 'Asia/Shanghai'
 AS $$
 DECLARE
     i INT := -1;

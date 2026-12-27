@@ -16,6 +16,22 @@ CREATE TABLE IF NOT EXISTS vendors (
 
 -- Extend users table for 5-role governance RBAC + optional vendor binding
 ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM users WHERE role = 'operator')
+       AND current_setting('siteward.legacy_operator_policy', true) IS DISTINCT FROM 'disable' THEN
+        RAISE EXCEPTION 'legacy operator accounts found; confirm the role migration policy before retrying';
+    END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS legacy_operator_migration (
+    user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    was_active BOOLEAN NOT NULL
+);
+INSERT INTO legacy_operator_migration (user_id, was_active)
+SELECT id, is_active FROM users WHERE role = 'operator'
+ON CONFLICT (user_id) DO NOTHING;
+UPDATE users SET role = 'viewer', is_active = false WHERE role = 'operator';
 ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('admin', 'reviewer', 'site_owner', 'vendor', 'viewer'));
 ALTER TABLE users ADD COLUMN IF NOT EXISTS vendor_id UUID REFERENCES vendors(id) ON DELETE SET NULL;
 

@@ -282,6 +282,24 @@ func (e *EmbeddedTSDB) InsertRows(rows []tstorage.Row) error {
 	if e == nil || len(rows) == 0 {
 		return nil
 	}
+	cleanRows := make([]tstorage.Row, 0, len(rows))
+	for _, row := range rows {
+		if row.Metric == "" {
+			continue
+		}
+		if row.Timestamp == 0 {
+			row.Timestamp = time.Now().Unix()
+		}
+		_, row.Labels = canonicalLabelsKey(row.Labels)
+		cleanRows = append(cleanRows, row)
+	}
+	if len(cleanRows) == 0 {
+		return nil
+	}
+	if err := e.storage.InsertRows(cleanRows); err != nil {
+		return err
+	}
+	rows = cleanRows
 	nowSec := time.Now().Unix()
 	clean := make([]tstorage.Row, 0, len(rows))
 
@@ -321,7 +339,7 @@ func (e *EmbeddedTSDB) InsertRows(rows []tstorage.Row) error {
 	if len(clean) == 0 {
 		return nil
 	}
-	return e.storage.InsertRows(clean)
+	return nil
 }
 
 // ImportPrometheusLines parses Prometheus text format exposition lines and inserts them in one batch.
@@ -350,6 +368,9 @@ func (e *EmbeddedTSDB) ImportPrometheusLines(lines string) error {
 				Value:     val,
 			},
 		})
+	}
+	if err := sc.Err(); err != nil {
+		return fmt.Errorf("scan prometheus samples: %w", err)
 	}
 	if len(rows) == 0 {
 		return nil

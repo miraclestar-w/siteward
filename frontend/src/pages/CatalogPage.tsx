@@ -156,6 +156,7 @@ export function CatalogPage({
     mutationFn: (id: string) => api.syncProfilePorts(id),
     onSuccess: (res) => {
       void qc.invalidateQueries({ queryKey: ['devices'] })
+      void qc.invalidateQueries({ queryKey: ['devices-all'] })
       notify('ok', `安全增量补口完成：检查 ${res.devices_checked} 台设备，新增 ${res.ports_added} 个缺失端口`)
     },
     onError: (e: Error) => notify('err', `增量补口失败：${e.message}`),

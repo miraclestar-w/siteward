@@ -1,21 +1,17 @@
 package simulator
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"math"
 	"math/rand"
-	"net/http"
 	"runtime"
 	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
 
-	"dcim/internal/cluster"
 	"dcim/internal/domain"
 	"dcim/internal/profile"
 	"dcim/internal/store"
@@ -24,20 +20,28 @@ import (
 // Engine generates realistic DCIM telemetry using the EXACT SAME 64-bit counter metric contract
 // as real Telegraf edge collectors (`dcim_if_in_octets_total`, `dcim_if_out_octets_total`, labels `device_id` & `if_name`).
 // Runs ONLY on the elected HA Leader node; drill flags are stored in PostgreSQL so multi-node LB works seamlessly.
+// LeaderChecker is supplied by the composition root; lease semantics stay with HA.
+type LeaderChecker interface {
+	IsLeader() bool
+	NodeID() string
+}
+
 type Engine struct {
 	pg         *store.PGStore
 	vm         *store.VMClient
 	bus        *store.Bus
-	cluster    *cluster.Manager
+	cluster    LeaderChecker
 	webhookURL string
 
 	mu         sync.Mutex
 	backfilled bool
+	lastSample time.Time
+	stepLock   sync.Mutex
 	inOctets   map[string]float64
 	outOctets  map[string]float64
 }
 
-func NewEngine(pg *store.PGStore, vm *store.VMClient, bus *store.Bus, cm *cluster.Manager, webhookURL string) *Engine {
+func NewEngine(pg *store.PGStore, vm *store.VMClient, bus *store.Bus, cm LeaderChecker, webhookURL string) *Engine {
 	return &Engine{
 		pg:         pg,
 		vm:         vm,
@@ -73,15 +77,10 @@ func (e *Engine) step(ctx context.Context) {
 	if !e.cluster.IsLeader() {
 		return
 	}
-	// 1. Leader-only idempotent Webhook notification dispatcher for ALL warning/critical events
-	if e.webhookURL != "" {
-		if pending, err := e.pg.ClaimUnnotifiedEvents(ctx, 20); err == nil {
-			for i := range pending {
-				go e.dispatchWebhook(&pending[i])
-			}
-		}
+	if !e.stepLock.TryLock() {
+		return
 	}
-
+	defer e.stepLock.Unlock()
 	devs, err := e.pg.ListDevices(ctx, "", "")
 	if err != nil || len(devs) == 0 {
 		return
@@ -108,6 +107,9 @@ func (e *Engine) step(ctx context.Context) {
 		var batch strings.Builder
 		stepCount := 0
 		for minsAgo := 50; minsAgo >= 0; minsAgo -= 2 {
+			if !e.cluster.IsLeader() || ctx.Err() != nil {
+				return
+			}
 			ts := now.Add(-time.Duration(minsAgo) * time.Minute)
 			e.appendMetrics(&batch, devs, ifByDev, ts, 120.0, flags, minsAgo == 18 || minsAgo == 28)
 			stepCount++
@@ -118,13 +120,20 @@ func (e *Engine) step(ctx context.Context) {
 				batch.Reset()
 			}
 		}
+		e.lastSample = now
 		e.ensureRecentFluctuationEvents(ctx, devs, ifByDev, now)
 		runtime.GC()
 		debug.FreeOSMemory()
 	}
 
 	var live strings.Builder
-	e.appendMetrics(&live, devs, ifByDev, time.Now(), 10.0, flags, false)
+	now := time.Now()
+	delta := now.Sub(e.lastSample).Seconds()
+	if delta < 1 || !e.cluster.IsLeader() {
+		return
+	}
+	e.lastSample = now
+	e.appendMetrics(&live, devs, ifByDev, now, delta, flags, false)
 	if err := e.vm.ImportPrometheus(ctx, live.String()); err != nil {
 		slog.Warn("simulator live vm import warning", "component", "simulator", "error", err)
 	}
@@ -175,42 +184,30 @@ func (e *Engine) ensureRecentFluctuationEvents(ctx context.Context, devs []domai
 				}
 			}
 		}
-		if len(devs) > 0 {
-			return &devs[0]
-		}
 		return nil
 	}
-	sw := findCat("switch", "router")
-	th := findCat("temp_humi")
-	ups := findCat("ups")
-	if sw != nil {
-		var ifID *string
-		ifName := "25GE1/0/1"
-		if ifs := ifByDev[sw.ID]; len(ifs) > 0 {
-			ifID = &ifs[0].ID
-			ifName = ifs[0].Name
+	emit := func(device *domain.Device, kind, severity, source, summary string, minutes time.Duration, details domain.JSONMap, port *domain.Interface) {
+		if !e.cluster.IsLeader() {
+			return
 		}
-		_, _ = e.pg.Pool.Exec(ctx, `
-			INSERT INTO events (occurred_at, location_id, device_id, device_name, interface_id, if_name, event_type, severity, source, summary, detail)
-			VALUES ($1,$2,$3,$4,$5,$6,'link_flap','warning','baseline_detector',$7,'{"flaps":4,"window_sec":120}'::jsonb),
-			       ($8,$2,$3,$4,$5,$6,'traffic_spike','critical','baseline_detector',$9,'{"peak_pct":182,"baseline_mbps":420}'::jsonb)`,
-			now.Add(-29*time.Minute), sw.RoomID, sw.ID, sw.Name, ifID, ifName,
-			fmt.Sprintf("%s %s 链路短时震荡 4 次（已自愈保持观察）", sw.Name, ifName),
-			now.Add(-18*time.Minute),
-			fmt.Sprintf("%s %s 入向流量突发 +182%%（触发峰值波动标记）", sw.Name, ifName))
+		event := &domain.Event{OccurredAt: now.Add(-minutes * time.Minute), LocationID: &device.RoomID, DeviceID: &device.ID, DeviceName: device.Name, EventType: kind, Severity: severity, Source: source, Summary: device.Name + " " + summary, Detail: details}
+		if port != nil {
+			event.InterfaceID = &port.ID
+			event.IfName = port.Name
+		}
+		if err := e.pg.InsertEvent(ctx, event); err == nil {
+			_ = e.bus.Publish("dcim.events.room."+device.RoomID, store.BusMessage{Type: "event", Payload: event, NodeID: e.cluster.NodeID()})
+		}
 	}
-	if th != nil {
-		_, _ = e.pg.Pool.Exec(ctx, `
-			INSERT INTO events (occurred_at, location_id, device_id, device_name, event_type, severity, source, summary, detail)
-			VALUES ($1,$2,$3,$4,'temp_high','warning','env_threshold',$5,'{"temp_c":27.8,"threshold_c":26.0}'::jsonb)`,
-			now.Add(-8*time.Minute), th.RoomID, th.ID, th.Name,
-			fmt.Sprintf("%s 回风通道温度短时偏高至 27.8°C", th.Name))
-	} else if ups != nil {
-		_, _ = e.pg.Pool.Exec(ctx, `
-			INSERT INTO events (occurred_at, location_id, device_id, device_name, event_type, severity, source, summary, detail)
-			VALUES ($1,$2,$3,$4,'ups_overload','warning','ups_poll',$5,'{"load_pct":78.4}'::jsonb)`,
-			now.Add(-8*time.Minute), ups.RoomID, ups.ID, ups.Name,
-			fmt.Sprintf("%s 负载短时攀升至 78.4%%", ups.Name))
+	if sw := findCat("switch", "router"); sw != nil && len(ifByDev[sw.ID]) > 0 {
+		port := &ifByDev[sw.ID][0]
+		emit(sw, "link_flap", "warning", "baseline_detector", port.Name+" 链路震荡", 29, domain.JSONMap{"flaps": 4, "window_sec": 120}, port)
+		emit(sw, "traffic_spike", "critical", "baseline_detector", port.Name+" 入向流量突发", 18, domain.JSONMap{"peak_pct": 182, "baseline_mbps": 420}, port)
+	}
+	if sensor := findCat("temp_humi"); sensor != nil {
+		emit(sensor, "high_temp", "warning", "env_threshold", "回风温度偏高", 8, domain.JSONMap{"temp_c": 27.8, "threshold_c": 26.0}, nil)
+	} else if ups := findCat("ups"); ups != nil {
+		emit(ups, "ups_overload", "warning", "ups_poll", "负载偏高", 8, domain.JSONMap{"load_pct": 78.4}, nil)
 	}
 }
 
@@ -461,27 +458,4 @@ func (e *Engine) TriggerDrill(ctx context.Context, kind, actor string) (*domain.
 		NodeID:  e.cluster.NodeID(),
 	})
 	return ev, nil
-}
-
-func (e *Engine) dispatchWebhook(ev *domain.Event) {
-	if err := store.ValidateOutboundURL(e.webhookURL); err != nil {
-		return
-	}
-	payload, _ := json.Marshal(map[string]any{
-		"msgtype": "text",
-		"text":    map[string]string{"content": fmt.Sprintf("[DCIM %s] %s", strings.ToUpper(ev.Severity), ev.Summary)},
-		"event":   ev,
-	})
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.webhookURL, bytes.NewReader(payload))
-	if err != nil {
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := store.OutboundHTTPClient().Do(req)
-	if err == nil {
-		defer func() { _ = resp.Body.Close() }()
-		store.DrainAndClose(resp)
-	}
 }

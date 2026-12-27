@@ -1,4 +1,4 @@
-import type { FloorLayer } from '../../app/router'
+import type { FloorLayer } from '../../lib/navigation'
 import type { Device, JSONMap, Rack } from '../../api/types'
 import { ZoomableCanvasFrame } from './ZoomableCanvasFrame'
 import {
@@ -18,7 +18,7 @@ interface Props {
   sensors: Device[]
   activeRackId?: string
   layer: FloorLayer
-  avgRoomTemp: number
+  avgRoomTemp: number | null
   hasLeak: boolean
   tempByDev: Record<string, number>
   leakByDev: Record<string, number>
@@ -51,19 +51,23 @@ export function ArchitecturalFloorplan({
 
   const rackLivePowerW = (rk: Rack) => {
     const liveSum = (rk.devices ?? []).reduce((acc, d) => acc + (powerByDev[d.id] ?? 0), 0)
-    return liveSum > 0 ? liveSum : (rk.est_power_w ?? 0)
+    return (rk.devices ?? []).some((d) => powerByDev[d.id] !== undefined) ? liveSum : (rk.est_power_w ?? 0)
   }
 
   const rackWorstStatus = (rk: Rack): Device['status'] => {
     if ((rk.devices ?? []).some((d) => d.status === 'critical')) return 'critical'
     if ((rk.devices ?? []).some((d) => d.status === 'warning')) return 'warning'
-    return 'online'
+    if ((rk.devices ?? []).some((d) => d.status === 'offline')) return 'offline'
+    if ((rk.devices ?? []).some((d) => d.status === 'maintenance')) return 'maintenance'
+    if ((rk.devices ?? []).some((d) => d.status === 'unknown')) return 'unknown'
+    return (rk.devices ?? []).length ? 'online' : 'unknown'
   }
 
   const rackFill = (rk: Rack, isSel: boolean) => {
     if (layer === 'temp') {
-      if (avgRoomTemp >= 28) return 'rgba(244,63,94,0.30)'
-      if (avgRoomTemp >= 26) return 'rgba(245,158,11,0.26)'
+      if (avgRoomTemp === null) return 'rgba(100,116,139,0.22)'
+      if (avgRoomTemp !== null && avgRoomTemp >= 28) return 'rgba(244,63,94,0.30)'
+      if (avgRoomTemp !== null && avgRoomTemp >= 26) return 'rgba(245,158,11,0.26)'
       return 'rgba(56,189,248,0.20)'
     }
     if (layer === 'power') {
@@ -78,6 +82,7 @@ export function ArchitecturalFloorplan({
       return 'rgba(16,185,129,0.22)'
     }
     const worst = rackWorstStatus(rk)
+    if (worst === 'offline' || worst === 'unknown' || worst === 'maintenance') return 'rgba(100,116,139,0.22)'
     if (worst === 'critical') return 'rgba(244,63,94,0.26)'
     if (worst === 'warning') return 'rgba(245,158,11,0.22)'
     return isSel ? '#1c2432' : '#13161b'
@@ -145,7 +150,7 @@ export function ArchitecturalFloorplan({
           机房建筑平面 · {roomName} · {cfg.width_m.toFixed(1)}m × {cfg.depth_m.toFixed(1)}m ({geom.netAreaSqm} ㎡)
         </text>
         <text x={geom.x + geom.w - 12} y={geom.y + 18} textAnchor="end" fill="#38bdf8" fontSize="9.5" fontFamily="ui-monospace,monospace">
-          冷通道 {avgRoomTemp.toFixed(1)}°C
+          冷通道 {(avgRoomTemp?.toFixed(1) ?? '未知')}°C
         </text>
 
         {/* Doors */}
@@ -168,7 +173,7 @@ export function ArchitecturalFloorplan({
               <g key={u.id}>
                 <rect x={u.x} y={u.y} width={u.w} height={u.h} fill="url(#aisleHatch)" stroke="#0284c7" strokeOpacity="0.55" strokeDasharray="4 3" />
                 <text x={u.x + u.w / 2} y={u.y + u.h / 2 - 2} textAnchor="middle" fill="#38bdf8" fontSize="10.5" fontWeight="600" fontFamily="ui-monospace,monospace">
-                  {u.label} · {avgRoomTemp.toFixed(1)}°C
+                  {u.label} · {(avgRoomTemp?.toFixed(1) ?? '未知')}°C
                 </text>
                 <text x={u.x + u.w / 2} y={u.y + u.h / 2 + 12} textAnchor="middle" fill="#7dd3fc" fontSize="8.5" fontFamily="ui-monospace,monospace">
                   ◀ CRAC 正压送风 ▶
@@ -260,7 +265,7 @@ export function ArchitecturalFloorplan({
 
           return (
             <g
-              key={rk.id}
+              key={rk.id} role="button" tabIndex={0} aria-label={rk.name} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelectRack(rk.id) } }}
               transform={rot ? `rotate(${rot} ${x + rackW / 2} ${y + rackH / 2})` : undefined}
               onClick={() => onSelectRack(rk.id)}
               style={{ cursor: 'pointer' }}
@@ -279,7 +284,7 @@ export function ArchitecturalFloorplan({
                 {rk.code}
               </text>
               <text x={x + rackW / 2} y={y + 40} textAnchor="middle" fill="#cbd5e1" fontSize="9.5" fontFamily="ui-monospace,monospace">
-                {layer === 'u' ? `${uPct}% U` : layer === 'temp' ? `${avgRoomTemp.toFixed(1)}°C` : `${pwrKW.toFixed(1)}kW`}
+                {layer === 'u' ? `${uPct}% U` : layer === 'temp' ? `${(avgRoomTemp?.toFixed(1) ?? '未知')}°C` : `${pwrKW.toFixed(1)}kW`}
               </text>
               <text x={x + rackW / 2} y={y + 55} textAnchor="middle" fill="#64748b" fontSize="8.5" fontFamily="ui-monospace,monospace">
                 {rk.device_count ?? 0} 台设备
@@ -301,10 +306,10 @@ export function ArchitecturalFloorplan({
           const { x: sx, y: sy } = resolveSensorXY(s)
           const val = tempByDev[s.id]
           return (
-            <g key={s.id} onClick={() => onOpenDevice(s.id)} style={{ cursor: 'pointer' }}>
+            <g key={s.id} role="button" tabIndex={0} aria-label={s.name} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpenDevice(s.id) } }} onClick={() => onOpenDevice(s.id)} style={{ cursor: 'pointer' }}>
               <rect x={sx - 28} y={sy - 9} width="56" height="17" fill="#0f172a" stroke="#fbbf24" strokeWidth="1" />
               <text x={sx} y={sy + 2.5} textAnchor="middle" fill="#fde68a" fontSize="8" fontFamily="ui-monospace,monospace">
-                T{idx + 1}: {val !== undefined ? `${val.toFixed(1)}°C` : '正常'}
+                T{idx + 1}: {val !== undefined ? `${val.toFixed(1)}°C` : '缺测'}
               </text>
             </g>
           )
@@ -315,7 +320,7 @@ export function ArchitecturalFloorplan({
           const isCrit = s.status === 'critical' || (leakByDev[s.id] ?? 0) >= 1
           const { x: wx, y: wy } = resolveSensorXY(s)
           return (
-            <g key={s.id} onClick={() => onOpenDevice(s.id)} style={{ cursor: 'pointer' }}>
+            <g key={s.id} role="button" tabIndex={0} aria-label={s.name} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpenDevice(s.id) } }} onClick={() => onOpenDevice(s.id)} style={{ cursor: 'pointer' }}>
               {isCrit && <circle cx={wx} cy={wy} r="13" fill="#f43f5e" fillOpacity="0.32" />}
               <rect x={wx - 22} y={wy - 9} width="44" height="18" fill={isCrit ? '#4c0519' : '#0b1622'} stroke={isCrit ? '#f43f5e' : '#22d3ee'} strokeWidth="1.2" />
               <text x={wx} y={wy + 3} textAnchor="middle" fill={isCrit ? '#fda4af' : '#67e8f9'} fontSize="8.5" fontFamily="ui-monospace,monospace">
@@ -330,10 +335,10 @@ export function ArchitecturalFloorplan({
           const isWarn = s.status === 'critical' || s.status === 'warning'
           const { x: ax, y: ay } = resolveSensorXY(s)
           return (
-            <g key={s.id} onClick={() => onOpenDevice(s.id)} style={{ cursor: 'pointer' }}>
+            <g key={s.id} role="button" tabIndex={0} aria-label={s.name} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpenDevice(s.id) } }} onClick={() => onOpenDevice(s.id)} style={{ cursor: 'pointer' }}>
               <title>{`${s.name} · 门禁控制器`}</title>
               <rect x={ax - 25} y={ay - 9} width="50" height="18" rx="2" fill={isWarn ? '#3b0764' : '#1e1033'} stroke={isWarn ? '#f59e0b' : '#c084fc'} strokeWidth="1.2" />
-              <circle cx={ax - 17} cy={ay} r="2.5" fill={isWarn ? '#f59e0b' : '#10b981'} />
+              <circle cx={ax - 17} cy={ay} r="2.5" fill={isWarn ? '#f59e0b' : s.status === 'online' ? '#10b981' : '#64748b'} />
               <text x={ax + 4} y={ay + 3} textAnchor="middle" fill="#e9d5ff" fontSize="8" fontFamily="ui-monospace,monospace">
                 门禁{idx + 1}
               </text>
@@ -346,7 +351,7 @@ export function ArchitecturalFloorplan({
           const { x: cx, y: cy } = resolveSensorXY(s)
           const isWarn = s.status === 'critical' || s.status === 'warning'
           return (
-            <g key={s.id} onClick={() => onOpenDevice(s.id)} style={{ cursor: 'pointer' }}>
+            <g key={s.id} role="button" tabIndex={0} aria-label={s.name} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpenDevice(s.id) } }} onClick={() => onOpenDevice(s.id)} style={{ cursor: 'pointer' }}>
               <title>{`${s.name} · 视频监控摄像机`}</title>
               <rect x={cx - 19} y={cy - 9} width="38" height="18" rx="2" fill="#0b1524" stroke={isWarn ? '#f43f5e' : '#38bdf8'} strokeWidth="1.2" />
               <circle cx={cx - 11} cy={cy} r="2.3" fill={isWarn ? '#f43f5e' : '#10b981'} />
@@ -362,7 +367,7 @@ export function ArchitecturalFloorplan({
           const { x: ax, y: ay } = resolveSensorXY(s)
           const apAttrs = (s.attrs || {}) as Record<string, unknown>
           return (
-            <g key={s.id} onClick={() => onOpenDevice(s.id)} style={{ cursor: 'pointer' }}>
+            <g key={s.id} role="button" tabIndex={0} aria-label={s.name} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpenDevice(s.id) } }} onClick={() => onOpenDevice(s.id)} style={{ cursor: 'pointer' }}>
               <title>{`${s.name} · ${String(apAttrs.ssid || 'Wi-Fi 6 AP')} (${String(apAttrs.connected_clients ?? 0)} 终端)`}</title>
               <circle cx={ax} cy={ay} r="22" fill="none" stroke="rgba(45, 212, 191, 0.22)" strokeDasharray="3 3" strokeWidth="1" />
               <rect x={ax - 17} y={ay - 8} width="34" height="16" rx="8" fill="#081b1a" stroke="#2dd4bf" strokeWidth="1.2" />

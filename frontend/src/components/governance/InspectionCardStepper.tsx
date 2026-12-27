@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Camera,
   ChevronLeft,
@@ -13,7 +13,7 @@ import {
   type OfflineDraftRecord,
   type OfflineItemPatch,
   type OfflinePhotoRecord,
-} from '../../app/offlineInspectStore'
+} from '../../features/inspection/offlineInspectStore'
 
 export interface MergedInspectionItem {
   raw: InspectionItem
@@ -64,6 +64,11 @@ export function InspectionCardStepper({
 }: Props) {
   const [filter, setFilter] = useState<StepFilter>('all')
   const [cursor, setCursor] = useState(0)
+  const [focusedId, setFocusedId] = useState<string | null>(null)
+  const latestItems = useRef(items)
+  useLayoutEffect(() => { latestItems.current = items }, [items])
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
   const [autoAdvance, setAutoAdvance] = useState(true)
 
   const filtered = useMemo(() => {
@@ -72,8 +77,14 @@ export function InspectionCardStepper({
     return items
   }, [items, filter])
 
-  const safeIndex = filtered.length === 0 ? 0 : Math.min(cursor, filtered.length - 1)
-  const active = filtered[safeIndex]
+  const focusedIndex = filtered.findIndex((item) => item.raw.id === focusedId)
+  const safeIndex = focusedIndex >= 0 ? focusedIndex : filtered.length === 0 ? 0 : Math.min(cursor, filtered.length - 1)
+  const active = items.find((item) => item.raw.id === focusedId) ?? filtered[safeIndex]
+  const order = new Map(items.map((item, index) => [item.raw.id, index]))
+  const activeOrder = active ? order.get(active.raw.id) ?? -1 : -1
+  const previous = [...filtered].reverse().find((item) => (order.get(item.raw.id) ?? -1) < activeOrder)
+  const next = filtered.find((item) => (order.get(item.raw.id) ?? -1) > activeOrder)
+  const focusOutsideFilter = Boolean(active && focusedId && focusedIndex < 0)
 
   const doneCount = items.filter((m) => m.effectiveResult !== 'pending').length
   const failCount = items.filter((m) => m.effectiveResult === 'fail').length
@@ -81,15 +92,31 @@ export function InspectionCardStepper({
   const unsyncedTotal = pendingDraftCount + pendingPhotoCount
 
   const handleSelectResult = async (val: 'pass' | 'fail' | 'na') => {
-    if (!active) return
-    await onSaveItem(active.raw, { result: val })
-    if (autoAdvance && val !== 'fail' && safeIndex < filtered.length - 1) {
-      setCursor((i) => Math.min(filtered.length - 1, i + 1))
-    }
+    if (!active || saving) return
+    setFocusedId(active.raw.id)
+    setSaving(true)
+    setSaveError('')
+    try {
+      await onSaveItem(active.raw, { result: val })
+      // In filtered modes the saved item leaves this index; the next item takes its place.
+      if (autoAdvance && val !== 'fail') {
+        const current = latestItems.current
+        const position = current.findIndex((item) => item.raw.id === active.raw.id)
+        const candidates = current.filter((item) => filter === 'all' || (filter === 'pending' ? item.effectiveResult === 'pending' : item.effectiveResult === 'fail'))
+        const following = current.slice(position + 1).find((item) => candidates.some((candidate) => candidate.raw.id === item.raw.id))
+        if (following) {
+          setFocusedId(following.raw.id)
+          setCursor(candidates.findIndex((item) => item.raw.id === following.raw.id))
+        }
+      }
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : '保存失败，请重试')
+    } finally { setSaving(false) }
   }
 
   return (
     <div className="space-y-3 pb-20">
+      {saveError && <p role="alert" className="text-rose-400">{saveError}</p>}
       {/* Progress & Filter Header */}
       <div className="dcim-card p-3.5 space-y-2.5 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -128,8 +155,11 @@ export function InspectionCardStepper({
             <button
               key={k}
               type="button"
+              disabled={saving}
               onClick={() => {
                 setFilter(k)
+                setFocusedId(null)
+                setSaveError('')
                 setCursor(0)
               }}
               className={`px-2.5 py-1 text-[11px] font-mono border cursor-pointer ${
@@ -162,7 +192,7 @@ export function InspectionCardStepper({
             <div className="space-y-1">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="px-2 py-0.5 font-mono text-[11px] border border-indigo-500/40 bg-indigo-500/12 text-indigo-400">
-                  第 {safeIndex + 1} / {filtered.length} 项
+                  {focusOutsideFilter ? '当前项（已保留）' : `第 ${safeIndex + 1} / ${filtered.length} 项`}
                 </span>
                 <span className="font-mono text-[11px]" style={{ color: 'var(--text-3)' }}>
                   {active.raw.item_key}
@@ -199,7 +229,7 @@ export function InspectionCardStepper({
                 <button
                   key={val}
                   type="button"
-                  disabled={!canWrite || completed}
+                  disabled={!canWrite || completed || saving}
                   onClick={() => void handleSelectResult(val)}
                   className="py-4 px-2 font-semibold border cursor-pointer transition disabled:opacity-50 text-sm"
                   style={{
@@ -218,7 +248,7 @@ export function InspectionCardStepper({
             <input
               key={`mv:${active.raw.id}:${active.effectiveMeasured}`}
               defaultValue={active.effectiveMeasured}
-              disabled={!canWrite || completed}
+              disabled={!canWrite || completed || saving}
               onBlur={(e) => {
                 if (e.target.value !== active.effectiveMeasured) {
                   void onSaveItem(active.raw, { measured_value: e.target.value })
@@ -231,7 +261,7 @@ export function InspectionCardStepper({
             <input
               key={`sc:${active.raw.id}:${active.effectiveScanned}`}
               defaultValue={active.effectiveScanned}
-              disabled={!canWrite || completed}
+              disabled={!canWrite || completed || saving}
               onBlur={(e) => {
                 if (e.target.value !== active.effectiveScanned) {
                   void onSaveItem(active.raw, { scanned_code: e.target.value })
@@ -246,7 +276,7 @@ export function InspectionCardStepper({
           <input
             key={`nt:${active.raw.id}:${active.effectiveNotes}`}
             defaultValue={active.effectiveNotes}
-            disabled={!canWrite || completed}
+            disabled={!canWrite || completed || saving}
             onBlur={(e) => {
               if (e.target.value !== active.effectiveNotes) {
                 void onSaveItem(active.raw, { notes: e.target.value })
@@ -320,6 +350,7 @@ export function InspectionCardStepper({
                   </div>
                   <button
                     type="button"
+                    disabled={isSyncing}
                     onClick={() => void onDiscardPhoto(p.id)}
                     aria-label="删除暂存照片"
                     className="p-1 text-rose-400 cursor-pointer"
@@ -340,8 +371,8 @@ export function InspectionCardStepper({
       >
         <button
           type="button"
-          disabled={safeIndex <= 0}
-          onClick={() => setCursor((i) => Math.max(0, i - 1))}
+          disabled={saving || !previous}
+          onClick={() => { if (previous) { setFocusedId(previous.raw.id); setCursor(filtered.findIndex((item) => item.raw.id === previous.raw.id)); setSaveError('') } }}
           className="sw-btn-ghost py-2 px-3 disabled:opacity-40"
         >
           <ChevronLeft size={15} />
@@ -365,15 +396,15 @@ export function InspectionCardStepper({
             </button>
           ) : (
             <span style={{ color: 'var(--text-3)' }}>
-              {filtered.length > 0 ? `${safeIndex + 1} / ${filtered.length}` : '0 / 0'}
+              {focusOutsideFilter ? '当前项' : filtered.length > 0 ? `${safeIndex + 1} / ${filtered.length}` : '0 / 0'}
             </span>
           )}
         </div>
 
         <button
           type="button"
-          disabled={safeIndex >= filtered.length - 1}
-          onClick={() => setCursor((i) => Math.min(filtered.length - 1, i + 1))}
+          disabled={saving || !next}
+          onClick={() => { if (next) { setFocusedId(next.raw.id); setCursor(filtered.findIndex((item) => item.raw.id === next.raw.id)); setSaveError('') } }}
           className="sw-btn py-2 px-3 disabled:opacity-40"
         >
           <span>下一项</span>

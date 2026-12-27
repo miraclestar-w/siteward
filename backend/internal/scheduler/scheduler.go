@@ -31,13 +31,7 @@ type Config struct {
 	DefaultSSHPass        string
 }
 
-type Stats struct {
-	RectScansTotal        int64 `json:"rect_scans_total"`
-	RectEscalatedTotal    int64 `json:"rect_escalated_total"`
-	ConfigBackupsTotal    int64 `json:"config_backups_total"`
-	ConfigChangesDetected int64 `json:"config_changes_detected"`
-	MaintenanceRunsTotal  int64 `json:"maintenance_runs_total"`
-}
+type Stats = domain.SchedulerStats
 
 // Engine executes periodic background governance, read-only config baseline, and PG partition maintenance jobs
 // strictly on the elected HA Leader node.
@@ -407,7 +401,11 @@ func (e *Engine) RunScaleMaintenance(ctx context.Context) {
 	autoDir := strings.TrimSpace(os.Getenv("BACKUP_AUTO_DIR"))
 	if autoDir != "" || store.LoadBackupS3ConfigFromEnv().Enabled() {
 		bh := e.pg.GetBackupHealth(mCtx)
-		due := bh.LastBackupAt == nil || time.Since(*bh.LastBackupAt) >= time.Duration(bh.AutoBackupIntervalHours)*time.Hour
+		due, dueErr := e.pg.ScheduledBackupDue(mCtx, time.Duration(bh.AutoBackupIntervalHours)*time.Hour)
+		if dueErr != nil {
+			slog.Warn("could not check backup destination freshness", "component", "scheduler")
+			return
+		}
 		if due {
 			if run, bErr := e.pg.WriteScheduledLocalBackup(mCtx, autoDir, "scheduler", false); bErr != nil {
 				slog.Warn("scheduled backup failed", "component", "scheduler", "error", bErr)

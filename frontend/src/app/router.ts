@@ -1,46 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-export type RoutePage =
-  | 'welcome'
-  | 'governance'
-  | 'snapshot'
-  | 'ledger'
-  | 'checklists'
-  | 'inspections'
-  | 'mobile_inspect'
-  | 'rectifications'
-  | 'incidents'
-  | 'wiki'
-  | 'monitoring'
-  | 'room'
-  | 'alarms'
-  | 'catalog'
-  | 'system'
-  | 'settings'
-
-export type FloorLayer = 'status' | 'temp' | 'power' | 'u'
-export type RiskFilterMode = 'all' | 'priority'
-
-export interface UrlState {
-  page: RoutePage
-  roomId: string
-  rackId: string
-  deviceId: string
-  portId: string
-  inspectionId: string
-  snapshotToken: string
-  layer: FloorLayer
-  rangeMin: number
-  // Grafana-style global template variables & TV kiosk controls
-  city: string
-  riskFilter: RiskFilterMode
-  windowDays: number
-  kiosk: boolean
-  playlistSec: number
-  scan: boolean
-}
+import type { RoutePage, FloorLayer, RiskFilterMode, UrlState } from '../lib/navigation'
+export type { RoutePage, FloorLayer, RiskFilterMode, UrlState } from '../lib/navigation'
 
 const VALID_WINDOWS = new Set([7, 30, 90, 180])
+
+function decodeSegment(value: string): string {
+  try { return decodeURIComponent(value) } catch { return '' }
+}
 
 export function parseUrl(
   rawPath: string = window.location.pathname,
@@ -58,10 +25,10 @@ export function parseUrl(
     page = 'welcome'
   } else if (path.startsWith('/snapshot/')) {
     page = 'snapshot'
-    snapshotToken = decodeURIComponent(path.slice('/snapshot/'.length).split('/')[0] || '')
+    snapshotToken = decodeSegment(path.slice('/snapshot/'.length).split('/')[0] || '')
   } else if (path.startsWith('/m/inspect/')) {
     page = 'mobile_inspect'
-    inspectionId = decodeURIComponent(path.slice('/m/inspect/'.length).split('/')[0] || '')
+    inspectionId = decodeSegment(path.slice('/m/inspect/'.length).split('/')[0] || '')
   } else if (path === '/ledger') {
     page = 'ledger'
   } else if (path === '/checklists') {
@@ -78,7 +45,7 @@ export function parseUrl(
     page = 'monitoring'
   } else if (path.startsWith('/rooms/')) {
     page = 'room'
-    roomId = decodeURIComponent(path.slice('/rooms/'.length).split('/')[0] || '')
+    roomId = decodeSegment(path.slice('/rooms/'.length).split('/')[0] || '')
   } else if (path === '/rooms') {
     page = 'room'
   } else if (path === '/alarms') {

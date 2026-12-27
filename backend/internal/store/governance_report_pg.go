@@ -21,7 +21,10 @@ func (s *PGStore) BuildMonthlyReport(ctx context.Context, month string, scope *d
 		return nil, err
 	}
 
-	allInsps, _ := s.ListInspections(ctx, "", scope)
+	allInsps, err := s.ListInspections(ctx, "", scope)
+	if err != nil {
+		return nil, fmt.Errorf("list report inspections: %w", err)
+	}
 	completedInMonth := make([]domain.Inspection, 0)
 	for _, ins := range allInsps {
 		if ins.Status == "completed" && ins.CompletedAt != nil && !ins.CompletedAt.Before(monthStart) && ins.CompletedAt.Before(monthEnd) {
@@ -30,33 +33,45 @@ func (s *PGStore) BuildMonthlyReport(ctx context.Context, month string, scope *d
 	}
 
 	// Point-in-time overdue evaluation as of end of requested month
-	rRows, _ := s.Pool.Query(ctx, `
+	rRows, err := s.Pool.Query(ctx, `
 		SELECT r.id, r.code, r.location_id, l.name, r.title, r.risk_level, r.owner_name,
 		       r.vendor_id, COALESCE(v.name,''), to_char(r.due_date,'YYYY-MM-DD'), r.status, r.escalated_to_hq
 		FROM rectifications r
 		JOIN locations l ON l.id = r.location_id
 		LEFT JOIN vendors v ON v.id = r.vendor_id
 		WHERE r.created_at < $1
-		  AND (r.verified_at IS NULL OR r.verified_at >= $1)
+		  AND (r.status <> 'verified' OR r.verified_at IS NULL OR r.verified_at >= $1)
 		  AND r.due_date < ($1 AT TIME ZONE 'Asia/Shanghai')::date
 		ORDER BY r.due_date ASC`, monthEnd)
+	if err != nil {
+		return nil, fmt.Errorf("list report overdue rectifications: %w", err)
+	}
+	defer rRows.Close()
 	overdueInMonth := make([]domain.Rectification, 0)
-	if rRows != nil {
-		for rRows.Next() {
-			var r domain.Rectification
-			if rRows.Scan(&r.ID, &r.Code, &r.LocationID, &r.LocationName, &r.Title, &r.RiskLevel, &r.OwnerName,
-				&r.VendorID, &r.VendorName, &r.DueDate, &r.Status, &r.EscalatedToHQ) == nil {
-				if !scope.AllowsLocation(r.LocationID) && !(scope != nil && scope.VendorID != "" && r.VendorID != nil && *r.VendorID == scope.VendorID) {
-					continue
-				}
-				r.IsOverdue = true
-				overdueInMonth = append(overdueInMonth, r)
-			}
+	for rRows.Next() {
+		var r domain.Rectification
+		if err := rRows.Scan(&r.ID, &r.Code, &r.LocationID, &r.LocationName, &r.Title, &r.RiskLevel, &r.OwnerName,
+			&r.VendorID, &r.VendorName, &r.DueDate, &r.Status, &r.EscalatedToHQ); err != nil {
+			return nil, fmt.Errorf("scan report overdue rectification: %w", err)
 		}
-		rRows.Close()
+		if scope != nil && scope.VendorID != "" {
+			if r.VendorID == nil || *r.VendorID != scope.VendorID {
+				continue
+			}
+		} else if !scope.AllowsLocation(r.LocationID) {
+			continue
+		}
+		r.IsOverdue = true
+		overdueInMonth = append(overdueInMonth, r)
+	}
+	if err := rRows.Err(); err != nil {
+		return nil, fmt.Errorf("read report overdue rectifications: %w", err)
 	}
 
-	allIncs, _ := s.ListIncidents(ctx, "", "", "", "", "", scope)
+	allIncs, err := s.ListIncidents(ctx, "", "", "", "", "", scope)
+	if err != nil {
+		return nil, fmt.Errorf("list report incidents: %w", err)
+	}
 	incsInMonth := make([]domain.Incident, 0)
 	for _, inc := range allIncs {
 		if !inc.StartedAt.Before(monthStart) && inc.StartedAt.Before(monthEnd) {
@@ -93,9 +108,11 @@ func (s *PGStore) ArchiveMonthlyReport(ctx context.Context, month, actor, scopeK
 		return nil, err
 	}
 	var nextVer int
-	_ = s.Pool.QueryRow(ctx, `
+	if err := s.Pool.QueryRow(ctx, `
 		SELECT COALESCE(MAX(version), 0) + 1 FROM monthly_report_snapshots
-		WHERE month = $1 AND scope_key = $2`, rep.Month, scopeKey).Scan(&nextVer)
+		WHERE month = $1 AND scope_key = $2`, rep.Month, scopeKey).Scan(&nextVer); err != nil {
+		return nil, fmt.Errorf("read next monthly report version: %w", err)
+	}
 
 	statsRaw, _ := json.Marshal(domain.JSONMap{
 		"rolling_coverage_pct": rep.RollingCoveragePct,
@@ -219,7 +236,12 @@ func (s *PGStore) GenerateInspectionPlan(ctx context.Context, month, actor strin
 		CreatedBy:         actor,
 		Items:             selected,
 	}
-	if err := s.Pool.QueryRow(ctx, `
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := tx.QueryRow(ctx, `
 		INSERT INTO inspection_plans (code, month, target_coverage_pct, random_seed, risk_weights, candidate_pool, created_by)
 		VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id, created_at`,
 		plan.Code, plan.Month, plan.TargetCoveragePct, plan.RandomSeed, wJSON, poolJSON, plan.CreatedBy).Scan(&plan.ID, &plan.CreatedAt); err != nil {
@@ -227,10 +249,15 @@ func (s *PGStore) GenerateInspectionPlan(ctx context.Context, month, actor strin
 	}
 	for i := range plan.Items {
 		plan.Items[i].PlanID = plan.ID
-		_ = s.Pool.QueryRow(ctx, `
+		if err := tx.QueryRow(ctx, `
 			INSERT INTO inspection_plan_items (plan_id, location_id, site_name, selection_reason, risk_score)
 			VALUES ($1,$2,$3,$4,$5) RETURNING id`,
-			plan.ID, plan.Items[i].LocationID, plan.Items[i].SiteName, plan.Items[i].SelectionReason, plan.Items[i].RiskScore).Scan(&plan.Items[i].ID)
+			plan.ID, plan.Items[i].LocationID, plan.Items[i].SiteName, plan.Items[i].SelectionReason, plan.Items[i].RiskScore).Scan(&plan.Items[i].ID); err != nil {
+			return nil, fmt.Errorf("insert plan item: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
 	}
 	return plan, nil
 }
@@ -252,23 +279,36 @@ func (s *PGStore) ListInspectionPlans(ctx context.Context, scope *domain.ScopeFi
 		}
 		_ = json.Unmarshal(wRaw, &p.RiskWeights)
 		_ = json.Unmarshal(poolRaw, &p.CandidatePool)
-		iRows, _ := s.Pool.Query(ctx, `
-			SELECT id, plan_id, location_id::text, site_name, selection_reason, risk_score, inspection_id::text
-			FROM inspection_plan_items WHERE plan_id = $1 ORDER BY risk_score DESC`, p.ID)
-		if iRows != nil {
-			for iRows.Next() {
-				var it domain.InspectionPlanItem
-				if iRows.Scan(&it.ID, &it.PlanID, &it.LocationID, &it.SiteName, &it.SelectionReason, &it.RiskScore, &it.InspectionID) == nil {
-					if scope.AllowsLocation(it.LocationID) {
-						p.Items = append(p.Items, it)
-					}
-				}
-			}
-			iRows.Close()
-		}
 		out = append(out, p)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	for index := range out {
+		p := &out[index]
+		iRows, err := s.Pool.Query(ctx, `SELECT id, plan_id, location_id::text, site_name, selection_reason, risk_score, inspection_id::text
+            FROM inspection_plan_items WHERE plan_id = $1 ORDER BY risk_score DESC`, p.ID)
+		if err != nil {
+			return nil, err
+		}
+		for iRows.Next() {
+			var it domain.InspectionPlanItem
+			if err := iRows.Scan(&it.ID, &it.PlanID, &it.LocationID, &it.SiteName, &it.SelectionReason, &it.RiskScore, &it.InspectionID); err != nil {
+				iRows.Close()
+				return nil, err
+			}
+			if scope.AllowsLocation(it.LocationID) {
+				p.Items = append(p.Items, it)
+			}
+		}
+		err = iRows.Err()
+		iRows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 func RenderMonthlyReportMarkdown(rep *domain.MonthlyReport) string {
@@ -320,7 +360,21 @@ func RenderMonthlyReportMarkdown(rep *domain.MonthlyReport) string {
 // (using Asia/Shanghai calendar date), records audit entries, and returns both newly escalated items and
 // open items due within the next 48 hours for proactive reminders.
 func (s *PGStore) ScanAndEscalateOverdueRectifications(ctx context.Context) (escalated []domain.Rectification, dueSoon []domain.Rectification, err error) {
+	policy, err := s.GetEscalationPolicy(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !policy.Enabled {
+		return nil, nil, nil
+	}
+	if policy.L1OverdueDays <= 0 {
+		policy.L1OverdueDays = 3
+	}
+	if policy.L2OverdueDays <= policy.L1OverdueDays {
+		policy.L2OverdueDays = policy.L1OverdueDays + 4
+	}
 	todayStr := time.Now().In(ShanghaiLoc).Format("2006-01-02")
+	cutoff := time.Now().In(ShanghaiLoc).AddDate(0, 0, -policy.L2OverdueDays).Format("2006-01-02")
 	soonStr := time.Now().In(ShanghaiLoc).AddDate(0, 0, 2).Format("2006-01-02")
 
 	tx, err := s.Pool.Begin(ctx)
@@ -336,8 +390,9 @@ func (s *PGStore) ScanAndEscalateOverdueRectifications(ctx context.Context) (esc
 		WHERE r.location_id = l.id
 		  AND r.status <> 'verified'
 		  AND r.escalated_to_hq = false
-		  AND r.due_date < $1::date
-		RETURNING r.id::text, r.code, r.location_id::text, l.name, r.title, r.risk_level, r.owner_name, to_char(r.due_date, 'YYYY-MM-DD'), r.status`, todayStr)
+		  AND r.due_date <= $1::date
+          AND (NOT $2 OR NOT EXISTS (SELECT FROM maintenance_windows m WHERE now() >= m.start_at AND now() < m.end_at AND (m.location_id IS NULL OR m.location_id = r.location_id)))
+		RETURNING r.id::text, r.code, r.location_id::text, l.name, r.title, r.risk_level, r.owner_name, to_char(r.due_date, 'YYYY-MM-DD'), r.status`, cutoff, policy.RespectMaintenanceSilence)
 	if err != nil {
 		return nil, nil, err
 	}

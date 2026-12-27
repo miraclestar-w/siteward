@@ -41,3 +41,9 @@ collect_template:
   primary_protocol: "snmp"
   fallback_profile: "generic-rfc-switch"
   poll_interval_sec: 15
+
+custom_schema:
+  type: object
+  properties:
+    owner: { type: string, title: "责任人" }
+    notes: { type: string, title: "备注" }

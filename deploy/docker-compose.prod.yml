@@ -5,10 +5,10 @@
 #   cp ../.env.example .env && vim .env   # Set PG_PASSWORD, JWT_SECRET, CLUSTER_PEER_SECRET, ALLOWED_ORIGINS
 #   docker compose -f docker-compose.prod.yml up -d --build
 # ==============================================================================
+name: siteward-prod
 services:
   siteward-pg:
     image: postgres:16-alpine
-    container_name: siteward-pg
     mem_limit: 512m
     restart: unless-stopped
     environment:
@@ -17,8 +17,9 @@ services:
       POSTGRES_PASSWORD: ${PG_PASSWORD:?PG_PASSWORD is required}
     volumes:
       - siteward_pg_data:/var/lib/postgresql/data
+      - ./postgres-init/production.sql:/docker-entrypoint-initdb.d/10-siteward-purpose.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U dcim -d dcim"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U dcim -d dcim"]
       interval: 5s
       timeout: 3s
       retries: 12
@@ -29,12 +30,12 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile.backend
       args:
-        GO_BUILD_TAGS: "${GO_BUILD_TAGS:-nodemo notelemetry}"
-    container_name: siteward-api
+        GO_BUILD_TAGS: "${GO_BUILD_TAGS:-}"
     mem_limit: 512m
     restart: unless-stopped
     environment:
       ENV: production
+      SITEWARD_DATABASE_PURPOSE: production
       GOMEMLIMIT: "320MiB"
       GOGC: "35"
       LOG_FORMAT: ${LOG_FORMAT:-json}
@@ -53,7 +54,7 @@ services:
       POLL_INTERVAL_SEC: ${POLL_INTERVAL_SEC:-15}
       POLLER_WORKERS: ${POLLER_WORKERS:-32}
       ENABLE_SIMULATOR: "false"
-      SEED_DEMO: ${SEED_DEMO:-false}
+      SEED_DEMO: "false"
       DEMO_NO_AUTH: "false"
       ALLOW_DEMO_NO_AUTH_IN_PROD: "false"
       BOOTSTRAP_ADMIN_USER: ${BOOTSTRAP_ADMIN_USER:-admin}
@@ -65,10 +66,12 @@ services:
       TRUST_PROXY: ${TRUST_PROXY:-true}
       ALLOW_PRIVATE_WEBHOOKS: ${ALLOW_PRIVATE_WEBHOOKS:-false}
       SSH_KNOWN_HOSTS_FILE: ${SSH_KNOWN_HOSTS_FILE:-}
-      SSH_STRICT_HOST_KEY: ${SSH_STRICT_HOST_KEY:-false}
+      SSH_STRICT_HOST_KEY: ${SSH_STRICT_HOST_KEY:-true}
       SCHED_RECT_INTERVAL_MIN: ${SCHED_RECT_INTERVAL_MIN:-30}
       SCHED_CONFIG_BACKUP_HOURS: ${SCHED_CONFIG_BACKUP_HOURS:-6}
       ENABLE_CONFIG_AUTO_BACKUP: ${ENABLE_CONFIG_AUTO_BACKUP:-false}
+      DEVICE_SSH_USER: ${DEVICE_SSH_USER:-}
+      DEVICE_SSH_PASS: ${DEVICE_SSH_PASS:-}
       ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
       BACKUP_AUTO_DIR: ${BACKUP_AUTO_DIR:-}
       BACKUP_AUTO_INTERVAL_HOURS: ${BACKUP_AUTO_INTERVAL_HOURS:-24}
@@ -95,7 +98,6 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.frontend
-    container_name: siteward-web
     mem_limit: 128m
     restart: unless-stopped
     depends_on:

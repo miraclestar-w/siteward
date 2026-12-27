@@ -2,12 +2,44 @@ package store
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"dcim/internal/domain"
 )
+
+func TestLiveInspectionRequiresApprovedTemplate(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	pg := openLiveTestPG(t, ctx)
+	defer pg.Close()
+
+	template := &domain.ChecklistTemplate{
+		Code: "TEST-APPROVAL-" + time.Now().Format("150405.000000000"), Name: "Approval regression", Category: "network",
+		Items: []domain.ChecklistItemSpec{},
+	}
+	if err := pg.CreateChecklist(ctx, template); err != nil {
+		t.Fatalf("create draft fixture: %v", err)
+	}
+	defer func() {
+		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		_, _ = pg.Pool.Exec(cleanup, `DELETE FROM checklist_templates WHERE id = $1`, template.ID)
+	}()
+	for _, status := range []string{"draft", "archived"} {
+		if status == "archived" {
+			if _, err := pg.SetChecklistArchive(ctx, template.ID, true); err != nil {
+				t.Fatalf("archive fixture: %v", err)
+			}
+		}
+		ins := &domain.Inspection{TemplateID: template.ID}
+		if err := pg.CreateInspection(ctx, ins); !errors.Is(err, ErrInspectionTemplateUnavailable) || ins.ID != "" {
+			t.Fatalf("%s template should be rejected before insertion: %v", status, err)
+		}
+	}
+}
 
 // TestLiveFlyInspectionClosedLoopE2E exercises the complete fly-inspection governance closed loop
 // against live PostgreSQL 16 (and cleans up all synthetic records created during the test).
@@ -170,7 +202,26 @@ func TestLiveFlyInspectionClosedLoopE2E(t *testing.T) {
 	if err := pg.StartRectification(ctx, recID, "e2e-owner", "", "已接单处理"); err != nil {
 		t.Fatalf("StartRectification failed: %v", err)
 	}
-	if err := pg.SubmitRectification(ctx, recID, "e2e-owner", "", "完成整改第1轮", []string{"/api/v1/governance/attachments/fix1.png"}); err != nil {
+	newEvidence := func(entityID, entityType string) string {
+		att := &domain.Attachment{FileName: "fixture.png", ContentType: "image/png", SizeBytes: 1, StoragePath: "fixture.png",
+			UploadedBy: "e2e-owner", LocationID: &roomID, EntityID: &entityID, EntityType: entityType}
+		if err := pg.InsertAttachment(ctx, att); err != nil {
+			t.Fatalf("create evidence fixture: %v", err)
+		}
+		t.Cleanup(func() {
+			cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
+			defer stop()
+			cleanupPG := openLiveTestPG(t, cleanup)
+			defer cleanupPG.Close()
+			_, _ = cleanupPG.Pool.Exec(cleanup, `DELETE FROM attachments WHERE id = $1`, att.ID)
+		})
+		return "/api/v1/governance/attachments/" + att.ID
+	}
+	wrongEvidence := newEvidence(inspID, "inspection")
+	if err := pg.SubmitRectification(ctx, recID, "e2e-owner", "", "错误证据", []string{wrongEvidence}); err == nil {
+		t.Fatal("accepted evidence bound to another entity")
+	}
+	if err := pg.SubmitRectification(ctx, recID, "e2e-owner", "", "完成整改第1轮", []string{newEvidence(recID, "rectification")}); err != nil {
 		t.Fatalf("SubmitRectification round 1 failed: %v", err)
 	}
 	if err := pg.VerifyRectification(ctx, recID, "e2e-owner", "verified", "自提自验测试"); err == nil {
@@ -179,10 +230,14 @@ func TestLiveFlyInspectionClosedLoopE2E(t *testing.T) {
 	if err := pg.VerifyRectification(ctx, recID, "e2e-reviewer", "rejected", "照片不清晰退回"); err != nil {
 		t.Fatalf("VerifyRectification reject failed: %v", err)
 	}
+	var verifiedAt *time.Time
+	if err := pg.Pool.QueryRow(ctx, `SELECT verified_at FROM rectifications WHERE id = $1`, recID).Scan(&verifiedAt); err != nil || verifiedAt != nil {
+		t.Fatalf("rejected rectification must not have a verification timestamp: %v", err)
+	}
 	if err := pg.StartRectification(ctx, recID, "e2e-owner", "", "重拍重改"); err != nil {
 		t.Fatalf("StartRectification round 2 failed: %v", err)
 	}
-	if err := pg.SubmitRectification(ctx, recID, "e2e-owner", "", "完成整改第2轮", []string{"/api/v1/governance/attachments/fix2.png"}); err != nil {
+	if err := pg.SubmitRectification(ctx, recID, "e2e-owner", "", "完成整改第2轮", []string{newEvidence(recID, "rectification")}); err != nil {
 		t.Fatalf("SubmitRectification round 2 failed: %v", err)
 	}
 	if err := pg.VerifyRectification(ctx, recID, "e2e-reviewer", "verified", "复验通过"); err != nil {

@@ -66,7 +66,7 @@ func (s *PGStore) UpdateLocation(ctx context.Context, id, actor string, patch do
 		SET code = COALESCE($2, code),
 		    name = COALESCE($3, name),
 		    floorplan_cfg = CASE WHEN $4::jsonb IS NOT NULL THEN COALESCE(floorplan_cfg, '{}'::jsonb) || $4::jsonb ELSE floorplan_cfg END,
-		    attrs = CASE WHEN $5::jsonb IS NOT NULL THEN COALESCE(attrs, '{}'::jsonb) || $5::jsonb ELSE attrs END,
+		    attrs = CASE WHEN $5::jsonb IS NOT NULL THEN jsonb_strip_nulls(COALESCE(attrs, '{}'::jsonb) || $5::jsonb) ELSE attrs END,
 		    updated_at = now()
 		WHERE id = $1`,
 		id, patch.Code, patch.Name, fpBytes, attrsBytes)
@@ -136,7 +136,7 @@ func (s *PGStore) UpdateRack(ctx context.Context, id, actor string, patch domain
 		    pos_y = COALESCE($10, pos_y),
 		    pos_z = COALESCE($11, pos_z),
 		    rotation_deg = COALESCE($12, rotation_deg),
-		    attrs = CASE WHEN $13::jsonb IS NOT NULL THEN COALESCE(attrs, '{}'::jsonb) || $13::jsonb ELSE attrs END
+		    attrs = CASE WHEN $13::jsonb IS NOT NULL THEN jsonb_strip_nulls(COALESCE(attrs, '{}'::jsonb) || $13::jsonb) ELSE attrs END
 		WHERE id = $1`,
 		id, patch.Code, patch.Name, patch.UHeight, patch.WidthMM, patch.DepthMM, patch.RatedPowerW, patch.MaxLoadKG,
 		patch.PosX, patch.PosY, patch.PosZ, patch.RotationDeg, attrsBytes)
@@ -260,7 +260,7 @@ func (s *PGStore) DeleteDevice(ctx context.Context, id, actor string) error {
 
 // --- Power Feed Upsert ---
 
-func (s *PGStore) UpsertPowerFeed(ctx context.Context, pf *domain.PowerFeed) error {
+func (s *PGStore) UpsertPowerFeed(ctx context.Context, pf *domain.PowerFeed, updateUPS, updatePDU, updateBreaker bool) error {
 	if pf.FeedSlot != "A" && pf.FeedSlot != "B" {
 		return fmt.Errorf("feed_slot must be A or B")
 	}
@@ -268,11 +268,12 @@ func (s *PGStore) UpsertPowerFeed(ctx context.Context, pf *domain.PowerFeed) err
 		INSERT INTO power_feeds (device_id, feed_slot, upstream_ups_id, upstream_pdu_id, circuit_breaker)
 		VALUES ($1,$2,$3,$4,$5)
 		ON CONFLICT (device_id, feed_slot) DO UPDATE SET
-			upstream_ups_id = EXCLUDED.upstream_ups_id,
-			upstream_pdu_id = EXCLUDED.upstream_pdu_id,
-			circuit_breaker = EXCLUDED.circuit_breaker
-		RETURNING id`,
-		pf.DeviceID, pf.FeedSlot, pf.UpstreamUPSID, pf.UpstreamPDUID, pf.CircuitBreaker).Scan(&pf.ID)
+			upstream_ups_id = CASE WHEN $6 THEN EXCLUDED.upstream_ups_id ELSE power_feeds.upstream_ups_id END,
+			upstream_pdu_id = CASE WHEN $7 THEN EXCLUDED.upstream_pdu_id ELSE power_feeds.upstream_pdu_id END,
+			circuit_breaker = CASE WHEN $8 THEN EXCLUDED.circuit_breaker ELSE power_feeds.circuit_breaker END
+		RETURNING id, upstream_ups_id, upstream_pdu_id, circuit_breaker`,
+		pf.DeviceID, pf.FeedSlot, pf.UpstreamUPSID, pf.UpstreamPDUID, pf.CircuitBreaker, updateUPS, updatePDU, updateBreaker).
+		Scan(&pf.ID, &pf.UpstreamUPSID, &pf.UpstreamPDUID, &pf.CircuitBreaker)
 }
 
 // --- Users, Password & Audit Logs ---
@@ -301,7 +302,7 @@ func (s *PGStore) RevokeUserTokens(ctx context.Context, userID string) error {
 	if strings.TrimSpace(userID) == "" || strings.HasPrefix(userID, "api_token:") || userID == "demo-admin" {
 		return nil
 	}
-	_, err := s.Pool.Exec(ctx, `UPDATE users SET token_valid_after = NOW() WHERE id = $1`, userID)
+	_, err := s.Pool.Exec(ctx, `UPDATE users SET token_valid_after = GREATEST(token_valid_after,NOW(),$2) WHERE id = $1`, userID, time.Now().UTC())
 	return err
 }
 
@@ -346,18 +347,35 @@ func (s *PGStore) EnsureBootstrapAdmin(ctx context.Context, username, password s
 	if strings.TrimSpace(password) == "" {
 		return false, nil
 	}
+	if len(password) < 10 {
+		return false, fmt.Errorf("BOOTSTRAP_ADMIN_PASSWORD 长度不能少于 10 位")
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return false, err
+	}
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(7042010)`); err != nil {
+		return false, err
+	}
 	var cnt int
-	if err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM users`).Scan(&cnt); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM users`).Scan(&cnt); err != nil {
 		return false, err
 	}
 	if cnt > 0 {
 		return false, nil
 	}
-	if len(password) < 10 {
-		return false, fmt.Errorf("BOOTSTRAP_ADMIN_PASSWORD 长度不能少于 10 位")
+	if _, err := tx.Exec(ctx, `INSERT INTO users(username,password_hash,display_name,role,is_active) VALUES($1,$2,'系统管理员','admin',true)`, username, string(hash)); err != nil {
+		return false, err
 	}
-	_, err := s.CreateUser(ctx, "bootstrap", username, password, "系统管理员", "admin", nil, nil, "")
-	if err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO audit_logs(actor,action,entity_type,entity_id,diff) VALUES('bootstrap','create','user',$1,'{}'::jsonb)`, username); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -768,4 +786,9 @@ func (s *PGStore) ImportPatchPortsCSV(ctx context.Context, raw string, scope *do
 		applied++
 	}
 	return applied, warnings, nil
+}
+
+func (s *PGStore) RevokeUserTokensAfter(ctx context.Context, userID string, issuedAt time.Time) error {
+	_, err := s.Pool.Exec(ctx, `UPDATE users SET token_valid_after=GREATEST(token_valid_after,NOW(),$2) WHERE id=$1`, userID, issuedAt.Add(time.Millisecond))
+	return err
 }

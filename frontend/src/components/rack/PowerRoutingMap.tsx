@@ -2,6 +2,7 @@ import { useRef } from 'react'
 import type { Device, Rack, RoomPowerFeed } from '../../api/types'
 import { downloadBlob } from '../../lib/download'
 import { ZoomableCanvasFrame } from './ZoomableCanvasFrame'
+import { classifyFeeds } from './classifyFeeds'
 
 interface Props {
   roomName: string
@@ -54,26 +55,22 @@ export function PowerRoutingMap({
       return a.name.length - b.name.length || a.name.localeCompare(b.name)
     })
     .slice(0, 2)
-  const pdus = uniqueDevs.filter((d) => d.category === 'pdu').slice(0, 4)
+  const allPdus = uniqueDevs.filter((d) => d.category === 'pdu')
+  const pdus = allPdus.slice(0, 4)
 
   // Group power_feeds by device_id to detect dual A/B vs single-UPS pseudo-redundancy
   const feedsByDev = new Map<string, { feedA?: RoomPowerFeed; feedB?: RoomPowerFeed }>()
   for (const pf of powerFeeds) {
     const entry = feedsByDev.get(pf.device_id) ?? {}
     if (pf.feed_slot === 'A') entry.feedA = pf
-    else entry.feedB = pf
+    else if (pf.feed_slot === 'B') entry.feedB = pf
     feedsByDev.set(pf.device_id, entry)
   }
 
-  const poweredLoads = uniqueDevs
-    .filter((d) => feedsByDev.has(d.id))
-    .slice(0, 5)
-  const fallbackLoads =
-    poweredLoads.length > 0
-      ? poweredLoads
-      : uniqueDevs.filter((d) => ['switch', 'firewall', 'ac', 'nvr', 'server'].includes(d.category ?? '')).slice(0, 5)
-
-  const totalLiveKW = uniqueDevs.reduce((acc, d) => acc + (powerByDev[d.id] ?? 0), 0) / 1000
+  const loads = uniqueDevs.filter((device) => feedsByDev.has(device.id) || ['switch', 'firewall', 'ac', 'nvr', 'server'].includes(device.category ?? ''))
+  const shownLoads = loads.slice(0, 5)
+  const measured = uniqueDevs.map((device) => powerByDev[device.id]).filter(Number.isFinite)
+  const totalLiveKW = measured.reduce((sum, watts) => sum + watts, 0) / 1000
 
   function handleExportSVG() {
     const svg = svgRef.current
@@ -118,7 +115,7 @@ export function PowerRoutingMap({
           机房供电链路路线图 · {roomName}
         </text>
         <text x="660" y="28" textAnchor="end" fill="#38bdf8" fontSize="10" fontFamily="ui-monospace,monospace">
-          UPS {upsHosts.length} 主机 / {upsBatteries.length} 电池柜 · 实测 {totalLiveKW.toFixed(1)} kW
+          {measured.length ? `已知功率 ${totalLiveKW.toFixed(1)} kW · ${measured.length}/${uniqueDevs.length} 台` : '功率暂无数据'}
         </text>
 
         {/* Stage Column Labels */}
@@ -182,7 +179,7 @@ export function PowerRoutingMap({
                     {ups.name.slice(0, 18)}
                   </text>
                   <text x="158" y={y + 33} fill="#10b981" fontSize="8">
-                    UPS主机 · {String(uAttrs.capacity_kva ?? 10)}kVA · {ups.u_position ? `${ups.u_position}U` : '独立'}
+                    UPS主机 · {String(uAttrs.capacity_kva ?? '未知')}kVA · {ups.u_position ? `${ups.u_position}U` : '独立'}
                   </text>
                   <text x="158" y={y + 47} fill="#94a3b8" fontSize="7.5">
                     {ups.mgmt_ip || 'SNMP/Modbus'}
@@ -210,7 +207,7 @@ export function PowerRoutingMap({
                       {bat.name.slice(0, 18)}
                     </text>
                     <text x="158" y={y + 107} fill="#6ee7b7" fontSize="7.5">
-                      电池柜 · SOH {String(bAttrs.battery_soh_pct ?? 98)}% · 续航 {String(bAttrs.autonomy_min ?? 45)}m
+                      电池柜 · SOH {String(bAttrs.battery_soh_pct ?? '未知')}% · 续航 {String(bAttrs.autonomy_min ?? '未知')}m
                     </text>
                   </g>
                 ) : (
@@ -284,24 +281,22 @@ export function PowerRoutingMap({
         )}
 
         {/* Stage 5: Powered IT Loads & Redundancy Status */}
-        {fallbackLoads.map((dev, idx) => {
+        {shownLoads.map((dev, idx) => {
           const ly = 68 + idx * 58
           const feeds = feedsByDev.get(dev.id)
           const hasA = Boolean(feeds?.feedA)
           const hasB = Boolean(feeds?.feedB)
-          const pseudoDual = hasA && hasB && feeds!.feedA!.upstream_ups_id === feeds!.feedB!.upstream_ups_id
-          const redLabel = !hasB && hasA ? '单路供电' : pseudoDual ? '伪双路(同UPS)' : 'A/B 双路冗余'
-          const redColor = !hasB && hasA ? '#f59e0b' : pseudoDual ? '#f43f5e' : '#10b981'
+          const { label: redLabel, color: redColor, kind } = classifyFeeds(feeds?.feedA, feeds?.feedB)
 
           return (
             <g key={dev.id} fontFamily="ui-monospace,monospace" onClick={() => onOpenDevice(dev.id)} style={{ cursor: 'pointer' }}>
-              <line x1="516" y1={Math.min(300, 100 + idx * 52)} x2="540" y2={ly + 14} stroke="#38bdf8" strokeWidth="1.2" />
+              <line x1="516" y1={Math.min(300, 100 + idx * 52)} x2="540" y2={ly + 14} stroke={hasA ? '#38bdf8' : '#334155'} strokeDasharray={hasA ? undefined : '3 2'} strokeWidth="1.2" />
               <line
                 x1="516"
                 y1={Math.min(315, 114 + idx * 52)}
                 x2="540"
                 y2={ly + 32}
-                stroke={hasB ? (pseudoDual ? '#f43f5e' : '#f59e0b') : '#334155'}
+                stroke={hasB ? (kind === 'shared' ? '#f43f5e' : '#f59e0b') : '#334155'}
                 strokeWidth="1.2"
                 strokeDasharray={hasB ? undefined : '3 2'}
               />
@@ -313,13 +308,16 @@ export function PowerRoutingMap({
                 {redLabel}
               </text>
               <text x="654" y={ly + 31} textAnchor="end" fill="#64748b" fontSize="7">
-                {feeds?.feedA?.circuit_breaker || 'QF'}
+                {feeds?.feedA?.circuit_breaker || feeds?.feedB?.circuit_breaker || '—'}
               </text>
             </g>
           )
         })}
 
         {/* Legend Footer */}
+        <text x="24" y="366" fill="#94a3b8" fontSize="9">
+          示意图 · 展示/总数：UPS {upsHosts.length}/{allUpsHosts.length}，PDU {pdus.length}/{allPdus.length}，负载 {shownLoads.length}/{loads.length} · 依据已登记馈线，非现场核验
+        </text>
         <g transform="translate(24, 382)" fontFamily="ui-monospace,monospace" fontSize="8.5" fill="#94a3b8">
           <line x1="0" y1="0" x2="18" y2="0" stroke="#38bdf8" strokeWidth="2" />
           <text x="24" y="3">A 路主供</text>

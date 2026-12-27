@@ -113,7 +113,7 @@ foreach ($rawTgt in $Targets.Split(",")) {
   $r = Invoke-IcmpProbe -TargetHost $tgt -PingCount $Count
   $tag = "正常"
   $color = "Green"
-  if ($r.LossPct -gt 2 -or $r.AvgMs -gt 100 -or $r.JitterMs -gt 20) {
+  if ($r.LossPct -gt 0 -or $r.AvgMs -ge 100 -or $r.JitterMs -ge 20) {
     $tag = "异常/波动"
     $color = "Yellow"
     if ($overallStatus -eq "PASS") { $overallStatus = "WARN" }
@@ -214,7 +214,10 @@ if ($SiteWardUrl -and $LocationId -and $ispBatch.Count -gt 0) {
     $null = Invoke-RestMethod -Uri "$($SiteWardUrl.TrimEnd('/'))/api/v1/auth/login" -Method Post -ContentType "application/json" -Body $loginBody -WebSession $sess
     $batchBody = @{ isp_summaries = $ispBatch } | ConvertTo-Json -Depth 5
     $resp = Invoke-RestMethod -Uri "$($SiteWardUrl.TrimEnd('/'))/api/v1/governance/adapters/telemetry-batch" -Method Post -ContentType "application/json" -Body $batchBody -WebSession $sess
-    Write-Host " [已自动回传至 SiteWard] queued_isp=$($resp.queued_isp)" -ForegroundColor Green
+    if ($null -eq $resp.queued_isp -or $resp.queued_isp -ne $ispBatch.Count) {
+      throw "SiteWard 回传未完成：发送=$($ispBatch.Count)，已入队=$($resp.queued_isp)，请保留现场记录后重试"
+    }
+    Write-Host " [SiteWard 已入队，尚未确认落库] queued_isp=$($resp.queued_isp)" -ForegroundColor Green
   } else {
     Write-Host " [跳过回传] 已指定 -SiteWardUrl 但未传入 -User / -Pass" -ForegroundColor Yellow
   }

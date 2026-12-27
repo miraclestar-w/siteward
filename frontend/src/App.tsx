@@ -1,3 +1,5 @@
+import { readOfflineAccess, saveOfflineAccess, clearOfflineAccess } from './features/inspection/offlineAccess'
+import { setOfflineOwner, isLikelyNetworkError } from './features/inspection/offlineInspectStore'
 import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -111,8 +113,16 @@ function findAncestorIds(nodes: Location[], targetId: string, path: string[] = [
 }
 
 export function App() {
+  const [online, setOnline] = useState(() => navigator.onLine)
+  useEffect(() => {
+    const refresh = () => setOnline(navigator.onLine)
+    window.addEventListener('online',refresh); window.addEventListener('offline',refresh)
+    return () => { window.removeEventListener('online',refresh); window.removeEventListener('offline',refresh) }
+  }, [])
   const qc = useQueryClient()
   const { state, navigate } = useUrlRouter()
+  let invalidPath = false
+  try { decodeURIComponent(window.location.pathname) } catch { invalidPath = true }
   const [isDark, setIsDark] = useState(() => localStorage.getItem('siteward_theme') !== 'light')
   const [refreshSec, setRefreshSec] = useState(() => {
     const raw = Number(localStorage.getItem('siteward_refresh_sec') || '15')
@@ -190,14 +200,48 @@ export function App() {
     retry: false,
   })
 
+  const [transportOffline, setTransportOffline] = useState(false)
+  useEffect(() => {
+    if (authError && isLikelyNetworkError(authError) && !(authError instanceof AuthError)) setTransportOffline(true)
+    else if (session?.user && !authError) setTransportOffline(false)
+  }, [authError, session])
+  const offlineMode = !online || transportOffline
+  useEffect(() => {
+    if (!online || !transportOffline) return
+    const retry = window.setInterval(() => void refetchSession(), 15000)
+    return () => window.clearInterval(retry)
+  }, [online, transportOffline, refetchSession])
   const user: AuthUser | null = session?.user ?? null
+  const userScope = user ? JSON.stringify([user.role, user.vendor_id ?? '', [...(user.site_scopes ?? [])].sort()]) : ''
+  const identityScope = user ? `${user.id}:${userScope}` : ''
+  const [boundScope, setBoundScope] = useState('')
+  useEffect(() => {
+    if (identityScope && identityScope !== boundScope) {
+      qc.removeQueries({ predicate: (query) => query.queryKey[0] !== 'auth-me' })
+      setBoundScope(identityScope)
+    }
+  }, [identityScope, boundScope, qc])
+  const offlineAccess = offlineMode && !(authError instanceof AuthError) ? readOfflineAccess() : null
+  const [, refreshOfflineAccess] = useState(0)
+  useEffect(() => {
+    if (!offlineAccess) return
+    const timer = window.setTimeout(() => refreshOfflineAccess((n) => n + 1), Math.max(0, offlineAccess.expiresAt - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [offlineAccess])
+  if (offlineAccess) setOfflineOwner(offlineAccess.owner, offlineAccess.scopeKey)
+  else if (user && !(authError instanceof AuthError)) setOfflineOwner(user.id, userScope)
+  useEffect(() => {
+    if (session?.user && online && !authError) saveOfflineAccess(session.user.id, ['admin','reviewer','site_owner'].includes(session.user.role), JSON.stringify([session.user.role, session.user.vendor_id ?? '', [...(session.user.site_scopes ?? [])].sort()]))
+  }, [session, online, authError])
   const simulatorEnabled = session?.simulator_enabled ?? false
   const telemetryEnabled = session?.telemetry_enabled ?? false
   const demoNoAuth = session?.demo_no_auth ?? false
-  const isAuthenticated = Boolean(user) && !(authError instanceof AuthError)
+  const isAuthenticated = Boolean(user) && !(authError instanceof AuthError) && !offlineMode
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
+      clearOfflineAccess()
+      setOfflineOwner('')
       if (qc.getQueryData(['auth-me'])) {
         qc.setQueryData(['auth-me'], null)
         qc.removeQueries({ predicate: (q) => q.queryKey[0] !== 'auth-me' })
@@ -297,6 +341,8 @@ export function App() {
   }
 
   const handleLogout = async () => {
+    clearOfflineAccess()
+    setOfflineOwner('')
     await api.logout()
     qc.clear()
     await refetchSession()
@@ -338,6 +384,27 @@ export function App() {
       </Suspense>
     )
   }
+
+  if (invalidPath) return <main className="p-6"><p role="alert">链接格式无效，请返回总览或重新扫描。</p><button className="sw-btn" onClick={() => navigate({ page: 'governance', inspectionId: '', roomId: '' }, true)}>返回总览</button></main>
+
+  if (offlineMode && offlineAccess) {
+    const requested = offlineAccess.inspections.includes(state.inspectionId) ? state.inspectionId : offlineAccess.inspections[0]
+    return <main className="max-w-3xl mx-auto p-4 space-y-4">
+      <p role="status" className="dcim-card p-3 text-sm">离线工作区：仅能处理此前已获授权并缓存的飞检单。联网后将重新校验身份与权限。</p>
+      <select aria-label="缓存飞检单" value={requested ?? ''} onChange={(event) => navigate({page:'mobile_inspect', inspectionId:event.target.value})}>
+        {offlineAccess.inspections.map((id) => <option key={id} value={id}>{id}</option>)}
+      </select>
+      {requested ? <Suspense fallback={<p>正在加载离线工作区...</p>}>
+        <InspectionsPage activeInspectionId={requested} mobileMode canWrite={offlineAccess.canWrite} offlineOnly
+          onSelectInspection={(id) => { if (offlineAccess.inspections.includes(id)) navigate({page:'mobile_inspect',inspectionId:id}) }}
+          onBackToList={() => undefined} onOpenRectifications={() => undefined}/>
+      </Suspense> : <p>此账号尚未缓存飞检单，请联网准备。</p>}
+    </main>
+  }
+
+  if (offlineMode) return <main className="p-6"><p role="alert">离线授权不可用或已过期，请联网重新验证后准备飞检工作区。</p></main>
+
+  if (user && boundScope !== identityScope) return <p role="status" className="p-6">正在校验当前账号工作区...</p>
 
   if (authLoading) {
     return (
@@ -506,6 +573,7 @@ export function App() {
             )}
             {state.page === 'ledger' && (
               <LedgerPage
+                canApprove={canApprove}
                 canWrite={canWrite}
                 onOpenRoom={(rid) => navigate({ page: 'room', roomId: rid, rackId: '' })}
                 onOpenDevice={(did) => navigate({ deviceId: did, portId: '' })}

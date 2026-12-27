@@ -27,8 +27,18 @@ export function LedgerCablingTab({ canWrite, showAdd, onAdded, devices, onOpenDe
 
   const [pfDevId, setPfDevId] = useState('')
   const [pfSlot, setPfSlot] = useState<'A' | 'B'>('A')
-  const [pfUpsId, setPfUpsId] = useState('')
-  const [pfBreaker, setPfBreaker] = useState('QF-A1')
+  const [pfUpsId, setPfUpsId] = useState<string>()
+  const [pfPduId, setPfPduId] = useState<string>()
+  const [pfBreaker, setPfBreaker] = useState<string>()
+  const powerDevice = devices.find((device) => device.id === pfDevId) ?? devices[0]
+  const roomId = powerDevice?.room_id ?? ''
+  const room = useQuery({ queryKey: ['room-view', roomId], queryFn: () => api.roomView(roomId), enabled: Boolean(canWrite && showAdd && roomId) })
+  const savedFeed = room.data?.power_feeds?.find((feed) => feed.device_id === powerDevice?.id && feed.feed_slot === pfSlot)
+  const resetPowerForm = () => {
+    setPfUpsId(undefined)
+    setPfPduId(undefined)
+    setPfBreaker(undefined)
+  }
 
   const [showPatchCSV, setShowPatchCSV] = useState(false)
   const [patchCsvText, setPatchCsvText] = useState(
@@ -61,13 +71,16 @@ export function LedgerCablingTab({ canWrite, showAdd, onAdded, devices, onOpenDe
   const upsertPowerMut = useMutation({
     mutationFn: () =>
       api.upsertPowerFeed({
-        device_id: pfDevId || devices[0]?.id || '',
+        device_id: powerDevice.id,
         feed_slot: pfSlot,
-        upstream_ups_id: pfUpsId || undefined,
+        upstream_ups_id: pfUpsId === '' ? null : pfUpsId,
+        upstream_pdu_id: pfPduId === '' ? null : pfPduId,
         circuit_breaker: pfBreaker,
       }),
-    onSuccess: () => {
+    onSuccess: async () => {
       void qc.invalidateQueries({ queryKey: ['power-redundancy'] })
+      await qc.invalidateQueries({ queryKey: ['room-view', roomId] })
+      resetPowerForm()
     },
   })
 
@@ -115,24 +128,30 @@ export function LedgerCablingTab({ canWrite, showAdd, onAdded, devices, onOpenDe
           <div className="dcim-card p-4 space-y-3">
             <div className="font-semibold">绑定 / 更新设备 A/B 供电链路</div>
             <div className="grid grid-cols-2 gap-2">
-              <select value={pfDevId || devices[0]?.id || ''} onChange={(e) => setPfDevId(e.target.value)} className="dcim-subcard px-2 py-2" style={{ color: 'var(--text)' }}>
+              <select disabled={upsertPowerMut.isPending} value={powerDevice?.id ?? ''} onChange={(e) => { setPfDevId(e.target.value); resetPowerForm() }} className="dcim-subcard px-2 py-2" style={{ color: 'var(--text)' }}>
                 {devices.map((d) => (
                   <option key={d.id} value={d.id}>{d.name}</option>
                 ))}
               </select>
-              <select value={pfSlot} onChange={(e) => setPfSlot(e.target.value as 'A' | 'B')} className="dcim-subcard px-2 py-2 font-mono" style={{ color: 'var(--text)' }}>
+              <select disabled={upsertPowerMut.isPending} value={pfSlot} onChange={(e) => { setPfSlot(e.target.value as 'A' | 'B'); resetPowerForm() }} className="dcim-subcard px-2 py-2 font-mono" style={{ color: 'var(--text)' }}>
                 <option value="A">A 路电源</option>
                 <option value="B">B 路电源</option>
               </select>
-              <select value={pfUpsId} onChange={(e) => setPfUpsId(e.target.value)} className="dcim-subcard px-2 py-2" style={{ color: 'var(--text)' }}>
-                <option value="">选择上级 UPS...</option>
+              <select disabled={upsertPowerMut.isPending} value={pfUpsId ?? savedFeed?.upstream_ups_id ?? ''} onChange={(e) => setPfUpsId(e.target.value)} className="dcim-subcard px-2 py-2" style={{ color: 'var(--text)' }}>
+                <option value="">不绑定 UPS</option>
                 {devices.filter((d) => d.category === 'ups').map((u) => (
                   <option key={u.id} value={u.id}>{u.name}</option>
                 ))}
               </select>
-              <input value={pfBreaker} onChange={(e) => setPfBreaker(e.target.value)} placeholder="空开回路编号" className="dcim-subcard px-2.5 py-2 font-mono" style={{ color: 'var(--text)' }} />
+              <select disabled={upsertPowerMut.isPending} value={pfPduId ?? savedFeed?.upstream_pdu_id ?? ''} onChange={(e) => setPfPduId(e.target.value)} className="dcim-subcard px-2 py-2" style={{ color: 'var(--text)' }}>
+                <option value="">不绑定 PDU</option>
+                {devices.filter((device) => device.category === 'pdu').map((device) => (
+                  <option key={device.id} value={device.id}>{device.name}</option>
+                ))}
+              </select>
+              <input disabled={upsertPowerMut.isPending} value={pfBreaker ?? savedFeed?.circuit_breaker ?? ''} onChange={(e) => setPfBreaker(e.target.value)} placeholder="空开回路编号" className="dcim-subcard px-2.5 py-2 font-mono" style={{ color: 'var(--text)' }} />
             </div>
-            <button disabled={upsertPowerMut.isPending} onClick={() => upsertPowerMut.mutate()} className="sw-btn">
+            <button disabled={upsertPowerMut.isPending || !roomId || !room.isSuccess || (pfUpsId === undefined && pfPduId === undefined && pfBreaker === undefined)} onClick={() => upsertPowerMut.mutate()} className="sw-btn">
               保存供电关系
             </button>
           </div>

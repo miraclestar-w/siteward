@@ -56,9 +56,6 @@ func (s *PGStore) GetDeviceTimeline(ctx context.Context, deviceID string, limit 
 		limit = 200
 	}
 	perSource := limit
-	if perSource > 60 {
-		perSource = 60
-	}
 
 	var timeline []DeviceTimelineEvent
 
@@ -252,6 +249,9 @@ func (s *PGStore) GetDeviceTimeline(ctx context.Context, deviceID string, limit 
 	}
 
 	sort.Slice(timeline, func(i, j int) bool {
+		if timeline[i].OccurredAt.Equal(timeline[j].OccurredAt) {
+			return timeline[i].ID < timeline[j].ID
+		}
 		return timeline[i].OccurredAt.After(timeline[j].OccurredAt)
 	})
 	if len(timeline) > limit {

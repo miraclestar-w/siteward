@@ -10,7 +10,6 @@ import (
 	"strconv"
 
 	"dcim/internal/mocktarget"
-	"dcim/internal/simulator"
 	"dcim/internal/store"
 )
 
@@ -96,7 +95,7 @@ func startMockTargetsIfEnabled(ctx context.Context, pg *store.PGStore, _ string,
 	slog.Info("mock hardware targets ready", "component", "mocktarget", "snmp_addr", srv.SNMPAddr, "ssh_addr", srv.SSHAddr)
 }
 
-func seedDemoTelemetryIfEnabled(ctx context.Context, sim *simulator.Engine, enabled bool) {
+func seedDemoTelemetryIfEnabled(ctx context.Context, sim simulationEngine, enabled bool) {
 	if !enabled || sim == nil {
 		return
 	}

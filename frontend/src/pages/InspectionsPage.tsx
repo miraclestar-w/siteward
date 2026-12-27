@@ -1,3 +1,4 @@
+import { readOfflineAccess } from '../features/inspection/offlineAccess'
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -21,10 +22,10 @@ import {
   enqueueOfflinePhoto,
   formatBytes,
   getCachedInspection,
+  getOfflineStorageGeneration,
   isLikelyNetworkError,
   listOfflineDrafts,
   listOfflinePhotos,
-  makeDraftKey,
   saveCachedInspection,
   syncOfflineInspectionQueue,
   upsertOfflineDraft,
@@ -32,7 +33,7 @@ import {
   type OfflineDraftRecord,
   type OfflineItemPatch,
   type OfflinePhotoRecord,
-} from '../app/offlineInspectStore'
+} from '../features/inspection/offlineInspectStore'
 import { StatusBadge } from '../components/ui/StatusBadge'
 import { InspectionCardStepper } from '../components/governance/InspectionCardStepper'
 
@@ -43,6 +44,7 @@ const DoorAccessAuditPanel = lazy(() =>
 interface Props {
   activeInspectionId: string
   mobileMode: boolean
+  offlineOnly?: boolean
   canWrite: boolean
   onSelectInspection: (id: string, mobile?: boolean) => void
   onBackToList: () => void
@@ -61,6 +63,7 @@ function toBaseSnapshot(it: InspectionItem): OfflineBaseSnapshot {
 export function InspectionsPage({
   activeInspectionId,
   mobileMode,
+  offlineOnly = false,
   canWrite,
   onSelectInspection,
   onBackToList,
@@ -69,8 +72,9 @@ export function InspectionsPage({
   const qc = useQueryClient()
   const [inspErr, setInspErr] = useState('')
   const [syncNotice, setSyncNotice] = useState('')
-  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true))
+  const [isOnline, setIsOnline] = useState(() => !offlineOnly && (typeof navigator !== 'undefined' ? navigator.onLine : true))
   const [isSyncing, setIsSyncing] = useState(false)
+  const [photosPreparing, setPhotosPreparing] = useState(0)
   const [offlineDrafts, setOfflineDrafts] = useState<OfflineDraftRecord[]>([])
   const [offlinePhotos, setOfflinePhotos] = useState<OfflinePhotoRecord[]>([])
   const [cachedDetail, setCachedDetail] = useState<{ data: Inspection; cachedAt: number } | null>(null)
@@ -109,6 +113,7 @@ export function InspectionsPage({
 
   const runSync = useCallback(
     async (opts?: { inspectionId?: string; forceOverwriteDraftKey?: string; includeErrors?: boolean; silent?: boolean }) => {
+      if (!canWrite) { if (!opts?.silent) setSyncNotice('当前账号只读，本地草稿已保留'); return }
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         if (!opts?.silent) setSyncNotice('当前处于离线状态，已安全暂存在本地 IndexedDB，恢复联网后将自动同步')
         return
@@ -134,28 +139,30 @@ export function InspectionsPage({
         } else if (res.failed > 0 && !opts?.silent) {
           setSyncNotice(`仍有 ${res.failed} 项同步失败，可稍后重试`)
         }
+        return res
       } finally {
         setIsSyncing(false)
       }
     },
-    [qc, reloadOfflineQueue],
+    [qc, reloadOfflineQueue, canWrite],
   )
 
   useEffect(() => {
     void reloadOfflineQueue().then(async () => {
-      if (typeof navigator !== 'undefined' && navigator.onLine) {
+      if (!offlineOnly && typeof navigator !== 'undefined' && navigator.onLine) {
         const [d, p] = await Promise.all([listOfflineDrafts(), listOfflinePhotos()])
         const hasPending =
-          d.some((x) => x.status === 'pending') || p.some((x) => x.status === 'pending')
+          d.some((x) => x.status !== 'conflict') || p.some((x) => x.status !== 'conflict')
         if (hasPending) {
-          void runSync({ includeErrors: false, silent: true })
+          void runSync({ includeErrors: true, silent: true })
         }
       }
     })
-  }, [reloadOfflineQueue, runSync])
+  }, [reloadOfflineQueue, runSync, offlineOnly])
 
   useEffect(() => {
     const onOnline = () => {
+      if (offlineOnly) return
       setIsOnline(true)
       setSyncNotice('网络已恢复，正在自动同步本地离线草稿与照片...')
       void runSync({ includeErrors: true, silent: false })
@@ -170,30 +177,36 @@ export function InspectionsPage({
       window.removeEventListener('online', onOnline)
       window.removeEventListener('offline', onOffline)
     }
-  }, [runSync])
+  }, [runSync, offlineOnly])
 
-  const { data: listData } = useQuery({ queryKey: ['gov-inspections'], queryFn: () => api.inspections() })
-  const { data: locData } = useQuery({ queryKey: ['locations'], queryFn: api.locationsTree })
-  const { data: tplData } = useQuery({ queryKey: ['gov-checklists'], queryFn: api.checklists })
+  useEffect(() => {
+    if (offlineOnly) return
+    const retry = window.setInterval(() => { if (navigator.onLine) void runSync({ includeErrors: true, silent: true }) }, 30000)
+    return () => window.clearInterval(retry)
+  }, [runSync, offlineOnly])
+
+  const { data: listData } = useQuery({ queryKey: ['gov-inspections'], queryFn: () => api.inspections(), enabled: !offlineOnly })
+  const { data: locData } = useQuery({ queryKey: ['locations'], queryFn: api.locationsTree, enabled: !offlineOnly })
+  const { data: tplData } = useQuery({ queryKey: ['gov-checklists'], queryFn: api.checklists, enabled: !offlineOnly })
 
   const { data: detail } = useQuery({
     queryKey: ['gov-inspection-detail', activeInspectionId],
     queryFn: () => api.inspectionDetail(activeInspectionId),
-    enabled: Boolean(activeInspectionId),
+    enabled: Boolean(activeInspectionId) && !offlineOnly,
     retry: (failureCount, err) => !isLikelyNetworkError(err) && failureCount < 1,
   })
 
   // Cache server inspection detail in IndexedDB for complete offline viewing/editing
   useEffect(() => {
-    if (detail) {
+    if (detail && detail.id === activeInspectionId) {
       void saveCachedInspection(detail)
       setCachedDetail({ data: detail, cachedAt: Date.now() })
     }
-  }, [detail])
+  }, [detail, activeInspectionId])
 
   useEffect(() => {
+    setCachedDetail(null)
     if (!activeInspectionId) {
-      setCachedDetail(null)
       return
     }
     let cancelled = false
@@ -205,8 +218,9 @@ export function InspectionsPage({
     }
   }, [activeInspectionId])
 
-  const effectiveDetail: Inspection | undefined = detail ?? cachedDetail?.data
-  const usingOfflineSnapshot = Boolean(!detail && cachedDetail?.data)
+  const cachedAllowed = offlineOnly || Boolean(readOfflineAccess()?.inspections.includes(activeInspectionId))
+  const effectiveDetail: Inspection | undefined = detail?.id === activeInspectionId ? detail : cachedAllowed && cachedDetail?.data.id === activeInspectionId ? cachedDetail.data : undefined
+  const usingOfflineSnapshot = Boolean(!detail && effectiveDetail)
 
   const currentDrafts = useMemo(
     () => offlineDrafts.filter((d) => d.inspectionId === activeInspectionId),
@@ -247,6 +261,9 @@ export function InspectionsPage({
   const [newLoc, setNewLoc] = useState('')
   const [newTpl, setNewTpl] = useState('')
   const [newType, setNewType] = useState<'spot_check' | 'acceptance' | 'recheck'>('spot_check')
+  const approvedTemplates = (tplData?.items ?? []).filter((template) => template.status === 'approved')
+  const selectedTemplateId = approvedTemplates.find((template) => template.id === newTpl)?.id ?? approvedTemplates[0]?.id ?? ''
+  const selectedLocationId = newLoc || locData?.rooms[0]?.id || ''
 
   // Built-in Access Control Badge vs Departed Staff Audit Tool
   const [showAccessTool, setShowAccessTool] = useState(false)
@@ -254,8 +271,8 @@ export function InspectionsPage({
   const createMut = useMutation({
     mutationFn: () =>
       api.createInspection({
-        location_id: newLoc || locData?.rooms[0]?.id || '',
-        template_id: newTpl || tplData?.items[0]?.id || '',
+        location_id: selectedLocationId,
+        template_id: selectedTemplateId,
         inspection_type: newType,
         schedule_reason: newType === 'acceptance' ? 'acceptance' : 'risk_priority',
       }),
@@ -265,68 +282,26 @@ export function InspectionsPage({
     },
   })
 
-  const itemMut = useMutation({
-    mutationFn: (args: {
-      itemId: string
-      title: string
-      baseSnapshot: OfflineBaseSnapshot
-      body: OfflineItemPatch & { photo_urls?: string[] }
-    }) => api.updateInspectionItem(activeInspectionId, args.itemId, args.body),
-    onSuccess: async (_res, vars) => {
-      setInspErr('')
-      const key = makeDraftKey(activeInspectionId, vars.itemId)
-      if (draftByItem.has(vars.itemId)) {
-        await deleteOfflineDraft(key)
-        await reloadOfflineQueue()
-      }
-      void qc.invalidateQueries({ queryKey: ['gov-inspection-detail', activeInspectionId] })
-    },
-    onError: async (err: Error, vars) => {
-      if (isLikelyNetworkError(err)) {
-        await upsertOfflineDraft({
-          inspectionId: activeInspectionId,
-          itemId: vars.itemId,
-          title: vars.title,
-          patch: {
-            result: vars.body.result,
-            measured_value: vars.body.measured_value,
-            scanned_code: vars.body.scanned_code,
-            notes: vars.body.notes,
-          },
-          baseSnapshot: vars.baseSnapshot,
-          lastError: '等待网络恢复后自动同步',
-        })
-        await reloadOfflineQueue()
-        setInspErr('')
-        setSyncNotice(`弱网/离线暂存：「${vars.title}」已保存到 IndexedDB，恢复联网后将自动上传`)
-      } else {
-        setInspErr(err.message)
-      }
-    },
-  })
-
   const saveItemChange = async (it: InspectionItem, patch: OfflineItemPatch) => {
-    const baseSnapshot = toBaseSnapshot(it)
-    if (!isOnline) {
-      await upsertOfflineDraft({
-        inspectionId: activeInspectionId,
-        itemId: it.id,
-        title: it.title,
-        patch,
-        baseSnapshot,
-        lastError: '离线暂存，等待联网自动同步',
-      })
-      await reloadOfflineQueue()
-      setInspErr('')
+    if (it.inspection_id !== activeInspectionId) throw new Error('检查单已切换，请重新加载后保存')
+    const inspectionId = it.inspection_id
+    const generation = getOfflineStorageGeneration()
+    await upsertOfflineDraft({ inspectionId, itemId: it.id, title: it.title, patch,
+      baseSnapshot: toBaseSnapshot(it), lastError: isOnline ? undefined : '离线暂存，等待联网自动同步' })
+    if (generation !== getOfflineStorageGeneration()) return
+    await reloadOfflineQueue()
+    if (generation !== getOfflineStorageGeneration()) return
+    setInspErr('')
+    if (!isOnline || offlineOnly) {
       setSyncNotice(`离线暂存：「${it.title}」已保存到本地 IndexedDB`)
       return
     }
-    itemMut.mutate({
-      itemId: it.id,
-      title: it.title,
-      baseSnapshot,
-      body: patch,
-    })
+    const result = await runSync({ inspectionId, includeErrors: true, silent: false })
+    if (result && (result.failed > 0 || result.conflicts > 0)) throw new Error('本地草稿已保存，同步失败或冲突，请重试确认')
+  }
+
+  const saveItemInputChange = (it: InspectionItem, patch: OfflineItemPatch) => {
+    void saveItemChange(it, patch).catch((error: unknown) => setInspErr(error instanceof Error ? error.message : '保存失败'))
   }
 
   const completeMut = useMutation({
@@ -373,103 +348,61 @@ export function InspectionsPage({
       canvas.width = w
       canvas.height = h
       const ctx = canvas.getContext('2d')
-      if (!ctx) return file
+      if (!ctx) throw new Error('无法生成水印，请重新选择照片')
       ctx.drawImage(bitmap, 0, 0, w, h)
-      // Tamper-resistant evidence watermark strip (stamped at capture time even while offline)
+      // Stamp the capture time and inspection context.
       const barH = Math.max(28, Math.round(h * 0.045))
       ctx.fillStyle = 'rgba(9, 11, 15, 0.72)'
       ctx.fillRect(0, h - barH, w, barH)
       ctx.fillStyle = '#38bdf8'
       ctx.font = `600 ${Math.max(12, Math.round(barH * 0.5))}px ui-monospace, monospace`
-      ctx.fillText(watermarkText, 12, h - Math.round(barH * 0.32))
+      ctx.fillText(watermarkText, 12, h - Math.round(barH * 0.32), Math.max(1, w - 24))
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.76))
-      if (!blob) return file
+      if (!blob) throw new Error('无法编码水印照片，请重试')
       return new File([blob], file.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' })
     } catch {
-      return file
+      throw new Error('照片水印生成失败，原图未上传，请重试')
     }
   }
 
-  const handlePhotosUpload = async (it: InspectionItem, fileList: FileList | null) => {
-    if (!fileList || fileList.length === 0 || !effectiveDetail) return
+  const enqueuePhotoBatch = async (it: InspectionItem, fileList: FileList | null) => {
+    if (!fileList?.length || !effectiveDetail || effectiveDetail.id !== it.inspection_id) return
+    const generation = getOfflineStorageGeneration()
+    const inspection = effectiveDetail
+    const failures: string[] = []
+    let saved = 0
     const files = Array.from(fileList)
-    const uploadedEntries: Array<{ file: File; url: string }> = []
-    let queuedCount = 0
-
     for (const file of files) {
-      const ts = new Date().toLocaleString('zh-CN', { hour12: false })
-      const wm = `SiteWard · ${ts} · ${effectiveDetail.location_name || ''} · ${effectiveDetail.code || ''}`
-      const processed = await compressAndWatermarkPhoto(file, wm)
-
-      if (!isOnline) {
-        await enqueueOfflinePhoto({
-          inspectionId: effectiveDetail.id,
-          itemId: it.id,
-          title: it.title,
-          locationId: effectiveDetail.location_id,
-          file: processed,
-          lastError: '离线暂存，等待联网自动上传',
-        })
-        queuedCount++
-        continue
-      }
-
+      if (generation !== getOfflineStorageGeneration()) return
       try {
-        const uploaded = await api.uploadAttachment(processed, {
-          location_id: effectiveDetail.location_id,
-          entity_type: 'inspection',
-          entity_id: effectiveDetail.id,
-        })
-        uploadedEntries.push({ file: processed, url: uploaded.url })
-      } catch (e) {
-        if (isLikelyNetworkError(e)) {
-          await enqueueOfflinePhoto({
-            inspectionId: effectiveDetail.id,
-            itemId: it.id,
-            title: it.title,
-            locationId: effectiveDetail.location_id,
-            file: processed,
-            lastError: '网络波动，已暂存本地等待自动续传',
-          })
-          queuedCount++
-        } else {
-          setInspErr((e as Error).message)
-        }
-      }
+        const watermark = `SiteWard · ${new Date().toLocaleString('zh-CN', { hour12: false })} · ${inspection.location_name || ''} · ${inspection.code}`
+        const processed = await compressAndWatermarkPhoto(file, watermark)
+        if (generation !== getOfflineStorageGeneration()) return
+        await enqueueOfflinePhoto({ inspectionId: inspection.id, itemId: it.id, title: it.title,
+          locationId: inspection.location_id, file: processed, lastError: isOnline ? undefined : '离线暂存，等待联网自动上传' })
+        saved++
+      } catch { failures.push(file.name) }
     }
-
-    if (uploadedEntries.length > 0) {
-      const nextPhotos = Array.from(new Set([...(it.photo_urls || []), ...uploadedEntries.map((x) => x.url)]))
-      try {
-        await api.updateInspectionItem(effectiveDetail.id, it.id, { photo_urls: nextPhotos })
-        setInspErr('')
-        void qc.invalidateQueries({ queryKey: ['gov-inspection-detail', activeInspectionId] })
-      } catch (e) {
-        if (isLikelyNetworkError(e)) {
-          // Already uploaded to server; cache with uploadedUrl so sync attaches URL without re-uploading blob
-          for (const entry of uploadedEntries) {
-            await enqueueOfflinePhoto({
-              inspectionId: effectiveDetail.id,
-              itemId: it.id,
-              title: it.title,
-              locationId: effectiveDetail.location_id,
-              file: entry.file,
-              uploadedUrl: entry.url,
-              lastError: '照片已上传，待联网写入检查项关联',
-            })
-            queuedCount++
-          }
-        } else {
-          setInspErr((e as Error).message)
-        }
-      }
-    }
-
-    if (queuedCount > 0) {
+    if (generation !== getOfflineStorageGeneration()) return
+    try {
       await reloadOfflineQueue()
-      setInspErr('')
-      setSyncNotice(`已将 ${queuedCount} 张水印现场照存入本地 IndexedDB，恢复联网后将自动续传`)
+      if (generation !== getOfflineStorageGeneration()) return
+    if (saved > 0) {
+      setSyncNotice(`已将 ${saved} 张水印现场照保存到本地，等待同步`)
+      if (isOnline && !offlineOnly) {
+        const result = await runSync({ inspectionId: inspection.id, includeErrors: true })
+        if (generation !== getOfflineStorageGeneration()) return
+        if (result && (result.failed || result.conflicts)) setInspErr('现场照已暂存，部分同步失败或冲突，请确认重试')
+      }
     }
+    } catch (error) { setInspErr(error instanceof Error ? error.message : '照片保存或同步失败') }
+    if (failures.length) setInspErr(`本批 ${files.length} 张照片中 ${failures.length} 张失败：${failures.join('、')}，请重试失败项`)
+  }
+
+  const handlePhotosUpload = async (item: InspectionItem, files: FileList | null) => {
+    setPhotosPreparing((count) => count + 1)
+    try { await enqueuePhotoBatch(item, files) }
+    finally { setPhotosPreparing((count) => Math.max(0, count - 1)) }
   }
 
   const handleDiscardDraft = async (key: string) => {
@@ -670,7 +603,7 @@ export function InspectionsPage({
             </div>
             {canWrite && effectiveDetail.status !== 'completed' && (
               <button
-                disabled={completeMut.isPending || hasUnsyncedCurrent || !isOnline}
+                disabled={completeMut.isPending || photosPreparing > 0 || hasUnsyncedCurrent || !isOnline}
                 title={
                   hasUnsyncedCurrent
                     ? '请先联网同步本单离线草稿与照片后再归档'
@@ -691,11 +624,12 @@ export function InspectionsPage({
         {/* Checklist Items Execution: Mobile Card Stepper vs Full List */}
         {stepMode ? (
           <InspectionCardStepper
+          key={effectiveDetail.id}
             items={mergedItems}
             canWrite={canWrite}
             completed={effectiveDetail.status === 'completed'}
             isOnline={isOnline}
-            isSyncing={isSyncing}
+            isSyncing={isSyncing || photosPreparing > 0}
             pendingDraftCount={currentDrafts.length}
             pendingPhotoCount={currentPhotos.length}
             pendingPhotoBytes={currentPhotoBytes}
@@ -756,7 +690,7 @@ export function InspectionsPage({
                     <button
                       key={val}
                       disabled={!canWrite || effectiveDetail.status === 'completed'}
-                      onClick={() => void saveItemChange(it, { result: val })}
+                      onClick={() => saveItemInputChange(it, { result: val })}
                       className="py-2.5 px-1 font-medium border cursor-pointer transition disabled:opacity-50 text-xs sm:text-[13px] truncate"
                       style={{
                         background: active ? 'var(--surface)' : 'var(--surface-2)',
@@ -778,7 +712,7 @@ export function InspectionsPage({
                   disabled={!canWrite || effectiveDetail.status === 'completed'}
                   onBlur={(e) => {
                     if (e.target.value !== effectiveMeasured) {
-                      void saveItemChange(it, { measured_value: e.target.value })
+                      saveItemInputChange(it, { measured_value: e.target.value })
                     }
                   }}
                   placeholder="实测数值（如 1.8 秒 / 负载 42% / 0 人）"
@@ -791,7 +725,7 @@ export function InspectionsPage({
                   disabled={!canWrite || effectiveDetail.status === 'completed'}
                   onBlur={(e) => {
                     if (e.target.value !== effectiveScanned) {
-                      void saveItemChange(it, { scanned_code: e.target.value })
+                      saveItemInputChange(it, { scanned_code: e.target.value })
                     }
                   }}
                   placeholder="扫码/核对资产码或线缆标签码"
@@ -806,7 +740,7 @@ export function InspectionsPage({
                 disabled={!canWrite || effectiveDetail.status === 'completed'}
                 onBlur={(e) => {
                   if (e.target.value !== effectiveNotes) {
-                    void saveItemChange(it, { notes: e.target.value })
+                    saveItemInputChange(it, { notes: e.target.value })
                   }
                 }}
                 placeholder="现场备注（选填，弱网/离线时自动暂存本地）"
@@ -827,7 +761,7 @@ export function InspectionsPage({
                         capture="environment"
                         className="hidden"
                         onChange={(e) => {
-                          void handlePhotosUpload(it, e.target.files)
+                          void handlePhotosUpload(it, e.target.files).catch((error: unknown) => setInspErr(error instanceof Error ? error.message : '照片保存失败'))
                           e.target.value = ''
                         }}
                       />
@@ -970,14 +904,16 @@ export function InspectionsPage({
               ))}
             </select>
             <select
-              value={newTpl || tplData?.items[0]?.id || ''}
+              value={selectedTemplateId}
               onChange={(e) => setNewTpl(e.target.value)}
+              disabled={!approvedTemplates.length}
               className="w-full min-w-0 dcim-subcard px-3 py-2"
               style={{ color: 'var(--text)' }}
             >
-              {(tplData?.items ?? []).map((t) => (
+              {!approvedTemplates.length && <option value="">暂无已批准的模板</option>}
+              {approvedTemplates.map((t) => (
                 <option key={t.id} value={t.id}>
-                  {t.name}
+                  {t.name} · v{t.version}
                 </option>
               ))}
             </select>
@@ -991,9 +927,10 @@ export function InspectionsPage({
               <option value="acceptance">新职场现场验收</option>
               <option value="recheck">整改复验</option>
             </select>
-            <button disabled={createMut.isPending || !isOnline} onClick={() => createMut.mutate()} className="sw-btn py-2 disabled:opacity-50">
+            <button disabled={createMut.isPending || !isOnline || !selectedTemplateId || !selectedLocationId} onClick={() => createMut.mutate()} className="sw-btn py-2 disabled:opacity-50">
               + 发起任务并进入现场打卡
             </button>
+            {createMut.isError && <p role="alert" className="sm:col-span-4">{createMut.error.message}</p>}
           </div>
         )}
       </div>

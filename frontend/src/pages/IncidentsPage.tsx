@@ -1,3 +1,5 @@
+import { downloadBlob } from '../lib/download'
+import { shanghaiMonth } from '../lib/shanghaiMonth'
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Download, Printer, Search } from 'lucide-react'
@@ -39,20 +41,6 @@ export function IncidentsPage({ canWrite, onOpenDevice }: Props) {
     queryFn: () => api.incidents({ category, carrier, device_model: model }),
   })
 
-  const syncMut = useMutation({
-    mutationFn: (source: string) =>
-      api.triggerExternalSync({
-        source,
-        status: 'success',
-        records_ok: 8,
-        records_failed: 0,
-        message: `从 ${source} 手动同步最新监测与异常记录完成`,
-      }),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['gov-sync-jobs'] })
-    },
-  })
-
   const createIncMut = useMutation({
     mutationFn: () =>
       api.ingestExternalIncident({
@@ -88,8 +76,8 @@ export function IncidentsPage({ canWrite, onOpenDevice }: Props) {
     },
   })
 
-  const [reportMonth, setReportMonth] = useState(() => new Date().toISOString().slice(0, 7))
-  const [selectedSnapshotMd, setSelectedSnapshotMd] = useState('')
+  const [reportMonth, setReportMonth] = useState(() => shanghaiMonth())
+  const [selectedSnapshotId, setSelectedSnapshotId] = useState('')
 
   const { data: report } = useQuery({
     queryKey: ['gov-monthly-report', reportMonth],
@@ -103,19 +91,24 @@ export function IncidentsPage({ canWrite, onOpenDevice }: Props) {
     enabled: showReport,
   })
 
+  const selectedSnapshot = snapData?.items.find((item) => item.id === selectedSnapshotId)
+  const selectedSnapshotMd = selectedSnapshot?.markdown ?? ''
+
   const archiveMut = useMutation({
     mutationFn: () => api.archiveMonthlyReport(reportMonth),
     onSuccess: (snap) => {
-      setSelectedSnapshotMd(snap.markdown)
+      setSelectedSnapshotId(snap.id)
       void refetchSnaps()
     },
   })
 
   const downloadMarkdown = () => {
+    if (selectedSnapshot) { downloadBlob(selectedSnapshot.markdown, `${selectedSnapshot.month}-v${selectedSnapshot.version}.md`, 'text/markdown;charset=utf-8'); return }
     window.open(`/api/v1/governance/reports/monthly?month=${encodeURIComponent(reportMonth)}&format=markdown`, '_blank')
   }
 
   const exportPrintPDF = () => {
+    if (selectedSnapshot) { const view = window.open('', '_blank'); if (!view) return; view.document.title = selectedSnapshot.title; view.document.body.textContent = selectedSnapshot.markdown; view.document.body.style.whiteSpace = 'pre-wrap'; view.print(); return }
     window.open(`/api/v1/governance/reports/monthly?month=${encodeURIComponent(reportMonth)}&format=pdf`, '_blank')
   }
 
@@ -129,10 +122,10 @@ export function IncidentsPage({ canWrite, onOpenDevice }: Props) {
             <input
               type="month"
               aria-label="月报月份"
-              value={reportMonth}
+              value={selectedSnapshot?.month ?? reportMonth}
               onChange={(e) => {
-                setReportMonth(e.target.value)
-                setSelectedSnapshotMd('')
+                { setReportMonth(e.target.value); setSelectedSnapshotId('') }
+                setSelectedSnapshotId('')
               }}
               className="dcim-subcard px-2.5 py-1.5 font-mono text-xs"
               style={{ color: 'var(--text)' }}
@@ -150,10 +143,11 @@ export function IncidentsPage({ canWrite, onOpenDevice }: Props) {
               <span>导出 MD</span>
             </button>
             <a
-              href={api.monthlyEvidenceBundleUrl(reportMonth)}
+              href={selectedSnapshot ? undefined : api.monthlyEvidenceBundleUrl(reportMonth)}
+              aria-disabled={Boolean(selectedSnapshot)}
+              title={selectedSnapshot ? '历史快照仅含已归档正文，不提供实时证据包' : undefined}
               download
               className="sw-btn-ghost inline-flex items-center gap-1"
-              title="打包当月月报（JSON/MD/打印页）+ 飞检/整改/故障 CSV 台账 + SHA-256 完整性校验清单"
             >
               <Download size={14} />
               <span>合规证据包 ZIP</span>
@@ -272,7 +266,7 @@ export function IncidentsPage({ canWrite, onOpenDevice }: Props) {
             <div className="flex items-center gap-2">
               {canWrite && (
                 <button
-                  disabled={archiveMut.isPending}
+                  disabled={archiveMut.isPending || Boolean(selectedSnapshot)}
                   onClick={() => archiveMut.mutate()}
                   className="sw-btn-ghost py-1 px-2.5 text-emerald-400 border-emerald-500/40"
                 >
@@ -292,7 +286,7 @@ export function IncidentsPage({ canWrite, onOpenDevice }: Props) {
             <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
               <span style={{ color: 'var(--text-3)' }}>已存档快照：</span>
               <button
-                onClick={() => setSelectedSnapshotMd('')}
+                onClick={() => setSelectedSnapshotId('')}
                 className={`sw-tab py-0.5 px-2 ${selectedSnapshotMd === '' ? 'sw-tab-active' : ''}`}
               >
                 实时统计 ({report.month})
@@ -300,8 +294,8 @@ export function IncidentsPage({ canWrite, onOpenDevice }: Props) {
               {(snapData?.items ?? []).map((s) => (
                 <button
                   key={s.id}
-                  onClick={() => setSelectedSnapshotMd(s.markdown)}
-                  className={`sw-tab py-0.5 px-2 ${selectedSnapshotMd === s.markdown ? 'sw-tab-active' : ''}`}
+                  onClick={() => setSelectedSnapshotId(s.id)}
+                  className={`sw-tab py-0.5 px-2 ${selectedSnapshotId === s.id ? 'sw-tab-active' : ''}`}
                 >
                   {s.month} · v{s.version}
                 </button>
@@ -407,8 +401,8 @@ export function IncidentsPage({ canWrite, onOpenDevice }: Props) {
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold">外部数据同步与水位线</h3>
             {canWrite && (
-              <button onClick={() => syncMut.mutate('dcim-v3')} className="sw-btn-ghost py-1 px-2.5">
-                同步 dcim-v3
+              <button disabled title="尚未配置可执行的外部同步适配器" className="sw-btn-ghost py-1 px-2.5">
+                同步未配置
               </button>
             )}
           </div>

@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react'
+import { EntityAttrsEditor } from '../ui/EntityAttrsEditor'
+import { configDiff } from '../../lib/configDiff'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, CheckCircle2, ChevronLeft, ChevronRight, Copy, Layers, MapPin, Pencil, QrCode, X } from 'lucide-react'
 import { api, type CheckInCondition } from '../../api/client'
@@ -138,8 +140,13 @@ export function DeviceInspectorDrawer({
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [saveMsg, setSaveMsg] = useState('')
 
+  const initializedDevice = useRef('')
+  const editBaseline = useRef<typeof dev>(undefined)
   useEffect(() => {
-    if (dev) {
+    if (!dev) { initializedDevice.current = ''; editBaseline.current = undefined }
+    if (dev && initializedDevice.current !== dev.id) {
+      initializedDevice.current = dev.id
+      editBaseline.current = dev
       setEditName(dev.name)
       setEditAsset(dev.asset_tag)
       setEditSerial(dev.serial_number || '')
@@ -172,6 +179,7 @@ export function DeviceInspectorDrawer({
   const patchMut = useMutation({
     mutationFn: () => {
       if (!dev) return Promise.reject(new Error('no device'))
+      const base = editBaseline.current ?? dev
       const body: {
         name?: string
         asset_tag?: string
@@ -183,16 +191,17 @@ export function DeviceInspectorDrawer({
         status?: string
         attrs?: JSONMap
         version?: number
-      } = { version: dev.version }
-      if (editName !== dev.name) body.name = editName
-      if (editAsset !== dev.asset_tag) body.asset_tag = editAsset
-      if (editSerial !== (dev.serial_number || '')) body.serial_number = editSerial
-      if (editIP !== dev.mgmt_ip) body.mgmt_ip = editIP
-      if (editRackId !== (dev.rack_id || '')) body.rack_id = editRackId
-      if (editUPos !== (dev.u_position ?? 1)) body.u_position = editUPos
-      if (editFace !== dev.mount_face) body.mount_face = editFace
-      if (editStatus !== dev.status) body.status = editStatus
-      body.attrs = editAttrs
+      } = { version: editBaseline.current?.version ?? base.version }
+      if (editName !== base.name) body.name = editName
+      if (editAsset !== base.asset_tag) body.asset_tag = editAsset
+      if (editSerial !== (base.serial_number || '')) body.serial_number = editSerial
+      if (editIP !== base.mgmt_ip) body.mgmt_ip = editIP
+      if (editRackId !== (base.rack_id || '')) body.rack_id = editRackId
+      if (editUPos !== (base.u_position ?? 1)) body.u_position = editUPos
+      if (editFace !== base.mount_face) body.mount_face = editFace
+      if (editStatus !== base.status) body.status = editStatus
+      body.attrs = { ...editAttrs }
+      for (const key of Object.keys(base.attrs ?? {})) if (!(key in editAttrs)) body.attrs[key] = null
       return api.updateDevice(dev.id, body)
     },
     onSuccess: () => {
@@ -270,22 +279,7 @@ export function DeviceInspectorDrawer({
 
   const latestCfg = configs[0]
   const prevCfg = configs[1]
-  const diffLines = (() => {
-    if (!latestCfg) return []
-    const prevSet = new Set((prevCfg?.content ?? '').split('\n'))
-    const curLines = latestCfg.content.split('\n')
-    const curSet = new Set(curLines)
-    const out: { sign: '+' | '-' | ' '; text: string }[] = []
-    if (prevCfg) {
-      for (const l of prevCfg.content.split('\n')) {
-        if (!curSet.has(l) && l.trim() !== '') out.push({ sign: '-', text: l })
-      }
-    }
-    for (const l of curLines) {
-      out.push({ sign: prevCfg && !prevSet.has(l) ? '+' : ' ', text: l })
-    }
-    return out
-  })()
+  const diffLines = latestCfg ? configDiff(prevCfg?.content, latestCfg.content) : []
 
   const catInfo = categoryMeta(dev?.category)
   const uSpan = Math.max(1, Math.round(dev?.u_size || 1))
@@ -641,6 +635,8 @@ export function DeviceInspectorDrawer({
               onResolve={(id) => resolveEvMut.mutate(id)}
             />
           )}
+
+          {activeIf && canEdit && <EntityAttrsEditor key={activeIf.id} attrs={activeIf.attrs ?? {}} onSave={async (attrs) => { await api.updateInterface(activeIf.id, { attrs }); await qc.invalidateQueries({ queryKey: ['device-view', deviceId] }) }}/> }
 
           {tab === 'config' && (
             <DeviceConfigTab

@@ -32,7 +32,7 @@ export function StatusBadge({ status, label, pulse = false, wrap = false }: Prop
     symbol = '◆'
     if (!label) text = '严重'
   } else if (!label) {
-    text = '离线'
+    text = status === 'unknown' ? '未知' : status === 'maintenance' ? '维护中' : '离线'
   }
 
   return (

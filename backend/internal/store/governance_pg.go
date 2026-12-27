@@ -4,75 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
-	"sort"
 	"strings"
 	"time"
 
 	"dcim/internal/domain"
 )
 
-func DefaultRiskWeights() domain.RiskWeightsConfig {
-	return domain.RiskWeightsConfig{
-		Overdue:       25,
-		HighRisk:      15,
-		Incident:      12,
-		Stale90d:      20,
-		Stale60d:      10,
-		SingleCircuit: 10,
-		Renovated:     18,
-	}
-}
-
-// CalculateWorkplaceRiskScore computes a deterministic 0-100 risk score using default weights.
+// Compatibility policy entry points for existing store callers.
+func DefaultRiskWeights() domain.RiskWeightsConfig { return domain.DefaultRiskWeights() }
 func CalculateWorkplaceRiskScore(overdueRects, openHighRects, incidents90d, daysSinceInspect int, hasDualCircuits bool) (int, string, string) {
-	return CalculateWorkplaceRiskScoreWithWeights(overdueRects, openHighRects, incidents90d, daysSinceInspect, hasDualCircuits, false, DefaultRiskWeights())
+	return domain.CalculateWorkplaceRiskScore(overdueRects, openHighRects, incidents90d, daysSinceInspect, hasDualCircuits)
 }
-
-// CalculateWorkplaceRiskScoreWithWeights computes a 0-100 risk score with configurable weights & renovation signal.
-func CalculateWorkplaceRiskScoreWithWeights(
-	overdueRects, openHighRects, incidents90d, daysSinceInspect int,
-	hasDualCircuits, isRenovated bool,
-	w domain.RiskWeightsConfig,
-) (int, string, string) {
-	score := overdueRects*w.Overdue + openHighRects*w.HighRisk + incidents90d*w.Incident
-	if daysSinceInspect >= 90 {
-		score += w.Stale90d
-	} else if daysSinceInspect >= 60 {
-		score += w.Stale60d
-	} else if daysSinceInspect > 30 {
-		score += int(math.Min(15, float64(daysSinceInspect-30)*0.4))
-	}
-	if !hasDualCircuits {
-		score += w.SingleCircuit
-	}
-	if isRenovated {
-		score += w.Renovated
-	}
-	if score > 100 {
-		score = 100
-	}
-
-	tier := "low"
-	rec := "低风险 · 纳入随机抽检池"
-	switch {
-	case score >= 65 || overdueRects > 0:
-		tier = "critical"
-		rec = "本月必检（存在逾期/重大隐患）"
-	case isRenovated:
-		tier = "high"
-		rec = "本月验收（刚完成改造/新开场）"
-	case score >= 40:
-		tier = "high"
-		rec = "优先飞检（近期故障或高危未闭环）"
-	case daysSinceInspect >= 60:
-		tier = "medium"
-		rec = "建议轮巡（超 60 天未检查）"
-	case score >= 20:
-		tier = "medium"
-		rec = "常规跟进"
-	}
-	return score, tier, rec
+func CalculateWorkplaceRiskScoreWithWeights(overdueRects, openHighRects, incidents90d, daysSinceInspect int, hasDualCircuits, isRenovated bool, w domain.RiskWeightsConfig) (int, string, string) {
+	return domain.CalculateWorkplaceRiskScoreWithWeights(overdueRects, openHighRects, incidents90d, daysSinceInspect, hasDualCircuits, isRenovated, w)
 }
 
 // RunAccessAudit compares active door access badge holders (by employee ID or name) against departed staff.
@@ -243,7 +187,7 @@ func (s *PGStore) SaveGovernanceRiskWeights(ctx context.Context, actor string, w
 	return err
 }
 
-func (s *PGStore) BuildGovernanceOverview(ctx context.Context, telemetryEnabled bool, scope *domain.ScopeFilter) (*domain.GovernanceOverview, error) {
+func (s *PGStore) LoadGovernanceOverview(ctx context.Context) (*domain.GovernanceOverviewData, error) {
 	weights := s.GetGovernanceRiskWeights(ctx)
 
 	// Aggregate rooms cleanly by enclosing 'site' (职场) when present using single-pass CTEs
@@ -356,8 +300,7 @@ func (s *PGStore) BuildGovernanceOverview(ctx context.Context, telemetryEnabled 
 	}
 	defer rows.Close()
 
-	ov := &domain.GovernanceOverview{TelemetryEnabled: telemetryEnabled, Workplaces: make([]domain.WorkplaceRiskSummary, 0)}
-	covered90d := 0
+	data := &domain.GovernanceOverviewData{Weights: weights, Workplaces: make([]domain.WorkplaceRiskFacts, 0)}
 	for rows.Next() {
 		var ws domain.WorkplaceRiskSummary
 		var openHigh int
@@ -372,72 +315,30 @@ func (s *PGStore) BuildGovernanceOverview(ctx context.Context, telemetryEnabled 
 		); err != nil {
 			return nil, err
 		}
-		if scope != nil && scope.Restricted {
-			matched := scope.AllowsLocation(ws.LocationID)
-			if !matched {
-				for _, rid := range childRoomIDs {
-					if scope.AllowsLocation(rid) {
-						matched = true
-						ws.PrimaryRoomID = rid
-						break
-					}
-				}
-			}
-			if !matched {
-				continue
-			}
-		}
-		if lastInsp != nil {
-			ds := lastInsp.Format("2006-01-02")
-			ws.LastInspectedDate = &ds
-			ws.DaysSinceInspect = int(time.Since(*lastInsp).Hours() / 24)
-			if ws.DaysSinceInspect <= 90 {
-				covered90d++
-			}
-		} else {
-			ws.DaysSinceInspect = 999
-		}
 
-		ws.RiskScore, ws.RiskTier, ws.ScheduleRecommendation = CalculateWorkplaceRiskScoreWithWeights(
-			ws.OverdueCount, openHigh, ws.Incidents90d, ws.DaysSinceInspect, ws.HasDualCircuits, ws.IsRecentlyRenovated, weights,
-		)
-		ov.Workplaces = append(ov.Workplaces, ws)
-		ov.TotalWorkplaces++
-		if ws.RiskTier == "critical" || ws.RiskTier == "high" {
-			ov.HighRiskWorkplaces++
-		}
-		ov.OpenRectifications += ws.OpenRectifications
-		ov.OverdueRectifications += ws.OverdueCount
-		ov.Incidents90d += ws.Incidents90d
+		data.Workplaces = append(data.Workplaces, domain.WorkplaceRiskFacts{Summary: ws, OpenHigh: openHigh, LastInspection: lastInsp, ChildRoomIDs: childRoomIDs})
 	}
-	if ov.TotalWorkplaces > 0 {
-		ov.RollingCoveragePct = math.Round((float64(covered90d)/float64(ov.TotalWorkplaces))*1000) / 10
-	}
-
-	// Count pending_verify within caller's scope
+	// Pending verification remains a best-effort supplementary query, matching the existing contract.
 	pvRows, err := s.Pool.Query(ctx, `SELECT location_id::text, COALESCE(vendor_id::text,'') FROM rectifications WHERE status = 'submitted'`)
 	if err == nil {
 		for pvRows.Next() {
-			var lid, vid string
-			if pvRows.Scan(&lid, &vid) == nil {
-				if scope != nil && scope.Restricted {
-					if scope.VendorID != "" && vid != scope.VendorID {
-						continue
-					}
-					if !scope.AllowsLocation(lid) && !(scope.VendorID != "" && vid == scope.VendorID) {
-						continue
-					}
-				}
-				ov.PendingVerifyCount++
+			var pending domain.PendingVerification
+			if pvRows.Scan(&pending.LocationID, &pending.VendorID) == nil {
+				data.Pending = append(data.Pending, pending)
 			}
 		}
 		pvRows.Close()
 	}
+	return data, rows.Err()
+}
 
-	sort.Slice(ov.Workplaces, func(i, j int) bool {
-		return ov.Workplaces[i].RiskScore > ov.Workplaces[j].RiskScore
-	})
-	return ov, rows.Err()
+// BuildGovernanceOverview keeps reports, plans and Wiki on the same domain projection.
+func (s *PGStore) BuildGovernanceOverview(ctx context.Context, telemetryEnabled bool, scope *domain.ScopeFilter) (*domain.GovernanceOverview, error) {
+	data, err := s.LoadGovernanceOverview(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return domain.BuildGovernanceOverview(data, telemetryEnabled, scope, time.Now()), nil
 }
 
 func derefStr(p *string) string {

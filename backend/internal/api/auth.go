@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"net"
 	"net/http"
 	"os"
@@ -53,9 +54,14 @@ type accountLockoutEntry struct {
 	lastFailAt  time.Time
 }
 
+type ticketRepository interface {
+	SaveWSTicket(context.Context, string, []byte) error
+	TakeWSTicket(context.Context, string) ([]byte, error)
+}
 type AuthManager struct {
-	secret     []byte
-	peerSecret []byte
+	ticketStore ticketRepository
+	secret      []byte
+	peerSecret  []byte
 
 	mu                 sync.Mutex
 	demoClaims         *Claims
@@ -97,28 +103,16 @@ func (a *AuthManager) verifyUserSession(ctx context.Context, c *Claims) error {
 	}
 	a.mu.Lock()
 	checker := a.userSessionChecker
-	cached, ok := a.userSessionCache[c.UserID]
 	a.mu.Unlock()
 	if checker == nil {
 		return nil
 	}
-
-	now := time.Now()
-	const sessionCacheTTL = 15 * time.Second
-	if !ok || now.Sub(cached.cachedAt) > sessionCacheTTL {
-		active, validAfter, err := checker(ctx, c.UserID)
-		if err != nil {
-			// Reject on user lookup failure (e.g., deleted user)
-			return jwt.ErrTokenInvalidClaims
-		}
-		cached = userSessionState{active: active, validAfter: validAfter, cachedAt: now}
-		a.mu.Lock()
-		if len(a.userSessionCache) > 2048 {
-			a.userSessionCache = make(map[string]userSessionState)
-		}
-		a.userSessionCache[c.UserID] = cached
-		a.mu.Unlock()
+	// Revocation is shared across instances; positive local caches must not hide a logout.
+	active, validAfter, err := checker(ctx, c.UserID)
+	if err != nil {
+		return jwt.ErrTokenInvalidClaims
 	}
+	cached := userSessionState{active: active, validAfter: validAfter}
 
 	if !cached.active {
 		return jwt.ErrTokenInvalidClaims
@@ -128,7 +122,7 @@ func (a *AuthManager) verifyUserSession(ctx context.Context, c *Claims) error {
 			if time.UnixMilli(c.IssuedAtMs).Before(cached.validAfter) {
 				return jwt.ErrTokenInvalidClaims
 			}
-		} else if c.IssuedAt != nil && c.IssuedAt.Before(cached.validAfter.Truncate(time.Second)) {
+		} else if c.IssuedAt != nil && !c.IssuedAt.After(cached.validAfter.Truncate(time.Second)) {
 			return jwt.ErrTokenInvalidClaims
 		}
 	}
@@ -232,6 +226,18 @@ func (a *AuthManager) IssueWSTicket(claims *Claims) (string, error) {
 		return "", err
 	}
 	ticket := hex.EncodeToString(buf)
+	if a.ticketStore != nil {
+		payload, err := json.Marshal(claims)
+		if err != nil {
+			return "", err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if err := a.ticketStore.SaveWSTicket(ctx, ticket, payload); err != nil {
+			return "", err
+		}
+		return ticket, nil
+	}
 	a.mu.Lock()
 	now := time.Now()
 	for k, v := range a.wsTickets {
@@ -248,6 +254,16 @@ func (a *AuthManager) IssueWSTicket(claims *Claims) (string, error) {
 func (a *AuthManager) ConsumeWSTicket(ticket string) (*Claims, bool) {
 	if ticket == "" {
 		return nil, false
+	}
+	if a.ticketStore != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		payload, err := a.ticketStore.TakeWSTicket(ctx, ticket)
+		var claims Claims
+		if err != nil || json.Unmarshal(payload, &claims) != nil || claims.UserID == "" {
+			return nil, false
+		}
+		return &claims, true
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()

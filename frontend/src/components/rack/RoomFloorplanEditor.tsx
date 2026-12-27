@@ -266,39 +266,12 @@ export function RoomFloorplanEditor({ room, racks, sensors, onClose, onSaved }: 
     setSaveErr('')
     try {
       const nextCfg: RoomFloorplanConfig = { ...cfg, use_custom_coords: true }
-      await api.updateLocation(room.id, {
+      await api.saveRoomLayout(room.id, {
         floorplan_cfg: nextCfg as unknown as JSONMap,
         attrs: { area_sqm: geom.netAreaSqm },
+        racks: racks.flatMap((rack) => { const pos = rackPos[rack.id]; return pos ? [{ id: rack.id, pos_x: pos.x, pos_y: pos.y, rotation_deg: pos.rot }] : [] }),
+        devices: sensors.flatMap((sensor) => { const pos = sensorPos[sensor.id]; return pos ? [{ id: sensor.id, room_pos_x: pos.x, room_pos_y: pos.y, version: sensor.version }] : [] }),
       })
-
-      for (const rk of racks) {
-        const cur = rackPos[rk.id]
-        if (!cur) continue
-        if (
-          Math.round(rk.pos_x) !== cur.x ||
-          Math.round(rk.pos_y) !== cur.y ||
-          Math.round(rk.rotation_deg || 0) !== cur.rot ||
-          !cfg.use_custom_coords
-        ) {
-          await api.updateRack(rk.id, {
-            pos_x: cur.x,
-            pos_y: cur.y,
-            rotation_deg: cur.rot,
-          })
-        }
-      }
-
-      for (const s of sensors) {
-        const cur = sensorPos[s.id]
-        if (!cur) continue
-        if (Math.round(s.room_pos_x) !== cur.x || Math.round(s.room_pos_y) !== cur.y || !cfg.use_custom_coords) {
-          await api.updateDevice(s.id, {
-            room_pos_x: cur.x,
-            room_pos_y: cur.y,
-            version: s.version,
-          })
-        }
-      }
 
       await onSaved()
       onClose()

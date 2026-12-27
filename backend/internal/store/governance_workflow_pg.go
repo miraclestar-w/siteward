@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -13,6 +14,11 @@ import (
 )
 
 // --- Checklist Templates ---
+
+var (
+	ErrChecklistNotFound = domain.ErrChecklistNotFound
+	ErrChecklistNotDraft = domain.ErrChecklistNotDraft
+)
 
 func (s *PGStore) ListChecklists(ctx context.Context) ([]domain.ChecklistTemplate, error) {
 	rows, err := s.Pool.Query(ctx, `
@@ -526,23 +532,14 @@ func (s *PGStore) nextSeqCode(ctx context.Context, prefix, seqName string) strin
 	return fmt.Sprintf("%s-%s-%06d", prefix, time.Now().Format("20060102"), time.Now().UnixNano()%1000000)
 }
 
-func (s *PGStore) CreateInspection(ctx context.Context, ins *domain.Inspection) error {
-	var rawItems []byte
-	var tplCat string
-	if err := s.Pool.QueryRow(ctx, `SELECT category, items FROM checklist_templates WHERE id = $1`, ins.TemplateID).Scan(&tplCat, &rawItems); err != nil {
-		return fmt.Errorf("load checklist template: %w", err)
-	}
-	var specs []domain.ChecklistItemSpec
-	_ = json.Unmarshal(rawItems, &specs)
+var ErrInspectionTemplateUnavailable = domain.ErrInspectionTemplateUnavailable
 
+func (s *PGStore) CreateInspection(ctx context.Context, ins *domain.Inspection) error {
+	if ins.TemplateID == "" {
+		return ErrInspectionTemplateUnavailable
+	}
 	if ins.Code == "" {
 		ins.Code = s.nextSeqCode(ctx, "INS", "seq_inspection_code")
-	}
-	if ins.InspectionType == "" {
-		ins.InspectionType = "spot_check"
-	}
-	if ins.ScheduledDate == "" {
-		ins.ScheduledDate = time.Now().Format("2006-01-02")
 	}
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
@@ -550,6 +547,24 @@ func (s *PGStore) CreateInspection(ctx context.Context, ins *domain.Inspection) 
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	var rawItems []byte
+	var tplCat string
+	if err := tx.QueryRow(ctx, `SELECT category, items FROM checklist_templates WHERE id = $1 AND status = 'approved' FOR SHARE`, ins.TemplateID).Scan(&tplCat, &rawItems); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrInspectionTemplateUnavailable
+		}
+		return fmt.Errorf("load checklist template: %w", err)
+	}
+	var specs []domain.ChecklistItemSpec
+	if err := json.Unmarshal(rawItems, &specs); err != nil {
+		return fmt.Errorf("decode checklist template: %w", err)
+	}
+	if ins.InspectionType == "" {
+		ins.InspectionType = "spot_check"
+	}
+	if ins.ScheduledDate == "" {
+		ins.ScheduledDate = time.Now().Format("2006-01-02")
+	}
 	if err := tx.QueryRow(ctx, `
 		INSERT INTO inspections (code, location_id, template_id, inspection_type, schedule_reason, status, inspector, scheduled_date, summary)
 		VALUES ($1,$2,$3,$4,COALESCE(NULLIF($5,''),'routine'),'in_progress',$6,$7::date,$8) RETURNING id, created_at`,
@@ -847,6 +862,21 @@ func (s *PGStore) SubmitRectification(ctx context.Context, id, actor, vendorGuar
 		return fmt.Errorf("当前状态 %q 不允许提交验收（已闭环或已提交）", curStatus)
 	}
 
+	const evidencePrefix = "/api/v1/governance/attachments/"
+	for _, evidenceURL := range evidenceURLs {
+		attachmentID, ok := strings.CutPrefix(evidenceURL, evidencePrefix)
+		if !ok || attachmentID == "" {
+			return fmt.Errorf("整改证据必须是当前整改单的附件")
+		}
+		var belongs bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM attachments
+			WHERE id::text = $1 AND entity_type = 'rectification' AND entity_id = $2)`, attachmentID, id).Scan(&belongs); err != nil {
+			return fmt.Errorf("validate rectification attachment: %w", err)
+		}
+		if !belongs {
+			return fmt.Errorf("整改证据必须是当前整改单的附件")
+		}
+	}
 	evJSON, _ := json.Marshal(evidenceURLs)
 	if _, err := tx.Exec(ctx, `
 		UPDATE rectifications
@@ -884,7 +914,8 @@ func (s *PGStore) VerifyRectification(ctx context.Context, id, actor, decision, 
 
 	if _, err := tx.Exec(ctx, `
 		UPDATE rectifications
-		SET status = $2, verified_by = $3, verified_at = now(), verify_notes = $4, updated_at = now()
+		SET status = $2, verified_by = $3, verified_at = CASE WHEN $2 = 'verified' THEN now() ELSE NULL END,
+		    verify_notes = $4, updated_at = now()
 		WHERE id = $1`, id, decision, actor, notes); err != nil {
 		return err
 	}
@@ -894,16 +925,7 @@ func (s *PGStore) VerifyRectification(ctx context.Context, id, actor, decision, 
 	return tx.Commit(ctx)
 }
 
-type RectificationActionSummary struct {
-	ID           string
-	Code         string
-	Title        string
-	LocationID   string
-	LocationName string
-	OwnerName    string
-	Status       string
-	DueDate      string
-}
+type RectificationActionSummary = domain.RectificationActionSummary
 
 func (s *PGStore) GetRectificationActionSummary(ctx context.Context, id string) (*RectificationActionSummary, error) {
 	var out RectificationActionSummary

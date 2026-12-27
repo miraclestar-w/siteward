@@ -1,7 +1,7 @@
+name: siteward-demo
 services:
   siteward-pg:
     image: postgres:16-alpine
-    container_name: siteward-pg
     mem_limit: 384m
     restart: unless-stopped
     environment:
@@ -9,9 +9,10 @@ services:
       POSTGRES_USER: dcim
       POSTGRES_PASSWORD: ${PG_PASSWORD}
     volumes:
-      - siteward_pg_data:/var/lib/postgresql/data
+      - demo_pg_data:/var/lib/postgresql/data
+      - ./postgres-init/demo.sql:/docker-entrypoint-initdb.d/10-siteward-purpose.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U dcim -d dcim"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U dcim -d dcim"]
       interval: 5s
       timeout: 3s
       retries: 12
@@ -23,11 +24,11 @@ services:
       dockerfile: deploy/Dockerfile.backend
       args:
         GO_BUILD_TAGS: ""
-    container_name: siteward-api
     mem_limit: 768m
     restart: unless-stopped
     environment:
       ENV: production
+      SITEWARD_DATABASE_PURPOSE: demo
       GOMEMLIMIT: "320MiB"
       GOGC: "35"
       NODE_ID: siteward-oci-1
@@ -52,29 +53,22 @@ services:
       siteward-pg:
         condition: service_healthy
     volumes:
-      - siteward_api_data:/app/data
+      - demo_api_data:/app/data
 
   siteward-web:
     image: ghcr.io/miraclestar-w/siteward-web:latest
     build:
       context: ..
       dockerfile: deploy/Dockerfile.frontend
-    container_name: siteward-web
     mem_limit: 128m
     restart: unless-stopped
     depends_on:
       - siteward-api
     ports:
       - "127.0.0.1:18090:80"
-    networks:
-      default:
-      1panel-network:
-        aliases:
-          - siteward
 
   siteward-tunnel:
     image: cloudflare/cloudflared:latest
-    container_name: siteward-tunnel
     mem_limit: 128m
     profiles: ["tunnel"]
     restart: unless-stopped
@@ -85,11 +79,5 @@ services:
       - siteward-web
 
 volumes:
-  siteward_pg_data:
-  siteward_api_data:
-
-# Optional external network for 1Panel reverse proxy hosts (run `docker network create 1panel-network` if absent,
-# or remove the 1panel-network section for standalone deployments).
-networks:
-  1panel-network:
-    external: true
+  demo_pg_data:
+  demo_api_data:

@@ -2,7 +2,7 @@ package scheduler
 
 import (
 	"context"
-	"os"
+	"dcim/internal/testpg"
 	"strings"
 	"testing"
 	"time"
@@ -71,31 +71,29 @@ func TestShouldAutoBackupDeviceRules(t *testing.T) {
 }
 
 func TestLiveSchedulerOverdueRectificationEscalation(t *testing.T) {
-	dsn := strings.TrimSpace(os.Getenv("PG_DSN"))
-	if dsn == "" {
-		dsn = "postgres://dcim:dcim_dev_password@127.0.0.1:5432/dcim?sslmode=disable"
-	}
+	dsn := testpg.DSN(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
 	pg, err := store.NewPGStore(ctx, dsn)
 	if err != nil {
-		if strings.EqualFold(os.Getenv("REQUIRE_LIVE_PG"), "true") {
-			t.Fatalf("REQUIRE_LIVE_PG=true but pg connect failed: %v", err)
-		}
-		t.Skipf("live postgres unavailable (%v), skipping scheduler live test", err)
-		return
+		t.Fatal("isolated PostgreSQL unavailable")
 	}
 	defer pg.Close()
-
-	var roomID string
-	if err := pg.Pool.QueryRow(ctx, `SELECT id::text FROM locations WHERE type='room' ORDER BY code LIMIT 1`).Scan(&roomID); err != nil {
-		t.Skipf("no seeded room available (%v), skipping", err)
-		return
+	if err := pg.RunMigrations(ctx, "../../migrations", store.DefaultMigrationFiles); err != nil {
+		t.Fatal(err)
 	}
-
+	var roomID string
+	if err := pg.Pool.QueryRow(ctx, `INSERT INTO locations (type,code,name) VALUES ('room',gen_random_uuid()::text,'scheduler fixture') RETURNING id::text`).Scan(&roomID); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _, _ = pg.Pool.Exec(context.Background(), `DELETE FROM locations WHERE id=$1`, roomID) }()
 	code := "REC-SCHED-E2E-" + time.Now().Format("150405")
-	yesterday := time.Now().In(store.ShanghaiLoc).AddDate(0, 0, -1).Format("2006-01-02")
+	policy, err := pg.GetEscalationPolicy(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	yesterday := time.Now().In(store.ShanghaiLoc).AddDate(0, 0, -policy.L2OverdueDays).Format("2006-01-02")
 	var recID string
 	err = pg.Pool.QueryRow(ctx, `
 		INSERT INTO rectifications (code, location_id, title, risk_level, owner_name, due_date, status, escalated_to_hq, created_by)

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"dcim/internal/domain"
-	"dcim/internal/poller"
 	"dcim/internal/store"
 )
 
@@ -238,7 +237,11 @@ func (s *Server) handleCollectDeviceConfig(w http.ResponseWriter, r *http.Reques
 		sshPass = os.Getenv("DEVICE_SSH_PASS")
 	}
 
-	snap, changed, err := poller.FetchReadOnlyConfigSnapshot(ctx, s.pg, devTarget, sshUser, sshPass)
+	if s.fetchReadOnlyConfig == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "read-only config capture unavailable"})
+		return
+	}
+	snap, changed, err := s.fetchReadOnlyConfig(ctx, devTarget, sshUser, sshPass)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
@@ -268,7 +271,7 @@ func (s *Server) handleTelemetryRuntime(w http.ResponseWriter, r *http.Request) 
 			pubsubMode = "external_nats"
 		}
 	}
-	var pollerStats *poller.CollectorStats
+	var pollerStats *domain.CollectorStats
 	if s.collector != nil {
 		st := s.collector.Stats()
 		pollerStats = &st

@@ -133,4 +133,21 @@ describe('InspectionCardStepper', () => {
     expect(container.textContent).toContain('机柜理线隐患')
     expect(container.textContent).toContain('第 1 / 1 项')
   })
+  it('keeps a filtered item focused until save confirms, then focuses the next stable ID', async () => {
+    let release!: () => void
+    const onSaveItem = vi.fn(() => new Promise<void>((resolve) => { release = resolve }))
+    const initial = [makeItem('1', 'First fixture', 'pending'), makeItem('2', 'Second fixture', 'pending'), makeItem('3', 'Third fixture', 'pending')]
+    container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container)
+    const render = (items: MergedInspectionItem[]) => root!.render(<InspectionCardStepper items={items} canWrite completed={false} isOnline isSyncing={false} pendingDraftCount={1} pendingPhotoCount={0} pendingPhotoBytes={0} photoPreviewUrls={{}} toRectPending={false} onSaveItem={onSaveItem} onUploadPhotos={async()=>undefined} onDiscardPhoto={async()=>undefined} onConvertToRect={()=>undefined} onSyncNow={()=>undefined}/>)
+    act(() => render(initial))
+    act(() => { const filter=[...container!.querySelectorAll('button')].find((button)=>button.textContent?.includes('仅未检')); filter!.click() })
+    act(() => { const pass=[...container!.querySelectorAll('button')].find((button)=>button.textContent?.includes('正常')); pass!.click() })
+    act(() => render([makeItem('1', 'First fixture', 'pass'),initial[1],initial[2]]))
+    expect(container.textContent).toContain('First fixture')
+    expect(container.textContent).not.toContain('Second fixture')
+    await act(async () => release())
+    expect(container.textContent).toContain('Second fixture')
+    expect(container.textContent).not.toContain('Third fixture')
+  })
+
 })

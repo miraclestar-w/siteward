@@ -57,10 +57,12 @@ Prebuilt `linux/amd64` and `linux/arm64` images are published to GHCR on every c
 git clone https://github.com/miraclestar-w/siteward.git
 cd siteward/deploy
 
-cp ../.env.example .env
+cp ../.env.example .env.prod
 # Edit .env and set PG_PASSWORD, JWT_SECRET, CLUSTER_PEER_SECRET, ALLOWED_ORIGINS, and BOOTSTRAP_ADMIN_PASSWORD
-docker compose -f docker-compose.prod.yml up -d
+docker compose --env-file .env.prod -f docker-compose.prod.yml up -d
 ```
+
+Use separate production and demo projects and environment files. Before upgrading an existing installation, identify the original database and attachment volumes, stop writes, back up both and test restoration in isolation. The new project name creates separate volumes. Restore only verified production data, check users, devices and attachments before switching traffic, and retain the original volumes for rollback.
 
 Open `http://127.0.0.1:8080`, sign in with your bootstrap admin account, and follow the **3-step Quick Start** card on the overview page to create your first room, import the 4 starter checklist templates, and launch your first inspection.
 

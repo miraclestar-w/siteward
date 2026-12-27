@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,6 +25,7 @@ type ispIngestItem struct {
 }
 
 type BatchIngestStats struct {
+	FailedWrites    int64 `json:"failed_writes"`
 	QueuedEvents    int   `json:"queued_events"`
 	FlushedEvents   int64 `json:"flushed_events"`
 	DedupedInBatch  int64 `json:"deduped_in_batch"`
@@ -43,6 +45,7 @@ type BatchIngestor struct {
 	evCh  chan *domain.Event
 	ispCh chan ispIngestItem
 
+	failed     atomic.Int64
 	flushedEv  atomic.Int64
 	dedupedEv  atomic.Int64
 	dropped    atomic.Int64
@@ -73,6 +76,7 @@ func (b *BatchIngestor) Stats() BatchIngestStats {
 		maxConns = b.pg.Pool.Config().MaxConns
 	}
 	return BatchIngestStats{
+		FailedWrites:    b.failed.Load(),
 		QueuedEvents:    len(b.evCh),
 		FlushedEvents:   b.flushedEv.Load(),
 		DedupedInBatch:  b.dedupedEv.Load(),
@@ -193,6 +197,10 @@ func DeduplicateEventBatch(raw []*domain.Event) ([]*domain.Event, map[string]int
 		if ev.Severity != "info" && ev.DedupKey != "" {
 			if idx, exists := byKey[ev.DedupKey]; exists {
 				deduped[idx].Summary = ev.Summary
+				deduped[idx].Detail = ev.Detail
+				if ev.Severity == "critical" {
+					deduped[idx].Severity = ev.Severity
+				}
 				if !ev.OccurredAt.IsZero() {
 					deduped[idx].OccurredAt = ev.OccurredAt
 				}
@@ -209,54 +217,70 @@ func DeduplicateEventBatch(raw []*domain.Event) ([]*domain.Event, map[string]int
 }
 
 func (b *BatchIngestor) flushEvents(items []*domain.Event) {
-	if b.pg == nil || b.pg.Pool == nil || len(items) == 0 {
+	if b.pg == nil || b.pg.Pool == nil {
+		return
+	}
+	b.writeEvents(items, 0)
+}
+func (b *BatchIngestor) writeEvents(items []*domain.Event, attempt int) {
+	if len(items) == 0 {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-
-	unique, counts, suppressed := DeduplicateEventBatch(items)
-	if suppressed > 0 {
-		b.dedupedEv.Add(suppressed)
-	}
-
 	batch := &pgx.Batch{}
-	for _, ev := range unique {
-		detailJSON, _ := json.Marshal(ev.Detail)
-		inc := counts[ev.DedupKey]
-		if inc <= 0 {
-			inc = 1
+	persisted := make([]domain.Event, 0, len(items))
+	for start := 0; start < len(items); {
+		end := start + 1
+		for end < len(items) && items[start].Severity != "info" && items[end].Severity != "info" && items[start].DedupKey != "" && items[end].DedupKey == items[start].DedupKey {
+			end++
 		}
-		if ev.Severity != "info" && ev.DedupKey != "" {
-			batch.Queue(`
-				UPDATE events
-				SET hit_count = hit_count + $2, summary = $3, occurred_at = now(), suppressed = $4
-				WHERE id = (SELECT id FROM events WHERE dedup_key = $1 AND resolved_at IS NULL ORDER BY occurred_at DESC LIMIT 1)`,
-				ev.DedupKey, inc, ev.Summary, ev.Suppressed)
-			batch.Queue(`
-				INSERT INTO events (occurred_at, location_id, device_id, device_name, interface_id, if_name, event_type, severity, source, summary, detail, dedup_key, hit_count, suppressed)
-				SELECT COALESCE(NULLIF($1, '0001-01-01T00:00:00Z'::timestamptz), now()), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14
-				WHERE NOT EXISTS (
-					SELECT 1 FROM events WHERE dedup_key = $12 AND resolved_at IS NULL
-				)`,
-				ev.OccurredAt, ev.LocationID, ev.DeviceID, ev.DeviceName, ev.InterfaceID, ev.IfName,
-				ev.EventType, ev.Severity, ev.Source, ev.Summary, detailJSON, ev.DedupKey, inc, ev.Suppressed)
-		} else {
-			batch.Queue(`
-				INSERT INTO events (occurred_at, location_id, device_id, device_name, interface_id, if_name, event_type, severity, source, summary, detail, dedup_key, suppressed)
-				VALUES (COALESCE(NULLIF($1, '0001-01-01T00:00:00Z'::timestamptz), now()), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-				ev.OccurredAt, ev.LocationID, ev.DeviceID, ev.DeviceName, ev.InterfaceID, ev.IfName,
-				ev.EventType, ev.Severity, ev.Source, ev.Summary, detailJSON, ev.DedupKey, ev.Suppressed)
+		latest := *items[end-1]
+		for _, event := range items[start:end] {
+			if event.Severity == "critical" {
+				latest.Severity = "critical"
+			}
+		}
+		raw, err := json.Marshal(latest)
+		if err != nil {
+			b.failed.Add(int64(end - start))
+			start = end
+			continue
+		}
+		batch.Queue(ingestEventSQL, raw, end-start)
+		persisted = append(persisted, latest)
+		start = end
+	}
+	if len(persisted) == 0 {
+		return
+	}
+	results := b.pg.Pool.SendBatch(ctx, batch)
+	var scanErr error
+	for index := range persisted {
+		if scanErr = scanIngested(results.QueryRow(), &persisted[index]); scanErr != nil {
+			break
 		}
 	}
-
-	br := b.pg.Pool.SendBatch(ctx, batch)
-	_ = br.Close()
-	b.flushedEv.Add(int64(len(unique)))
-
+	closeErr := results.Close()
+	if scanErr != nil || closeErr != nil {
+		cancel()
+		if attempt == 0 && scanErr != nil {
+			for _, item := range items {
+				b.writeEvents([]*domain.Event{item}, 1)
+			}
+			return
+		}
+		b.failed.Add(int64(len(items)))
+		slog.Error("event batch not confirmed", "count", len(items))
+		return
+	}
+	b.flushedEv.Add(int64(len(persisted)))
+	b.dedupedEv.Add(int64(len(items) - len(persisted)))
 	if b.bus != nil {
-		for _, ev := range unique {
-			_ = b.bus.Publish("dcim.events.alarm", BusMessage{Type: "event", NodeID: b.nodeID, Payload: ev})
+		for index := range persisted {
+			if err := b.bus.Publish("dcim.events.alarm", BusMessage{Type: "event", NodeID: b.nodeID, Payload: &persisted[index]}); err != nil {
+				slog.Warn("event publication failed", "event_id", persisted[index].ID)
+			}
 		}
 	}
 }
@@ -270,10 +294,15 @@ func (b *BatchIngestor) flushISP(items []ispIngestItem) {
 
 	batch := &pgx.Batch{}
 	for _, m := range items {
-		isAnomaly := m.LossPct > 0 || m.MaxMs > 120 || m.JitterMs > 20
+		isAnomaly := EvaluateISPAnomaly(m.AvgMs, m.JitterMs, m.LossPct)
 		var rawJSON []byte
 		if isAnomaly && len(m.RawSamples) > 0 {
-			rawJSON, _ = json.Marshal(m.RawSamples)
+			var marshalErr error
+			rawJSON, marshalErr = json.Marshal(m.RawSamples)
+			if marshalErr != nil {
+				b.failed.Add(1)
+				continue
+			}
 		} else {
 			rawJSON = []byte("[]")
 		}
@@ -291,6 +320,17 @@ func (b *BatchIngestor) flushISP(items []ispIngestItem) {
 			m.LocationID, m.CircuitID, m.Target, bucket, m.AvgMs, m.MaxMs, m.JitterMs, m.LossPct, isAnomaly, rawJSON)
 	}
 	br := b.pg.Pool.SendBatch(ctx, batch)
-	_ = br.Close()
-	b.flushedISP.Add(int64(len(items)))
+	if err := br.Close(); err != nil {
+		cancel()
+		if len(items) > 1 {
+			for _, item := range items {
+				b.flushISP([]ispIngestItem{item})
+			}
+			return
+		}
+		b.failed.Add(1)
+		slog.Error("ISP write not confirmed")
+		return
+	}
+	b.flushedISP.Add(int64(batch.Len()))
 }

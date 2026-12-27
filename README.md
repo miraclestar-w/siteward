@@ -104,16 +104,22 @@ GitHub Actions 每次推送均会自动构建 `linux/amd64` 与 `linux/arm64` �
 
 ### 方式一：5 分钟生产快速起步（干净空库，推荐）
 
-使用零外部网络依赖的独立生产编排文件 [deploy/docker-compose.prod.yml](deploy/docker-compose.prod.yml)：
+使用零外部网络依赖的独立生产编排文件 [deploy/docker-compose.prod.yml](deploy/docker-compose.prod.yml)。生产与演示使用不同项目名和环境文件，禁止为两者覆盖成同一个项目名。
+
+**旧部署升级前**：先核对原项目、数据库及附件卷的归属。暂停写入，分别备份数据库和应用数据卷，在隔离环境验证恢复。新项目名不会自动接管旧卷；确认旧数据属于生产后，将备份恢复到新生产项目的独立卷，核对用户、设备和附件后再切换流量。保留原卷和配置用于回退，不能确定归属时禁止切换，勿执行删除卷操作。
+
+生产与 Demo 的新卷在 PostgreSQL 初始化时分别标记为 `siteward:production` 和 `siteward:demo`；API 在迁移前拒绝无标记、错标记及测试库。对于外置库或从旧卷恢复的库，先离线确认目标归属，再由库所有者在正确的数据库执行 `COMMENT ON DATABASE dcim IS 'siteward:production';`（Demo 改为 `siteward:demo`；数据库非 `dcim` 时使用实际名称）。不要为了通过检查改写另一套环境的标记。生产用途不播种。回退时停新栈、从已验证的迁移前备份恢复并使用原镜像、配置和卷；不要直接用旧镜像连接已升级的库。
+
+如果从 `001_init.sql` 升级且有 `operator`，迁移默认停止，不改账号。确认允许旧运维账号先停用后，由库所有者执行 `ALTER DATABASE dcim SET siteward.legacy_operator_policy = 'disable';` 并重启 API。迁移保留账号 ID，将旧运维账号设为停用的 `viewer`，在 `legacy_operator_migration` 留存原启停状态；管理员核准新角色及职场/供应商归属后再逐个启用。成功后可执行 `ALTER DATABASE dcim RESET siteward.legacy_operator_policy;`。失败事务可安全重试；已提交的升级用迁移前快照回退，不批量启用旧账号。
 
 ```sh
 git clone https://github.com/miraclestar-w/siteward.git
 cd siteward/deploy
 
 # 1. 复制并填写必要安全配置（PG_PASSWORD / JWT_SECRET / CLUSTER_PEER_SECRET / ALLOWED_ORIGINS / BOOTSTRAP_ADMIN_PASSWORD）
-cp ../.env.example .env
-# 编辑 .env 后启动（默认纯治理模式、SEED_DEMO=false 干净空库）
-docker compose -f docker-compose.prod.yml up -d
+cp ../.env.example .env.prod
+# 首次部署：编辑 .env.prod 后启动，已有配置不要覆盖
+docker compose --env-file .env.prod -f docker-compose.prod.yml up -d
 ```
 
 启动完成后打开 `http://127.0.0.1:8080`，使用 `.env` 中配置的管理员账号登录，按照首页 **「3 步快速起步」** 引导卡片：
@@ -128,9 +134,13 @@ docker compose -f docker-compose.prod.yml up -d
 ```sh
 cd siteward/deploy
 # 准备 .env（含 PG_PASSWORD / JWT_SECRET / CLUSTER_PEER_SECRET / ALLOWED_ORIGINS）
-docker compose -f docker-compose.demo.yml pull siteward-api siteward-web
-docker compose -f docker-compose.demo.yml up -d
+cp ../.env.example .env.demo
+# 仅用演示环境的独立配置；已有配置不要覆盖
+docker compose --env-file .env.demo -f docker-compose.demo.yml pull siteward-api siteward-web
+docker compose --env-file .env.demo -f docker-compose.demo.yml up -d
 ```
+
+仅在已有 1Panel 外部网络时追加 `-f docker-compose.demo.1panel.yml`。单机开发用 `make up-single`，双节点用 `make up-ha`，两者切换前先 `make down`。双节点 Compose 的附件卷仅在同一 Docker 主机共享；跨主机部署须提供所有节点可见的持久存储。裸 `docker compose up` 只启动 PostgreSQL；API 直连端口默认仅绑定回环地址。详见 [HA 启动与附件存储](docs/guides/HA_STORAGE.md)。
 
 > 当 `SEED_DEMO=true` 且关闭免登录（`DEMO_NO_AUTH=false`）时，预置 5 类演示账号体验权限隔离：
 > `admin/admin123`（管理员）、`reviewer/reviewer123`（复核人）、`site_owner/owner123`（属地负责人，仅见北京职场）、`vendor_ups/vendor123`（维保供应商，仅见指派整改单）、`viewer/viewer123`（只读）。

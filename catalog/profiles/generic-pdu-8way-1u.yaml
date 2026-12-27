@@ -18,3 +18,9 @@ rear_image_url: ""
 port_layout: []
 collect_template:
   primary_protocol: "none"
+
+custom_schema:
+  type: object
+  properties:
+    owner: { type: string, title: "责任人" }
+    notes: { type: string, title: "备注" }

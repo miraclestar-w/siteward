@@ -76,7 +76,7 @@ func EvaluateEscalationTier(
 	// Check Grafana-style maintenance silence window (global or matching location)
 	if policy.RespectMaintenanceSilence {
 		for _, mw := range activeSilences {
-			if now.Before(mw.StartAt) || now.After(mw.EndAt) {
+			if now.Before(mw.StartAt) || !now.Before(mw.EndAt) {
 				continue
 			}
 			if mw.LocationID == nil || *mw.LocationID == "" || *mw.LocationID == rec.LocationID {
@@ -109,7 +109,7 @@ func EvaluateEscalationTier(
 		item.Tier = "L1_remind"
 		item.TierLabel = fmt.Sprintf("L1 催办负责人 (逾期%d天)", overdueDays)
 	} else {
-		item.Tier = "L1_remind"
+		item.Tier = "none"
 		item.TierLabel = fmt.Sprintf("已逾期 %d 天", overdueDays)
 	}
 	return item
@@ -301,7 +301,7 @@ func (s *PGStore) EvaluateRectificationEscalations(ctx context.Context, scope *d
 	now := time.Now().UTC()
 	activeSilences := make([]domain.MaintenanceWindow, 0)
 	for _, mw := range silences {
-		if !now.Before(mw.StartAt) && !now.After(mw.EndAt) {
+		if !now.Before(mw.StartAt) && !!now.Before(mw.EndAt) {
 			activeSilences = append(activeSilences, mw)
 		}
 	}

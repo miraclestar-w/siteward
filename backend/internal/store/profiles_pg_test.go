@@ -3,25 +3,21 @@ package store_test
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"testing"
 
 	"dcim/internal/domain"
 	"dcim/internal/profile"
 	"dcim/internal/store"
+	"dcim/internal/testpg"
 )
 
 func openProfileTestStore(t *testing.T) *store.PGStore {
 	t.Helper()
-	dsn := os.Getenv("TEST_PG_DSN")
-	if dsn == "" {
-		t.Skip("TEST_PG_DSN not set; skipping PG integration test")
-	}
 	ctx := context.Background()
-	pg, err := store.NewPGStore(ctx, dsn)
+	pg, err := store.NewPGStore(ctx, testpg.DSN(t))
 	if err != nil {
-		t.Fatalf("NewPGStore: %v", err)
+		t.Fatal(err)
 	}
 	t.Cleanup(func() { pg.Close() })
 	migDir := filepath.Join("..", "..", "migrations")
@@ -35,9 +31,13 @@ func TestProfileLifecycle_CustomizationConflictGuardAndAdditivePortSync(t *testi
 	pg := openProfileTestStore(t)
 	ctx := context.Background()
 
-	// 1. Sync a builtin profile
+	var suffix string
+	if err := pg.Pool.QueryRow(ctx, `SELECT replace(gen_random_uuid()::text,'-','')`).Scan(&suffix); err != nil {
+		t.Fatal(err)
+	}
+	// 1. Sync a unique builtin fixture so repeated runs do not reuse customized records.
 	builtin := domain.DeviceProfile{
-		Slug:        "test-builtin-sw-24",
+		Slug:        "test-builtin-sw-24-" + suffix,
 		Category:    "switch",
 		Vendor:      "TestVendor",
 		Model:       "SW-24G",
@@ -90,12 +90,17 @@ func TestProfileLifecycle_CustomizationConflictGuardAndAdditivePortSync(t *testi
 
 	// 3. Create room, rack, and two adjacent devices to test U-size collision guard
 	room := &domain.Location{
-		Code: "PROF-TEST-RM", Name: "Profile Test Room", Type: "room",
+		Code: "PROF-TEST-RM-" + suffix, Name: "Profile Test Room", Type: "room",
 	}
 	if err := pg.CreateLocation(ctx, "admin", room); err != nil {
 		t.Fatalf("CreateLocation: %v", err)
 	}
 	roomID := room.ID
+	t.Cleanup(func() {
+		if _, err := pg.Pool.Exec(context.Background(), `DELETE FROM locations WHERE id=$1`, roomID); err != nil {
+			t.Error(err)
+		}
+	})
 	rack := &domain.Rack{
 		RoomID: roomID, Code: "R-01", Name: "Rack 01", UHeight: 42, RatedPowerW: 6000,
 	}
@@ -162,7 +167,7 @@ func TestProfileLifecycle_CustomizationConflictGuardAndAdditivePortSync(t *testi
 	}
 
 	// 5. Clone profile + archive + delete protection
-	cloned, err := pg.CloneProfile(ctx, p.ID, "admin", "", "", "SW-24G-Branch")
+	cloned, err := pg.CloneProfile(ctx, p.ID, "admin", "", "", "SW-24G-Branch-"+suffix)
 	if err != nil {
 		t.Fatalf("CloneProfile: %v", err)
 	}
@@ -187,6 +192,7 @@ func TestProfileLifecycle_CustomizationConflictGuardAndAdditivePortSync(t *testi
 	if err != nil {
 		t.Fatalf("ConvertNetBoxToProfile: %v", err)
 	}
+	nbProf.Slug += "-" + suffix
 	savedNB, created, err := pg.UpsertImportedProfile(ctx, "admin", &nbProf)
 	if err != nil || !created || savedNB.Source != "netbox" {
 		t.Fatalf("UpsertImportedProfile failed: created=%v prof=%+v err=%v", created, savedNB, err)

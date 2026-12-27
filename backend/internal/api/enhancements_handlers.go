@@ -335,36 +335,7 @@ func (s *Server) handleListSyncJobs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleTriggerExternalSync(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Source        string `json:"source"`
-		JobKey        string `json:"job_key"`
-		Status        string `json:"status"`
-		RecordsOK     int    `json:"records_ok"`
-		RecordsFailed int    `json:"records_failed"`
-		Message       string `json:"message"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
-		return
-	}
-	if body.JobKey == "" {
-		body.JobKey = body.Source + "_sync"
-	}
-	if body.Status == "" {
-		if body.RecordsFailed > 0 && body.RecordsOK > 0 {
-			body.Status = "partial"
-		} else if body.RecordsFailed > 0 {
-			body.Status = "failed"
-		} else {
-			body.Status = "success"
-		}
-	}
-	run, err := s.pg.RecordSyncJobRun(r.Context(), body.JobKey, body.Source, body.Status, body.RecordsOK, body.RecordsFailed, body.Message)
-	if err != nil {
-		writeInternalError(w, "enhancements", err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, run)
+	writeJSON(w, http.StatusNotImplemented, map[string]string{"error": "external sync adapter is not configured; no job or watermark was recorded"})
 }
 
 func (s *Server) handleListCables(w http.ResponseWriter, r *http.Request) {

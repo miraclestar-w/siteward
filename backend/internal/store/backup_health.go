@@ -328,9 +328,7 @@ func (s *PGStore) WriteScheduledLocalBackup(ctx context.Context, targetDir, acto
 				Status:       "failed",
 				ErrorMessage: s3Err.Error(),
 			})
-			if primaryRun == nil {
-				return nil, s3Err
-			}
+			return primaryRun, fmt.Errorf("offsite backup failed: %w", s3Err)
 		} else {
 			s3Run := domain.BackupRun{
 				Mode:      "scheduled_s3",
@@ -348,4 +346,25 @@ func (s *PGStore) WriteScheduledLocalBackup(ctx context.Context, targetDir, acto
 		}
 	}
 	return primaryRun, nil
+}
+
+// ScheduledBackupDue checks every configured destination independently.
+func (s *PGStore) ScheduledBackupDue(ctx context.Context, interval time.Duration) (bool, error) {
+	modes := []string{}
+	if strings.TrimSpace(os.Getenv("BACKUP_AUTO_DIR")) != "" {
+		modes = append(modes, "scheduled_local")
+	}
+	if LoadBackupS3ConfigFromEnv().Enabled() {
+		modes = append(modes, "scheduled_s3")
+	}
+	for _, mode := range modes {
+		var recent bool
+		if err := s.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM backup_runs WHERE mode=$1 AND status='success' AND created_at >= $2)`, mode, time.Now().Add(-interval)).Scan(&recent); err != nil {
+			return false, err
+		}
+		if !recent {
+			return true, nil
+		}
+	}
+	return false, nil
 }

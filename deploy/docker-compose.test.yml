@@ -1,0 +1,21 @@
+name: siteward-test
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: siteward_test
+      POSTGRES_USER: siteward_test
+      POSTGRES_PASSWORD: ${TEST_PG_PASSWORD:?set TEST_PG_PASSWORD in the test configuration}
+      TEST_PG_MARKER: ${TEST_PG_MARKER:?set a unique TEST_PG_MARKER in the test configuration}
+    ports:
+      - "127.0.0.1:${TEST_PG_PORT:-55432}:5432"
+    volumes:
+      - test_pg_data:/var/lib/postgresql/data
+      - ./postgres-init/test.sh:/docker-entrypoint-initdb.d/10-siteward-purpose.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "siteward_test", "-d", "siteward_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+volumes:
+  test_pg_data:

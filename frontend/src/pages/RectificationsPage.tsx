@@ -11,12 +11,20 @@ interface Props {
   onOpenDevice: (deviceId: string) => void
 }
 
+interface RectificationDraft {
+  note: string
+  evidenceURLs: string[]
+  uploading: number
+  error: string
+}
+
+const emptyDraft: RectificationDraft = { note: '', evidenceURLs: [], uploading: 0, error: '' }
+
 export function RectificationsPage({ role, onOpenDevice }: Props) {
   const qc = useQueryClient()
   const [filter, setFilter] = useState('')
   const [activeId, setActiveId] = useState('')
-  const [noteInput, setNoteInput] = useState('')
-  const [evidenceURLs, setEvidenceURLs] = useState<string[]>([])
+  const [drafts, setDrafts] = useState<Record<string, RectificationDraft>>({})
   const [actionErr, setActionErr] = useState('')
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [batchNote, setBatchNote] = useState('')
@@ -37,6 +45,20 @@ export function RectificationsPage({ role, onOpenDevice }: Props) {
   }
   const escSum = escData?.summary
 
+  const updateDraft = (key: string, update: (draft: RectificationDraft) => RectificationDraft) => {
+    setDrafts((previous) => ({ ...previous, [key]: update(previous[key] ?? emptyDraft) }))
+  }
+  const finishDraft = (id: string, key: string) => {
+    setDrafts((previous) => {
+      const next = { ...previous }
+      delete next[key]
+      return next
+    })
+    setActiveId((current) => current === id ? '' : current)
+    void qc.invalidateQueries({ queryKey: ['gov-rectifications'] })
+    void qc.invalidateQueries({ queryKey: ['gov-overview'] })
+  }
+
   const startMut = useMutation({
     mutationFn: (id: string) => api.startRectification(id, '已接单并启动现场整改'),
     onSuccess: () => {
@@ -48,35 +70,23 @@ export function RectificationsPage({ role, onOpenDevice }: Props) {
   })
 
   const submitMut = useMutation({
-    mutationFn: (id: string) => api.submitRectification(id, noteInput, evidenceURLs),
-    onSuccess: () => {
-      setActiveId('')
-      setNoteInput('')
-      setEvidenceURLs([])
-      setActionErr('')
-      void qc.invalidateQueries({ queryKey: ['gov-rectifications'] })
-      void qc.invalidateQueries({ queryKey: ['gov-overview'] })
-    },
-    onError: (e: Error) => setActionErr(e.message),
+    mutationFn: (args: { id: string; key: string; note: string; evidenceURLs: string[] }) =>
+      api.submitRectification(args.id, args.note, args.evidenceURLs),
+    onSuccess: (_, args) => finishDraft(args.id, args.key),
+    onError: (error, args) => updateDraft(args.key, (draft) => ({ ...draft, error: error.message })),
   })
 
   const verifyMut = useMutation({
-    mutationFn: (args: { id: string; decision: 'verified' | 'rejected' }) =>
-      api.verifyRectification(args.id, args.decision, noteInput || (args.decision === 'verified' ? '复验通过，闭环' : '未达标，退回重改')),
-    onSuccess: () => {
-      setActiveId('')
-      setNoteInput('')
-      setActionErr('')
-      void qc.invalidateQueries({ queryKey: ['gov-rectifications'] })
-      void qc.invalidateQueries({ queryKey: ['gov-overview'] })
-    },
-    onError: (e: Error) => setActionErr(e.message),
+    mutationFn: (args: { id: string; key: string; note: string; decision: 'verified' | 'rejected' }) =>
+      api.verifyRectification(args.id, args.decision, args.note || (args.decision === 'verified' ? '复验通过，闭环' : '未达标，退回重改')),
+    onSuccess: (_, args) => finishDraft(args.id, args.key),
+    onError: (error, args) => updateDraft(args.key, (draft) => ({ ...draft, error: error.message })),
   })
 
   const batchMut = useMutation({
     mutationFn: (action: 'verify_approve' | 'remind') =>
       api.batchRectifications({
-        ids: selectedIds,
+        ids: selectedIds.filter((id) => (data?.items ?? []).some((r) => r.id === id && r.status !== 'verified' && (action !== 'verify_approve' || r.status === 'submitted'))),
         action,
         notes: batchNote.trim() || undefined,
       }),
@@ -301,6 +311,10 @@ export function RectificationsPage({ role, onOpenDevice }: Props) {
           const riskSt = r.risk_level === 'critical' ? 'critical' : r.risk_level === 'high' ? 'warning' : 'online'
           const escItem = escById.get(r.id)
           const isSelected = selectedIds.includes(r.id)
+          const draftKey = `${r.id}:${r.status === 'submitted' ? 'verify' : 'submit'}`
+          const draft = drafts[draftKey] ?? emptyDraft
+          const saving = (submitMut.isPending && submitMut.variables?.key === draftKey)
+            || (verifyMut.isPending && verifyMut.variables?.key === draftKey)
           return (
             <div
               key={r.id}
@@ -435,8 +449,12 @@ export function RectificationsPage({ role, onOpenDevice }: Props) {
               {activeId === r.id && (
                 <div className="pt-3 border-t space-y-2.5" style={{ borderColor: 'var(--border)' }}>
                   <input
-                    value={noteInput}
-                    onChange={(e) => setNoteInput(e.target.value)}
+                    value={draft.note}
+                    disabled={saving}
+                    onChange={(e) => {
+                      const note = e.target.value
+                      updateDraft(draftKey, (current) => ({ ...current, note, error: '' }))
+                    }}
                     placeholder={r.status === 'submitted' ? '填写复验意见（如实测续航 50 分钟通过）' : '填写整改措施与现场完成情况'}
                     className="w-full dcim-card px-3 py-2"
                     style={{ color: 'var(--text)' }}
@@ -445,32 +463,36 @@ export function RectificationsPage({ role, onOpenDevice }: Props) {
                     {r.status !== 'submitted' ? (
                       <>
                         <label className="sw-btn-ghost cursor-pointer">
-                          📷 上传整改照片 ({evidenceURLs.length})
+                          📷 上传整改照片 ({draft.evidenceURLs.length})
                           <input
                             type="file"
                             accept="image/*"
                             className="hidden"
+                            disabled={saving}
                             onChange={async (e) => {
-                              const f = e.target.files?.[0]
-                              if (f) {
+                              const file = e.target.files?.[0]
+                              if (file) {
+                                e.target.value = ''
+                                updateDraft(draftKey, (current) => ({ ...current, uploading: current.uploading + 1, error: '' }))
                                 try {
-                                  const res = await api.uploadAttachment(f, {
+                                  const res = await api.uploadAttachment(file, {
                                     location_id: r.location_id,
                                     entity_type: 'rectification',
                                     entity_id: r.id,
                                   })
-                                  setEvidenceURLs((prev) => [...prev, res.url])
-                                  setActionErr('')
+                                  updateDraft(draftKey, (current) => ({ ...current, evidenceURLs: [...current.evidenceURLs, res.url] }))
                                 } catch (err) {
-                                  setActionErr(err instanceof Error ? err.message : '附件上传失败')
+                                  updateDraft(draftKey, (current) => ({ ...current, error: err instanceof Error ? err.message : '附件上传失败' }))
+                                } finally {
+                                  updateDraft(draftKey, (current) => ({ ...current, uploading: current.uploading - 1 }))
                                 }
                               }
                             }}
                           />
                         </label>
                         <button
-                          disabled={!noteInput || submitMut.isPending}
-                          onClick={() => submitMut.mutate(r.id)}
+                          disabled={!draft.note.trim() || draft.uploading > 0 || submitMut.isPending}
+                          onClick={() => submitMut.mutate({ id: r.id, key: draftKey, note: draft.note, evidenceURLs: draft.evidenceURLs })}
                           className="sw-btn px-4"
                         >
                           确认提交待复验
@@ -479,13 +501,15 @@ export function RectificationsPage({ role, onOpenDevice }: Props) {
                     ) : (
                       <div className="flex gap-2 ml-auto">
                         <button
-                          onClick={() => verifyMut.mutate({ id: r.id, decision: 'rejected' })}
+                          disabled={verifyMut.isPending}
+                          onClick={() => verifyMut.mutate({ id: r.id, key: draftKey, note: draft.note, decision: 'rejected' })}
                           className="sw-btn border-rose-500/45 text-rose-400"
                         >
                           退回重改
                         </button>
                         <button
-                          onClick={() => verifyMut.mutate({ id: r.id, decision: 'verified' })}
+                          disabled={verifyMut.isPending}
+                          onClick={() => verifyMut.mutate({ id: r.id, key: draftKey, note: draft.note, decision: 'verified' })}
                           className="sw-btn border-emerald-500/45 text-emerald-400"
                         >
                           复验通过闭环
@@ -493,6 +517,7 @@ export function RectificationsPage({ role, onOpenDevice }: Props) {
                       </div>
                     )}
                   </div>
+                  {draft.error && <p role="alert" className="text-rose-400">{draft.error}</p>}
                 </div>
               )}
             </div>

@@ -1,0 +1,11 @@
+services:
+  siteward-api:
+    environment:
+      ENABLE_CONFIG_AUTO_BACKUP: "true"
+      SSH_KNOWN_HOSTS_FILE: /run/siteward/known_hosts
+      SSH_STRICT_HOST_KEY: "true"
+    volumes:
+      - type: bind
+        source: ${SSH_KNOWN_HOSTS_FILE_HOST:?provide the verified known_hosts file path}
+        target: /run/siteward/known_hosts
+        read_only: true

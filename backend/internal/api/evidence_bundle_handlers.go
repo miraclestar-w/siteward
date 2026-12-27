@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"dcim/internal/domain"
 	"dcim/internal/store"
 )
 
@@ -102,38 +101,11 @@ func (s *Server) handleExportMonthlyEvidenceBundle(w http.ResponseWriter, r *htt
 	}
 	rep.ScopeKey = s.reportScopeKey(c)
 
-	inspections, err := s.pg.ListInspections(ctx, "", scope)
-	if err != nil {
-		writeInternalError(w, "governance.evidence_bundle.inspections", err)
-		return
-	}
-	var rectItems []domain.Rectification
-	if c.Role == "vendor" {
-		if c.VendorID != "" {
-			rectItems, err = s.pg.ListRectifications(ctx, "", "", c.VendorID, scope)
-		}
-	} else {
-		rectItems, err = s.pg.ListRectifications(ctx, "", "", "", scope)
-	}
-	if err != nil {
-		writeInternalError(w, "governance.evidence_bundle.rectifications", err)
-		return
-	}
-	incidents, err := s.pg.ListIncidents(ctx, "", "", "", "", "", scope)
-	if err != nil {
-		writeInternalError(w, "governance.evidence_bundle.incidents", err)
-		return
-	}
-
-	// Build CSV payloads filtered to the target month (YYYY-MM) where timestamps exist,
-	// while keeping currently open/overdue rectifications in the compliance audit ledger.
-	monthPrefix := rep.Month
+	inspections := rep.CompletedInspections
+	rectItems := rep.OverdueRectifications
+	incidents := rep.RecentIncidents
 	var insRows [][]string
 	for _, ins := range inspections {
-		if monthPrefix != "" && !strings.HasPrefix(ins.ScheduledDate, monthPrefix) &&
-			!strings.HasPrefix(ins.CreatedAt.Format("2006-01"), monthPrefix) {
-			continue
-		}
 		score := ""
 		if ins.ScorePct != nil {
 			score = fmt.Sprintf("%.1f%%", *ins.ScorePct)
@@ -160,11 +132,6 @@ func (s *Server) handleExportMonthlyEvidenceBundle(w http.ResponseWriter, r *htt
 
 	var rectRows [][]string
 	for _, it := range rectItems {
-		if monthPrefix != "" && it.Status == "verified" &&
-			!strings.HasPrefix(it.CreatedAt.Format("2006-01"), monthPrefix) &&
-			!strings.HasPrefix(it.DueDate, monthPrefix) {
-			continue
-		}
 		overdue := "否"
 		if it.IsOverdue {
 			overdue = "是"
@@ -189,9 +156,6 @@ func (s *Server) handleExportMonthlyEvidenceBundle(w http.ResponseWriter, r *htt
 
 	var incRows [][]string
 	for _, inc := range incidents {
-		if monthPrefix != "" && !strings.HasPrefix(inc.StartedAt.Format("2006-01"), monthPrefix) {
-			continue
-		}
 		recAt := ""
 		if inc.RecoveredAt != nil {
 			recAt = inc.RecoveredAt.Format(time.RFC3339)

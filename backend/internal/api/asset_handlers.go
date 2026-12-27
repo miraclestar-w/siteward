@@ -27,6 +27,7 @@ func (s *Server) registerAssetAndSettingsRoutes() {
 	// Locations / Rooms CRUD (creating top-level/arbitrary locations requires reviewer/admin)
 	s.mux.HandleFunc("POST /api/v1/locations", reviewAuth(s.handleCreateLocation))
 	s.mux.HandleFunc("PATCH /api/v1/locations/{id}", opAuth(s.handleUpdateLocation))
+	s.mux.HandleFunc("PUT /api/v1/locations/{id}/layout", opAuth(s.handleSaveRoomLayout))
 
 	// Racks CRUD
 	s.mux.HandleFunc("POST /api/v1/racks", opAuth(s.handleCreateRack))
@@ -203,8 +204,10 @@ func (s *Server) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUpsertPowerFeed(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	c := ClaimsFromContext(ctx)
+	var raw json.RawMessage
+	var fields map[string]json.RawMessage
 	var pf domain.PowerFeed
-	if err := json.NewDecoder(r.Body).Decode(&pf); err != nil {
+	if err := json.NewDecoder(r.Body).Decode(&raw); err != nil || json.Unmarshal(raw, &fields) != nil || json.Unmarshal(raw, &pf) != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
 		return
 	}
@@ -217,7 +220,7 @@ func (s *Server) handleUpsertPowerFeed(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权配置非管辖机房设备的供电馈线"})
 		return
 	}
-	if err := s.pg.UpsertPowerFeed(ctx, &pf); err != nil {
+	if err := s.pg.UpsertPowerFeed(ctx, &pf, fields["upstream_ups_id"] != nil, fields["upstream_pdu_id"] != nil, fields["circuit_breaker"] != nil); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}

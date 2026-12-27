@@ -451,3 +451,10 @@ export interface TelemetryRuntimeStatus {
   } | null
   served_by: string
 }
+
+export interface RoomLayoutInput {
+  floorplan_cfg: JSONMap
+  attrs?: JSONMap
+  racks: { id: string; pos_x: number; pos_y: number; rotation_deg: number }[]
+  devices: { id: string; room_pos_x: number; room_pos_y: number; version: number }[]
+}

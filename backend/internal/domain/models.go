@@ -163,24 +163,25 @@ type Interface struct {
 }
 
 type Event struct {
-	ID          int64      `json:"id"`
-	OccurredAt  time.Time  `json:"occurred_at"`
-	ResolvedAt  *time.Time `json:"resolved_at,omitempty"`
-	LocationID  *string    `json:"location_id,omitempty"`
-	DeviceID    *string    `json:"device_id,omitempty"`
-	DeviceName  string     `json:"device_name,omitempty"`
-	InterfaceID *string    `json:"interface_id,omitempty"`
-	IfName      string     `json:"if_name,omitempty"`
-	EventType   string     `json:"event_type"`
-	Severity    string     `json:"severity"`
-	Source      string     `json:"source"`
-	Summary     string     `json:"summary"`
-	Detail      JSONMap    `json:"detail"`
-	AckedBy     *string    `json:"acked_by,omitempty"`
-	AckedAt     *time.Time `json:"acked_at,omitempty"`
-	DedupKey    string     `json:"dedup_key,omitempty"`
-	HitCount    int        `json:"hit_count,omitempty"`
-	Suppressed  bool       `json:"suppressed,omitempty"`
+	DeliveryAttempt string     `json:"-"`
+	ID              int64      `json:"id"`
+	OccurredAt      time.Time  `json:"occurred_at"`
+	ResolvedAt      *time.Time `json:"resolved_at,omitempty"`
+	LocationID      *string    `json:"location_id,omitempty"`
+	DeviceID        *string    `json:"device_id,omitempty"`
+	DeviceName      string     `json:"device_name,omitempty"`
+	InterfaceID     *string    `json:"interface_id,omitempty"`
+	IfName          string     `json:"if_name,omitempty"`
+	EventType       string     `json:"event_type"`
+	Severity        string     `json:"severity"`
+	Source          string     `json:"source"`
+	Summary         string     `json:"summary"`
+	Detail          JSONMap    `json:"detail"`
+	AckedBy         *string    `json:"acked_by,omitempty"`
+	AckedAt         *time.Time `json:"acked_at,omitempty"`
+	DedupKey        string     `json:"dedup_key,omitempty"`
+	HitCount        int        `json:"hit_count,omitempty"`
+	Suppressed      bool       `json:"suppressed,omitempty"`
 }
 
 type ConfigSnapshot struct {

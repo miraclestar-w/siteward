@@ -24,6 +24,7 @@ import {
   listOfflinePhotos,
   migrateLegacyLocalStorageQueue,
   saveCachedInspection,
+  setOfflineOwner,
   syncOfflineInspectionQueue,
   upsertOfflineDraft,
 } from './offlineInspectStore'
@@ -215,6 +216,45 @@ describe('offlineInspectStore (IndexedDB)', () => {
     expect(await listOfflinePhotos()).toHaveLength(0)
   })
 
+  it('merges concurrent edits for one item without overwriting fields', async () => {
+    await clearQueues()
+    const item = { inspectionId: 'ins-1', itemId: 'item-1', title: '检查项' }
+    await Promise.all([
+      upsertOfflineDraft({ ...item, patch: { result: 'pass' } }),
+      upsertOfflineDraft({ ...item, patch: { notes: '保留备注' } }),
+    ])
+    const drafts = await listOfflineDrafts('ins-1')
+    expect(drafts).toHaveLength(1)
+    expect(drafts[0].patch).toEqual({ result: 'pass', notes: '保留备注' })
+  })
+
+  it.each([true, false])('keeps new edits when an in-flight PATCH completes (success=%s)', async (success) => {
+    await clearQueues()
+    const item = { inspectionId: 'ins-1', itemId: 'item-1', title: '检查项' }
+    await upsertOfflineDraft({
+      ...item,
+      patch: { result: 'pass', notes: '发送中的备注' },
+      baseSnapshot: { result: 'pending', measured_value: '', scanned_code: '', notes: '' },
+    })
+    mockApi.inspectionDetail.mockResolvedValue(makeInspection())
+    mockApi.updateInspectionItem.mockImplementationOnce(async () => {
+      await upsertOfflineDraft({ ...item, patch: { notes: '更新后的备注' } })
+      if (!success) throw new Error('HTTP 400 temporary validation failure')
+      return { ok: true }
+    })
+
+    await syncOfflineInspectionQueue()
+    const drafts = await listOfflineDrafts('ins-1')
+    expect(drafts).toHaveLength(1)
+    expect(drafts[0].status).toBe('pending')
+    expect(drafts[0].patch).toEqual(success ? { notes: '更新后的备注' } : { result: 'pass', notes: '更新后的备注' })
+
+    if (success) mockApi.inspectionDetail.mockResolvedValue(makeInspection([makeItem({ result: 'pass', notes: '发送中的备注' })]))
+    mockApi.updateInspectionItem.mockResolvedValueOnce({ ok: true })
+    expect((await syncOfflineInspectionQueue()).syncedDrafts).toBe(1)
+    expect(await listOfflineDrafts('ins-1')).toHaveLength(0)
+  })
+
   it('caches uploadedUrl so retries never duplicate-upload already uploaded photos', async () => {
     await clearQueues()
     const serverIns = makeInspection()
@@ -306,4 +346,51 @@ describe('offlineInspectStore (IndexedDB)', () => {
     expect(lockedDraft.serverLocked).toBe(true)
     expect(lockedDraft.conflictReason).toContain('归档')
   })
+  it('keeps an old in-flight reply out of a new identity workspace', async () => {
+    setOfflineOwner('')
+    await clearQueues()
+    await upsertOfflineDraft({ inspectionId: 'ins-owner', itemId: 'item-1', title: 'Owner fixture', patch: { notes: 'original owner' } })
+    const item = makeItem({ inspection_id: 'ins-owner' })
+    mockApi.inspectionDetail.mockResolvedValue({ ...makeInspection([item]), id: 'ins-owner' })
+    let release!: () => void
+    const blocked = new Promise<{ status: string }>((resolve) => { release = () => resolve({ status: 'updated' }) })
+    mockApi.updateInspectionItem.mockImplementationOnce(() => blocked)
+    const syncing = syncOfflineInspectionQueue({ inspectionId: 'ins-owner' })
+    try {
+      await vi.waitFor(() => expect(mockApi.updateInspectionItem).toHaveBeenCalled())
+      setOfflineOwner('owner-b')
+      release()
+      await syncing
+      expect(await listOfflineDrafts('ins-owner')).toHaveLength(0)
+      setOfflineOwner('')
+      const records = await listOfflineDrafts('ins-owner')
+      expect(records).toHaveLength(1)
+      expect(records[0].patch.notes).toBe('original owner')
+    } finally {
+      release()
+      await syncing
+      setOfflineOwner('')
+      await clearQueues()
+    }
+  })
+
+  it('does not resurrect or attach a photo discarded while upload is pending', async () => {
+    setOfflineOwner('')
+    await clearQueues()
+    const photo = await enqueueOfflinePhoto({ inspectionId: 'ins-cancel', itemId: 'item-1', title: 'Cancelled photo', file: new File(['fixture'], 'fixture.png', { type: 'image/png' }) })
+    mockApi.inspectionDetail.mockResolvedValue({ ...makeInspection([makeItem({ inspection_id: 'ins-cancel' })]), id: 'ins-cancel' })
+    let release!: () => void
+    const blocked = new Promise<{ url: string }>((resolve) => { release = () => resolve({ url: '/api/v1/governance/attachments/cancelled-fixture' }) })
+    mockApi.uploadAttachment.mockImplementationOnce(() => blocked)
+    const syncing = syncOfflineInspectionQueue({ inspectionId: 'ins-cancel' })
+    try {
+      await vi.waitFor(() => expect(mockApi.uploadAttachment).toHaveBeenCalled())
+      await deleteOfflinePhoto(photo.id)
+      release()
+      await syncing
+      expect(await listOfflinePhotos('ins-cancel')).toHaveLength(0)
+      expect(mockApi.updateInspectionItem).not.toHaveBeenCalled()
+    } finally { release(); await syncing; await clearQueues() }
+  })
+
 })

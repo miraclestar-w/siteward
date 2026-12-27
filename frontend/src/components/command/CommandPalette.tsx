@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { CornerDownLeft, Loader2, Search } from 'lucide-react'
 import { api } from '../../api/client'
-import type { RoutePage } from '../../app/router'
+import type { RoutePage } from '../../lib/navigation'
 
 interface Props {
   open: boolean

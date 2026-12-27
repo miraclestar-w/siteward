@@ -63,7 +63,7 @@ func (s *Server) handleRunScheduledBackupNow(w http.ResponseWriter, r *http.Requ
 // - If a backup file (.zip/.json/.zip.enc) is uploaded, verifies that file.
 // - Otherwise builds a live backup snapshot (encrypted if BACKUP_ENCRYPTION_KEY is set) and verifies full round-trip integrity.
 func (s *Server) handleVerifyBackupDrill(w http.ResponseWriter, r *http.Request) {
-	const maxBackupSize = 32 << 20
+	const maxBackupSize = 64 << 20
 	r.Body = http.MaxBytesReader(w, r.Body, maxBackupSize)
 	actor := "admin"
 	if c := ClaimsFromContext(r.Context()); c != nil && c.Username != "" {
@@ -224,7 +224,7 @@ func (s *Server) handleExportBackupJSON(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleImportBackup(w http.ResponseWriter, r *http.Request) {
-	const maxBackupSize = 32 << 20 // 32MB
+	const maxBackupSize = 64 << 20 // 32MB
 	r.Body = http.MaxBytesReader(w, r.Body, maxBackupSize)
 
 	var raw []byte

@@ -6,7 +6,6 @@ import (
 	"context"
 	"log/slog"
 
-	"dcim/internal/simulator"
 	"dcim/internal/store"
 )
 
@@ -16,4 +15,4 @@ func runDemoSeeds(_ context.Context, _ *store.PGStore, _ string) {
 
 func startMockTargetsIfEnabled(_ context.Context, _ *store.PGStore, _ string, _ bool) {}
 
-func seedDemoTelemetryIfEnabled(_ context.Context, _ *simulator.Engine, _ bool) {}
+func seedDemoTelemetryIfEnabled(_ context.Context, _ simulationEngine, _ bool) {}

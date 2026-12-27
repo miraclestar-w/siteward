@@ -12,7 +12,7 @@ import {
   X,
 } from 'lucide-react'
 import type { AuthUser, Location } from '../../api/types'
-import type { RoutePage } from '../../app/router'
+import type { RoutePage } from '../../lib/navigation'
 import { SiteWardLogo } from '../ui/SiteWardLogo'
 
 export interface NavItem {

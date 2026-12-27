@@ -20,6 +20,9 @@ collect_template:
   primary_protocol: snmp
   poll_interval_sec: 15
   snmp:
+    oid_instances: true
+    metric_value_maps:
+      dcim_ups_source_mode: { "3": 1, "4": 3, "5": 2 }
     version_default: "2c"
     device_metrics:
       dcim_ups_input_v: ".1.3.6.1.2.1.33.1.3.3.1.3.1"

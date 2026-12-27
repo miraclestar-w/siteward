@@ -2,7 +2,7 @@
 
 > **核心定位（单工程全内置 · 治理为核心、监控可插拔）**：
 > * **主航道（日常治理闭环，最小部署仅需 Go + PostgreSQL 16）**：覆盖「标准（版本化验收细则） → 台账（职场/专线/供应商/机柜设备/UPS 保障工位 + Excel `.xlsx` 双向导入导出） → 飞检与手机端现场验收 → 整改与复验闭环 → 故障复盘与跨职场同类排查 → Wiki 自动版本沉淀与月报归档」。
-> * **内置采集与时序底座（免外部 TSDB/NATS/Telegraf/Oxidized，也可按需外接）**：控制面默认内置嵌入式时序库（`tstorage`）、16 并发原生 SNMPv2c/Trap 采集池（`gosnmp`）、只读 SSH 配置对比快照（`x/crypto/ssh`）、进程内 `LocalBus` 以及防风暴 `BatchIngestor` + PG16 月度分区；当规模扩展到多中心时，填上 `VM_URL` / `NATS_URL` 即可平滑外接 VictoriaMetrics 与 NATS。
+> * **内置采集与时序底座（免外部 TSDB/NATS/Telegraf/Oxidized，也可按需外接）**：控制面默认内置嵌入式时序库（`tstorage`）、32 并发原生 SNMPv2c/Trap 采集池（`gosnmp`）、只读 SSH 配置对比快照（`x/crypto/ssh`）、进程内 `LocalBus` 以及防风暴 `BatchIngestor` + PG16 月度分区；当规模扩展到多中心时，填上 `VM_URL` / `NATS_URL` 即可平滑外接 VictoriaMetrics 与 NATS。
 
 ---
 
@@ -45,7 +45,7 @@ flowchart LR
 | 层级 | 组件选型 | 职责 | 选型理由（性能与扩展性） |
 | :--- | :--- | :--- | :--- |
 | **核心控制面** | **Go 1.25 (`net/http` + `pgx/v5`)** | 资产 CRUD、治理闭环、物模型编排、实时指标查询、WebSocket、RBAC 与运行态状态面 | 单二进制零运行时依赖，高并发协程天然承载多机房采集与 API 网关 |
-| **内置采集与只读审计** | **`gosnmp` + `x/crypto/ssh` (`internal/poller`)** | Leader 独占 16 并发 SNMP 64 位计数器/Trap 采集、TCP 探测与只读 SSH 配置 Diff（内置替代 Telegraf/Oxidized） | 免去分支/中心维护独立 Telegraf 与 Oxidized 容器；仍兼容边缘 `POST /api/v1/ingest/prometheus` 上报 |
+| **内置采集与只读审计** | **`gosnmp` + `x/crypto/ssh` (`internal/poller`)** | Leader 独占 32 并发 SNMP 64 位计数器/Trap 采集、TCP 探测与只读 SSH 配置 Diff（内置替代 Telegraf/Oxidized） | 免去分支/中心维护独立 Telegraf 与 Oxidized 容器；仍兼容边缘 `POST /api/v1/ingest/prometheus` 上报 |
 | **防风暴微批引擎** | **`BatchIngestor` (`internal/store/batch_ingestor.go`)** | 250ms / 200 条微批聚合、同窗 `dedup_key` 消重、满队列过载丢弃计数与 `pgx.Batch` 批量落库 | 将海量突发告警与 ISP 分钟采样压缩为单次数据库往返，保护 PG 连接池（默认 `MaxConns=32`） |
 | **业务与分区归档库** | **PostgreSQL 16+** | 资产/治理台账、`JSONB` 扩展字段、Wiki 历史版本、Leader 租约与 `009_partition_and_scale.sql` 按月分区归档 | 强关系事务一致 + `events_archive` / `audit_logs_archive` 原生 Range 分区防历史膨胀 |
 | **内置时序指标库** | **`nakabonne/tstorage`（可选外接 VictoriaMetrics）** | 持久化设备流量速率、光功率、UPS 负载、温湿度，内置 Prometheus 文本入库与 PromQL 范围查询 | 单机/中小多职场集群零外部进程；配置 `VM_URL` 后无缝切换 VictoriaMetrics |
@@ -342,7 +342,7 @@ flowchart TB
 * **智能排程**：首页按风险分降序排列，自动推荐「必检高风险职场」+「长期未检轮巡抽取」，并实时追踪滚动覆盖率。
 
 ### 8.2 单工程模式 vs 极简模式 vs 外接集群扩展
-* **单工程全内置模式（默认开启，`ENABLE_TELEMETRY=true` 且不配置 `VM_URL`/`NATS_URL`）**：1 个 PostgreSQL 16 + 1 个 Go 进程同时运行治理闭环、嵌入式 `tstorage` 时序库、16 并发 SNMP/SSH 采集池、`LocalBus` 与 `BatchIngestor` 微批保护。
+* **单工程全内置模式（默认关闭，按需开启，`ENABLE_TELEMETRY=true` 且不配置 `VM_URL`/`NATS_URL`）**：1 个 PostgreSQL 16 + 1 个 Go 进程同时运行治理闭环、嵌入式 `tstorage` 时序库、32 并发 SNMP/SSH 采集池、`LocalBus` 与 `BatchIngestor` 微批保护。
 * **极简纯 PG 模式**：设置 `ENABLE_TELEMETRY=false`，完全跳过时序与采集调度，仅依赖 PostgreSQL 16 运行治理主航道。
 * **外接扩展 HA 模式**：填入 `VM_URL` + `NATS_URL` 即可将时序与消息总线剥离至外置 VictoriaMetrics 与 NATS 集群，业务接口与前端零修改。
 
@@ -358,3 +358,9 @@ flowchart TB
 6. **物理链路、伪双电源审计、层级索引与外设**：新增 `cables`、`patch_ports`、`power_feeds`（自动检测 A/B 双路接同一 UPS 的 `pseudo_redundant` 单点隐患）、`locations.path_ltree`（PG `ltree` GIST 索引）及 `peripheral_printers` 办公打印机可用率台账。
 7. **多楼层架构、堆叠集群与全基础设施扩展（`004` / `005` 迁移）**：支持 4 级空间树（`city -> building -> floor -> room`）与跨层祖先城市溯源；通过 `attrs.stack_group` / `is_stack_port` 声明式承载华为 CSS/iStack、Cisco vPC/StackWise 与 H3C IRF 堆叠拓扑；补充门禁主机、PoE 摄像机、NVR、无线 AP/AC、防火墙、ODF 配线架、UPS 电池扩展柜模型及 `ListRoomPowerFeeds` 供电链路路由 API。
 8. **Wiki 自动版本留痕与多 Sheet Excel 导入导出（`007` / `008` + `excelize/v2`）**：活台账与 QA 自动同步生成历史版本快照，系统设置与专线台账直接支持 6 表 `.xlsx` 下载与专线 Excel 批量导入。
+
+## 10. 代码依赖与分层边界
+
+当前代码的模块依赖、容量服务与运行态接口、前端业务模块位置、可执行边界检查及后续迁移范围见 [项目依赖与分层解耦](docs/architecture/DEPENDENCIES.md)。容量业务采用 `api → service → repository 接口 → store`，启动入口注入具体运行组件；存量其他业务按独立用例继续迁移。
+
+治理模板、飞检与整改的 19 个核心接口已接入独立服务，持久化状态机与事务保持在存储层，详见 [治理主流程分层解耦](docs/architecture/GOVERNANCE_DECOUPLING.md)。

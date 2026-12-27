@@ -2,14 +2,13 @@ package store
 
 import (
 	"context"
-	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"dcim/internal/profile"
+	"dcim/internal/testpg"
 )
 
 var (
@@ -17,31 +16,15 @@ var (
 	liveBootstrapErr  error
 )
 
-// openLiveTestPG connects to live PostgreSQL (from PG_DSN / DATABASE_URL / local dev default)
-// and idempotently bootstraps migrations, device profiles, and seed fixtures when pointed at an empty DB.
-// When REQUIRE_LIVE_PG=true (e.g. GitHub Actions CI), unavailable DB fails the test instead of skipping.
 func openLiveTestPG(t *testing.T, ctx context.Context) *PGStore {
 	t.Helper()
-	dsn := strings.TrimSpace(os.Getenv("PG_DSN"))
-	if dsn == "" {
-		dsn = strings.TrimSpace(os.Getenv("DATABASE_URL"))
-	}
-	if dsn == "" {
-		dsn = "postgres://dcim:dcim_dev_password@127.0.0.1:5432/dcim?sslmode=disable"
-	}
-	requireLive := strings.EqualFold(strings.TrimSpace(os.Getenv("REQUIRE_LIVE_PG")), "true")
-
-	pg, err := NewPGStore(ctx, dsn)
+	pg, err := NewPGStore(ctx, testpg.DSN(t))
 	if err != nil {
-		if requireLive {
-			t.Fatalf("REQUIRE_LIVE_PG=true but postgres connect failed: %v", err)
-		}
-		t.Skipf("live postgres unavailable (%v), skipping live PG test", err)
-		return nil
+		t.Fatal(err)
 	}
 
 	liveBootstrapOnce.Do(func() {
-		bootCtx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		bootCtx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 		defer cancel()
 
 		migDir := filepath.Join("..", "..", "migrations")
@@ -55,7 +38,10 @@ func openLiveTestPG(t *testing.T, ctx context.Context) *PGStore {
 		}
 
 		var devCnt int
-		_ = pg.Pool.QueryRow(bootCtx, `SELECT count(*) FROM devices`).Scan(&devCnt)
+		if err := pg.Pool.QueryRow(bootCtx, `SELECT count(*) FROM devices`).Scan(&devCnt); err != nil {
+			liveBootstrapErr = err
+			return
+		}
 		if devCnt == 0 {
 			profilesDir := filepath.Join("..", "..", "..", "catalog", "profiles")
 			reg, err := profile.LoadDir(profilesDir)

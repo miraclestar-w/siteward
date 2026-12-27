@@ -1,11 +1,14 @@
 package api
 
-import "net/http"
+import (
+	"net/http"
+	"strings"
+)
 
 // buildOpenAPISpec returns a machine-readable OpenAPI 3.1.0 document covering SiteWard's
 // core governance, asset, inspection, rectification, incident, backup, SSO, and audit APIs.
 func (s *Server) buildOpenAPISpec() map[string]any {
-	return map[string]any{
+	spec := map[string]any{
 		"openapi": "3.1.0",
 		"info": map[string]any{
 			"title":       "SiteWard DCIM & Multi-Site Governance API",
@@ -131,7 +134,7 @@ func (s *Server) buildOpenAPISpec() map[string]any {
 			"/api/v1/profiles/{id}/export-yaml": map[string]any{
 				"get": map[string]any{"tags": []string{"Catalog"}, "summary": "Export a profile as SiteWard YAML", "responses": map[string]any{"200": map[string]any{"description": "YAML file"}}},
 			},
-			"/api/v1/catalog/import-yaml": map[string]any{
+			"/api/v1/profiles/import-yaml": map[string]any{
 				"post": map[string]any{"tags": []string{"Catalog"}, "summary": "Import SiteWard YAML device profile", "responses": map[string]any{"201": map[string]any{"description": "Imported profile"}}},
 			},
 			"/api/v1/catalog/import-netbox": map[string]any{
@@ -208,14 +211,11 @@ func (s *Server) buildOpenAPISpec() map[string]any {
 				"get":  map[string]any{"tags": []string{"Incidents"}, "summary": "List incident post-mortems", "responses": map[string]any{"200": map[string]any{"description": "Incident list"}}},
 				"post": map[string]any{"tags": []string{"Incidents"}, "summary": "Record incident post-mortem", "responses": map[string]any{"201": map[string]any{"description": "Created"}}},
 			},
-			"/api/v1/governance/adapters/incident-ingest": map[string]any{
+			"/api/v1/governance/adapters/external-incident": map[string]any{
 				"post": map[string]any{"tags": []string{"Integrations"}, "summary": "External alert/ITSM webhook ingest adapter for automatic incident creation", "responses": map[string]any{"201": map[string]any{"description": "Ingested"}}},
 			},
 			"/api/v1/governance/reports/monthly": map[string]any{
-				"get": map[string]any{"tags": []string{"Reports"}, "summary": "Generate monthly governance summary report (JSON)", "responses": map[string]any{"200": map[string]any{"description": "Monthly report"}}},
-			},
-			"/api/v1/governance/reports/monthly.pdf": map[string]any{
-				"get": map[string]any{"tags": []string{"Reports"}, "summary": "Export monthly governance report as PDF", "responses": map[string]any{"200": map[string]any{"description": "PDF binary"}}},
+				"get": map[string]any{"tags": []string{"Reports"}, "summary": "Generate monthly governance report; format=pdf returns printable HTML", "responses": map[string]any{"200": map[string]any{"description": "Monthly report"}}},
 			},
 			"/api/v1/governance/reports/monthly/evidence-bundle.zip": map[string]any{
 				"get": map[string]any{"tags": []string{"Reports"}, "summary": "Export compliance audit evidence bundle ZIP (JSON/MD/HTML report + CSV ledgers + SHA-256 manifest)", "responses": map[string]any{"200": map[string]any{"description": "ZIP evidence bundle"}}},
@@ -263,6 +263,19 @@ func (s *Server) buildOpenAPISpec() map[string]any {
 			},
 		},
 	}
+	for path, raw := range spec["paths"].(map[string]any) {
+		item := raw.(map[string]any)
+		var parameters []map[string]any
+		for _, part := range strings.Split(path, "/") {
+			if strings.HasPrefix(part, "{") && strings.HasSuffix(part, "}") {
+				parameters = append(parameters, map[string]any{"name": strings.Trim(part, "{}"), "in": "path", "required": true, "schema": map[string]any{"type": "string"}})
+			}
+		}
+		if len(parameters) > 0 {
+			item["parameters"] = parameters
+		}
+	}
+	return spec
 }
 
 func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {

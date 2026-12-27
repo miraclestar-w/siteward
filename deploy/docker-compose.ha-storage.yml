@@ -1,0 +1,6 @@
+# Cross-host override: pre-provision the SAME shared filesystem on each Docker host.
+# A same-named local Docker volume is NOT shared storage.
+volumes:
+  ha_uploads:
+    external: true
+    name: ${HA_UPLOAD_VOLUME:?Set the pre-provisioned shared filesystem volume}

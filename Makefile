@@ -1,4 +1,4 @@
-.PHONY: up-pg up-single up-infra up-ha down test-backend build-frontend dev-gov dev-all dev-node1 dev-node2 dev-frontend
+.PHONY: up-pg up-test-pg up-single up-infra up-ha down test-backend build-frontend dev-gov dev-all dev-node1 dev-node2 dev-frontend
 
 # 0. 极简治理模式：仅启动 PostgreSQL 16 (零监控开销)
 up-pg:
@@ -6,7 +6,7 @@ up-pg:
 
 # 单工程全内置容器模式（仅 PostgreSQL 16 + SiteWard 单二进制：内置 tstorage/Poller/SSH/LocalBus/Excel）
 up-single:
-	docker compose -f deploy/docker-compose.yml up -d --build postgres siteward
+	docker compose -f deploy/docker-compose.yml --profile single up -d --build postgres siteward
 
 dev-gov:
 	cd backend && ENABLE_TELEMETRY=false ENABLE_SIMULATOR=false SEED_DEMO=true LISTEN_ADDR=:8081 go run ./cmd/server
@@ -24,7 +24,7 @@ up-ha:
 	docker compose -f deploy/docker-compose.yml --profile ha up -d --build
 
 down:
-	docker compose -f deploy/docker-compose.yml --profile ha down
+	docker compose -f deploy/docker-compose.yml --profile ha --profile single down
 
 # 本地开发双节点互检调试 (配合 make up-infra 使用)
 dev-node1:
@@ -36,8 +36,11 @@ dev-node2:
 dev-frontend:
 	cd frontend && VITE_API_TARGET=http://127.0.0.1:8081 npm run dev
 
+up-test-pg:
+	docker compose --env-file deploy/.env.test -f deploy/docker-compose.test.yml up -d --wait postgres
+
 test-backend:
-	cd backend && go test -v ./... && go vet ./...
+	cd backend && go vet ./... && go test -race -count=1 ./...
 
 build-frontend:
 	cd frontend && npm run typecheck && npm run build

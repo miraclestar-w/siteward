@@ -1,3 +1,4 @@
+import { EntityAttrsEditor } from '../components/ui/EntityAttrsEditor'
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, ChevronDown, ChevronRight, Layers, PencilRuler, Plus, QrCode, SlidersHorizontal, Wrench } from 'lucide-react'
@@ -104,18 +105,19 @@ export function RacksPage({
   onOpenDevice,
 }: Props) {
   const qc = useQueryClient()
-  const { data: locData } = useQuery({ queryKey: ['locations'], queryFn: api.locationsTree })
+  const { data: locData, isError: locationError, refetch: refetchLocations } = useQuery({ queryKey: ['locations'], queryFn: api.locationsTree })
   const { data: profData } = useQuery({ queryKey: ['profiles'], queryFn: api.profiles, enabled: canEdit })
   const rooms = locData?.rooms ?? []
   const activeRoomId = roomId || rooms[0]?.id || ''
   const activeRoom = rooms.find((r) => r.id === activeRoomId)
+  useEffect(() => { if (!roomId && activeRoomId) onSelectRoom(activeRoomId) }, [roomId, activeRoomId, onSelectRoom])
 
   // Single BFF request for entire room floorplan + racks + sensors + live telemetry
-  const { data: roomView } = useQuery({
+  const { data: roomView, isError: roomError, refetch: refetchRoom } = useQuery({
     queryKey: ['room-view', activeRoomId],
     queryFn: () => api.roomView(activeRoomId),
     enabled: Boolean(activeRoomId),
-    refetchInterval: 15000,
+    refetchInterval: 60000,
   })
 
   const [panelMode, setPanelMode] = useState<'none' | 'edit_room' | 'new_room' | 'new_rack' | 'new_device'>('none')
@@ -222,7 +224,7 @@ export function RacksPage({
   const activeRack: Rack | undefined =
     racks.find((r) => r.id === selectedRackId) ??
     (selectedRackId ? racks.find((r) => r.code.toLowerCase() === selectedRackId.toLowerCase()) : undefined) ??
-    racks[0]
+    (scanMode && selectedRackId ? undefined : racks[0])
 
   const rackDetailRef = useRef<HTMLDivElement | null>(null)
   const [rackCheckInOpen, setRackCheckInOpen] = useState(scanMode)
@@ -238,12 +240,14 @@ export function RacksPage({
   const latestRackCheckIn = rackCheckInsData?.items?.[0]
 
   const rackCheckInMut = useMutation({
-    mutationFn: () =>
-      api.rackCheckIn(activeRack!.id, {
+    mutationFn: () => {
+      if (!activeRack) throw new Error('扫码机柜不存在，请重新扫描')
+      return api.rackCheckIn(activeRack.id, {
         condition: rackCheckInCond,
         note: rackCheckInNote.trim(),
         source: scanMode ? 'qr_scan' : 'manual',
-      }),
+      })
+    },
     onSuccess: () => {
       setRackCheckInMsg('整柜现场盘点已入库 ✓')
       setRackCheckInNote('')
@@ -262,20 +266,23 @@ export function RacksPage({
   const hasLeak = sensors.some((s) => s.category === 'water_leak' && (s.status === 'critical' || (leakByDev[s.id] ?? 0) >= 1))
 
   const avgRoomTemp = (() => {
-    const vals = sensors.filter((s) => s.category === 'temp_humi').map((s) => tempByDev[s.id]).filter((v) => v !== undefined)
-    if (vals.length === 0) return 23.6
+    const vals = sensors.filter((s) => s.category === 'temp_humi').filter((s) => s.status === 'online').map((s) => tempByDev[s.id]).filter((v) => v !== undefined && Number.isFinite(v))
+    if (vals.length === 0) return null
     return vals.reduce((a, b) => a + b, 0) / vals.length
   })()
 
   const rackLivePowerW = (rk: Rack) => {
     const liveSum = (rk.devices ?? []).reduce((acc, d) => acc + (powerByDev[d.id] ?? 0), 0)
-    return liveSum > 0 ? liveSum : (rk.est_power_w ?? 0)
+    return (rk.devices ?? []).some((d) => powerByDev[d.id] !== undefined) ? liveSum : (rk.est_power_w ?? 0)
   }
 
   const rackWorstStatus = (rk: Rack): Device['status'] => {
     if ((rk.devices ?? []).some((d) => d.status === 'critical')) return 'critical'
     if ((rk.devices ?? []).some((d) => d.status === 'warning')) return 'warning'
-    return 'online'
+    if ((rk.devices ?? []).some((d) => d.status === 'offline')) return 'offline'
+    if ((rk.devices ?? []).some((d) => d.status === 'maintenance')) return 'maintenance'
+    if ((rk.devices ?? []).some((d) => d.status === 'unknown')) return 'unknown'
+    return (rk.devices ?? []).length ? 'online' : 'unknown'
   }
 
   const roomTotalDevices = racks.reduce((acc, rk) => acc + (rk.device_count ?? 0), 0) + sensors.length
@@ -418,7 +425,7 @@ export function RacksPage({
     const fromRack = dev.rack_id || ''
     const fromU = dev.u_position ?? 0
     const nextFace = targetFace || (dev.mount_face === 'room' ? 'front' : dev.mount_face)
-    if (fromRack === targetRackId && fromU === targetUPos) return
+    if (fromRack === targetRackId && fromU === targetUPos && dev.mount_face === nextFace) return
     const op: RackEditOp = {
       kind: 'move_device',
       label: targetRackId ? `${dev.name} 移至 ${targetUPos}U` : `${dev.name} 移入暂存区`,
@@ -508,6 +515,7 @@ export function RacksPage({
 
   return (
     <div className="space-y-5">
+      {(locationError || roomError) && <p role="alert" className="dcim-card p-3">机房数据加载失败。<button className="sw-btn" onClick={() => { void refetchLocations(); void refetchRoom() }}>重试</button></p>}
       {/* Compact Unified Room Command Bar (No Cluttered Button Spread) */}
       <div className="dcim-card px-3.5 py-3 sm:px-4 flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5 sm:gap-3 text-xs">
         <div className="flex items-center gap-2 min-w-0 w-full sm:w-auto sm:flex-initial">
@@ -903,6 +911,8 @@ export function RacksPage({
         </div>
       )}
 
+      {scanMode && selectedRackId && !activeRack && <p role="alert" className="text-rose-400">扫码目标机柜不存在，请重新扫描或手动选择机柜。</p>}
+      {canEdit && activeRoom && <EntityAttrsEditor key={activeRoom.id} attrs={activeRoom.attrs ?? {}} onSave={async (attrs) => { await api.updateLocation(activeRoom.id, { attrs }); await qc.invalidateQueries({ queryKey: ['locations'] }) }}/> }
       {/* Room Capacity & Telemetry Summary Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
         <div className="dcim-card px-4 py-3">
@@ -914,7 +924,7 @@ export function RacksPage({
           <div className="text-lg font-semibold font-mono tabular-nums mt-0.5">{roomTotalDevices} 台</div>
         </div>
         <div className="dcim-card px-4 py-3">
-          <div style={{ color: 'var(--text-3)' }}>机房实时负载</div>
+          <div style={{ color: 'var(--text-3)' }}>机房负载（缺测时估算）</div>
           <div className="text-lg font-semibold font-mono tabular-nums mt-0.5 text-sky-400">
             {roomTotalPowerKW.toFixed(1)} <span className="text-xs font-normal" style={{ color: 'var(--text-3)' }}>/ {roomRatedPowerKW.toFixed(0)} kW</span>
           </div>
@@ -970,7 +980,7 @@ export function RacksPage({
                   <select
                     aria-label="选择机柜"
                     value={activeRack?.id || ''}
-                    onChange={(e) => onSelectRack(e.target.value)}
+                    onChange={(e) => { onDismissScan?.(); onSelectRack(e.target.value) }}
                     className="dcim-subcard px-2 py-1 text-xs font-mono cursor-pointer"
                     style={{ color: 'var(--text)' }}
                   >
@@ -998,7 +1008,7 @@ export function RacksPage({
                 tempByDev={tempByDev}
                 leakByDev={leakByDev}
                 powerByDev={powerByDev}
-                onSelectRack={onSelectRack}
+                onSelectRack={(id) => { onDismissScan?.(); onSelectRack(id) }}
                 onOpenDevice={onOpenDevice}
               />
             ) : (
@@ -1009,7 +1019,7 @@ export function RacksPage({
                   sensors={sensors}
                   powerFeeds={powerFeeds}
                   powerByDev={powerByDev}
-                  onSelectRack={onSelectRack}
+                  onSelectRack={(id) => { onDismissScan?.(); onSelectRack(id) }}
                   onOpenDevice={onOpenDevice}
                 />
               </Suspense>
@@ -1044,13 +1054,13 @@ export function RacksPage({
                     temp !== undefined
                       ? `实测 ${temp.toFixed(1)}°C`
                       : s.category === 'access_control'
-                        ? `门锁 ${String(sAttrs.lock_state || 'closed')}`
+                        ? `门锁 ${String(sAttrs.lock_state ?? '未知')}`
                         : s.category === 'camera'
-                          ? `${String(sAttrs.record_status || 'recording')}`
+                          ? `${String(sAttrs.record_status ?? '未知')}`
                           : s.category === 'ap'
-                            ? `${String(sAttrs.ssid || 'Wi-Fi')} · ${String(sAttrs.connected_clients ?? 0)} 终端`
+                            ? `${String(sAttrs.ssid || 'Wi-Fi')} · ${String(sAttrs.connected_clients ?? '未知')} 终端`
                             : s.category === 'ups_battery'
-                              ? `SOH ${String(sAttrs.battery_soh_pct ?? 98)}%`
+                              ? `SOH ${String(sAttrs.battery_soh_pct ?? '未知')}%`
                               : ''
                   const badgeLbl = isCrit
                     ? s.category === 'water_leak'
@@ -1058,7 +1068,7 @@ export function RacksPage({
                       : '严重告警'
                     : isWarn
                       ? '状态异常'
-                      : '正常'
+                      : s.status === 'online' ? '在线' : s.status === 'offline' ? '离线' : s.status === 'maintenance' ? '维护' : '未知'
                   return (
                     <button
                       key={s.id}
@@ -1091,7 +1101,7 @@ export function RacksPage({
                           </div>
                         </div>
                       </div>
-                      <StatusBadge status={isCrit ? 'critical' : isWarn ? 'warning' : 'online'} label={badgeLbl} pulse={isCrit} />
+                      <StatusBadge status={isCrit ? 'critical' : isWarn ? 'warning' : s.status} label={badgeLbl} pulse={isCrit} />
                     </button>
                   )
                 })}
@@ -1105,6 +1115,7 @@ export function RacksPage({
           ref={rackDetailRef}
           className={`xl:col-span-6 dcim-card p-5 space-y-4 ${activeRack && rackWorstStatus(activeRack) === 'critical' ? 'siteward-glow-stage' : ''}`}
         >
+          {activeRack && canEdit && <EntityAttrsEditor key={activeRack.id} attrs={activeRack.attrs ?? {}} onSave={async (attrs) => { await api.updateRack(activeRack.id, { attrs }); await qc.invalidateQueries({ queryKey: ['room-view', activeRoomId] }) }}/> }
           {activeRack && (
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">

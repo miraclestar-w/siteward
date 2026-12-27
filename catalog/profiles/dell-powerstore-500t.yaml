@@ -33,3 +33,9 @@ collect_template:
   primary_protocol: "redfish"
   fallback_profile: "generic-redfish-server"
   poll_interval_sec: 30
+
+custom_schema:
+  type: object
+  properties:
+    owner: { type: string, title: "责任人" }
+    notes: { type: string, title: "备注" }

@@ -117,6 +117,6 @@ describe('SettingsAdvancedTab', () => {
       await new Promise((r) => setTimeout(r, 80))
     })
     expect(mockSystemDiagnostics).toHaveBeenCalledTimes(1)
-    expect(container.textContent).toContain('系统运行诊断、安全基线与附件存储体检')
+    await vi.waitFor(() => expect(container.textContent).toContain('系统运行诊断、安全基线与附件存储体检'))
   })
 })

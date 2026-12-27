@@ -32,7 +32,7 @@ export function DashboardPage({
   const [eventModal, setEventModal] = useState<EventItem | null>(null)
   const [clusterModalOpen, setClusterModalOpen] = useState(false)
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['overview'],
     queryFn: api.overviewView,
     refetchInterval: 15000,
@@ -67,6 +67,8 @@ export function DashboardPage({
       void qc.invalidateQueries({ queryKey: ['overview'] })
     },
   })
+
+  if (isError && !data) return <div role="alert" className="dcim-card p-5">加载失败，请重试。<button className="sw-btn" onClick={() => void refetch()}>重试</button></div>
 
   if (isLoading || !data) {
     return (

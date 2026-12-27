@@ -314,6 +314,10 @@ func (s *Server) handleDeviceTelegrafConfig(w http.ResponseWriter, r *http.Reque
 		profMap[p.Slug] = p
 	}
 	toml := profile.CompileTelegrafConfig(dev.RoomID[:8], "http://127.0.0.1:8429/api/v1/import/prometheus", devs, profMap)
+	if strings.Contains(toml, "# Unsupported collection protocol") {
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "room contains a profile with a collection protocol unsupported by this edge compiler", "telegraf_toml": toml})
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"telegraf_toml": toml})
 }
 

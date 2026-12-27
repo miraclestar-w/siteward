@@ -207,7 +207,7 @@ func runPTYReadOnly(execCtx context.Context, client *ssh.Client, rawConn net.Con
 	select {
 	case waitErr := <-doneCh:
 		raw := outBuf.String()
-		if len(strings.TrimSpace(raw)) == 0 && waitErr != nil {
+		if waitErr != nil {
 			return nil, fmt.Errorf("read-only pty shell: %w", waitErr)
 		}
 		sanitized := SanitizeCLIOutput(raw, disableCmd, showCmd, exitCmd)
@@ -279,14 +279,14 @@ func FetchReadOnlyConfigSnapshot(ctx context.Context, pg *store.PGStore, dev dom
 		outBytes, err = runExecReadOnly(execCtx, client, rawConn, cmd)
 		// Auto-fallback to non-paginated PTY shell if exec failed or hit CLI "--More--" pagination prompt
 		if (err != nil || HasPagingPrompt(string(outBytes))) && execCtx.Err() == nil {
-			if ptyOut, ptyErr := runPTYReadOnly(execCtx, client, rawConn, dev.Vendor); ptyErr == nil && len(bytes.TrimSpace(ptyOut)) > 0 {
-				outBytes = ptyOut
-				err = nil
-			}
+			outBytes, err = runPTYReadOnly(execCtx, client, rawConn, dev.Vendor)
 		}
 	}
 	if err != nil {
 		return nil, false, fmt.Errorf("read-only cmd %q: %w", cmd, err)
+	}
+	if len(bytes.TrimSpace(outBytes)) == 0 || HasPagingPrompt(string(outBytes)) {
+		return nil, false, fmt.Errorf("incomplete read-only configuration output")
 	}
 	masked := store.MaskConfigSecrets(string(outBytes))
 	sum := sha256.Sum256([]byte(masked))

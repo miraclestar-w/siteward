@@ -14,7 +14,7 @@ export function EventsPage({ canEdit, onOpenDevice }: Props) {
   const [showMaint, setShowMaint] = useState(false)
   const [mwTitle, setMwTitle] = useState('')
   const [mwHours, setMwHours] = useState(2)
-  const { data } = useQuery({
+  const { data, isError, refetch } = useQuery({
     queryKey: ['events', sev],
     queryFn: () => api.events(sev || undefined, 80),
     refetchInterval: 10000,
@@ -51,6 +51,8 @@ export function EventsPage({ canEdit, onOpenDevice }: Props) {
       void qc.invalidateQueries({ queryKey: ['overview'] })
     },
   })
+
+  if (isError && !data) return <div role="alert">告警加载失败。<button onClick={() => void refetch()}>重试</button></div>
 
   const items = data?.items ?? []
 

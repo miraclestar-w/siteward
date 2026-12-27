@@ -1,0 +1,18 @@
+slug: generic-ac
+category: ac
+vendor: Generic
+model: "Standard ac fallback"
+u_size: 0
+rated_power_w: 0
+front_image_url: ""
+specs:
+  compatibility: "Generic fallback; no model-specific capacity or vendor metric claims"
+  asset_only: false
+port_layout: []
+collect_template:
+  primary_protocol: snmp
+  fallback_profile: generic-rfc-switch
+custom_schema:
+  type: object
+  properties:
+    notes: { type: string, title: "备注" }

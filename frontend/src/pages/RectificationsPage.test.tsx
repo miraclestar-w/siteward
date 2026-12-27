@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { RectificationsPage } from './RectificationsPage'
 import { api } from '../api/client'
+import type { Rectification } from '../api/types'
 
 vi.mock('../components/telemetry/GovernanceCharts', () => ({
   DonutBreakdownChart: () => <div data-testid="mock-donut" />,
@@ -136,5 +137,62 @@ describe('RectificationsPage', () => {
       notes: undefined,
     })
     expect(container.textContent).toContain('批量复验结果：成功 1 / 1')
+  })
+
+  it('keeps a slow photo upload and note with the original ticket across switches', async () => {
+    const makeTicket = (id: string): Rectification => ({
+      id, code: id, location_id: 'loc-1', location_name: '测试机房', title: id,
+      description: '', impact_scope: '', risk_level: 'high', status: 'in_progress',
+      owner_name: 'ops', due_date: '2026-12-31', is_overdue: false, verify_criteria: '',
+      fix_notes: '', fix_evidence_urls: [], verify_notes: '', escalated_to_hq: false,
+      created_at: '2026-12-01T00:00:00Z',
+    })
+    vi.spyOn(api, 'rectifications').mockResolvedValue({ items: [makeTicket('ticket-a'), makeTicket('ticket-b')] })
+    vi.spyOn(api, 'rectificationEscalations').mockRejectedValue(new Error('not configured'))
+    type UploadResult = Awaited<ReturnType<typeof api.uploadAttachment>>
+    let finishUpload!: (result: UploadResult) => void
+    const upload = new Promise<UploadResult>((resolve) => { finishUpload = resolve })
+    const uploadSpy = vi.spyOn(api, 'uploadAttachment').mockReturnValue(upload)
+    const submitSpy = vi.spyOn(api, 'submitRectification').mockResolvedValue({ status: 'submitted' })
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
+    const host = document.createElement('div')
+    container = host
+    document.body.appendChild(host)
+    root = createRoot(host)
+    act(() => root!.render(
+      <QueryClientProvider client={qc}>
+        <RectificationsPage role="reviewer" onOpenDevice={() => {}} />
+      </QueryClientProvider>,
+    ))
+    const buttons = (text: string) => [...host.querySelectorAll('button')].filter((button) => button.textContent?.trim() === text)
+    await act(async () => {
+      await vi.waitFor(() => expect(qc.getQueryData(['gov-rectifications', ''])).toBeDefined())
+    })
+    await act(async () => buttons('提交整改')[0].click())
+    const noteInput = () => host.querySelector<HTMLInputElement>('input[placeholder="填写整改措施与现场完成情况"]')!
+    const setNote = (note: string) => {
+      const input = noteInput()
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, note)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    act(() => setNote('仅 A 的整改说明'))
+    act(() => {
+      const input = host.querySelector<HTMLInputElement>('input[type="file"]')!
+      Object.defineProperty(input, 'files', { value: [new File(['example'], 'fixture.png', { type: 'image/png' })] })
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(buttons('确认提交待复验')[0].disabled).toBe(true)
+    await act(async () => buttons('提交整改')[1].click())
+    expect(noteInput().value).toBe('')
+    act(() => setNote('仅 B 的整改说明'))
+    await act(async () => finishUpload({ id: 'photo-a', file_name: 'fixture.png', url: '/evidence-a' }))
+    expect(uploadSpy).toHaveBeenCalledWith(expect.any(File), expect.objectContaining({ entity_id: 'ticket-a' }))
+    expect(host.textContent).toContain('上传整改照片 (0)')
+    await act(async () => buttons('确认提交待复验')[0].click())
+    expect(submitSpy).toHaveBeenCalledWith('ticket-b', '仅 B 的整改说明', [])
+    await act(async () => buttons('提交整改')[0].click())
+    expect(noteInput().value).toBe('仅 A 的整改说明')
+    expect(host.textContent).toContain('上传整改照片 (1)')
   })
 })

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, GripVertical, PackageMinus, Pencil, Plus, Redo2, SlidersHorizontal, Trash2, Undo2 } from 'lucide-react'
 import type { Device, Rack } from '../../api/types'
 import { DynamicFaceplateSVG } from '../catalog/DynamicFaceplateSVG'
@@ -182,6 +182,9 @@ export function RackElevationView({
   const [compactMode, setCompactMode] = useState(false)
   const [viewMode, setViewMode] = useState<RackViewMode>('front')
   const [showMetaForm, setShowMetaForm] = useState(false)
+  const [metaConflict, setMetaConflict] = useState('')
+  const metaBaseline = useRef('')
+  const metadataRackId = useRef(rack.id)
   const [dragItem, setDragItem] = useState<DragPayload | null>(null)
   const [hoverTarget, setHoverTarget] = useState<{ face: RackFace; startU: number; topU: number; ok: boolean } | null>(null)
   const [hoverStaging, setHoverStaging] = useState(false)
@@ -197,6 +200,10 @@ export function RackElevationView({
   const [rkRot, setRkRot] = useState(rack.rotation_deg)
 
   useEffect(() => {
+    if (showMetaForm && metadataRackId.current === rack.id) return
+    metadataRackId.current = rack.id
+    metaBaseline.current = JSON.stringify({ code: rack.code, name: rack.name, u_height: rack.u_height, rated_power_w: rack.rated_power_w, max_load_kg: rack.max_load_kg || 1000, pos_x: rack.pos_x, pos_y: rack.pos_y, rotation_deg: rack.rotation_deg })
+    setMetaConflict('')
     setRkCode(rack.code)
     setRkName(rack.name)
     setRkUHeight(rack.u_height)
@@ -205,7 +212,7 @@ export function RackElevationView({
     setRkPosX(rack.pos_x)
     setRkPosY(rack.pos_y)
     setRkRot(rack.rotation_deg)
-  }, [rack])
+  }, [rack, showMetaForm])
 
   const uHeight = rack.u_height || 42
   const rackDevices = (rack.devices ?? []).filter((d) => d.mount_face !== 'side')
@@ -254,6 +261,8 @@ export function RackElevationView({
       pos_y: rack.pos_y,
       rotation_deg: rack.rotation_deg,
     }
+    if (metaBaseline.current && metaBaseline.current !== JSON.stringify(before)) { setMetaConflict('机柜信息已更新，当前草稿已保留；请关闭并重新打开编辑器后确认保存'); return }
+    setMetaConflict('')
     const after: RackMetaSnapshot = {
       code: rkCode,
       name: rkName,
@@ -405,7 +414,8 @@ export function RackElevationView({
           </div>
 
           {/* Inline Rack Metadata Editor */}
-          {showMetaForm && (
+          {metaConflict && <p role="alert" className="text-amber-400">{metaConflict}</p>}
+      {showMetaForm && (
             <div className="pt-3 border-t grid grid-cols-2 sm:grid-cols-4 gap-2.5 items-end" style={{ borderColor: 'var(--border)' }}>
               <label className="space-y-1">
                 <span style={{ color: 'var(--text-3)' }}>机柜编号</span>

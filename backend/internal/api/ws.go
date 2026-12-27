@@ -285,8 +285,12 @@ func (h *WSHub) BroadcastEvent(roomID string, raw []byte) {
 
 func (h *WSHub) broadcastInternal(subScope, roomID string, raw []byte) {
 	h.mu.RLock()
-	targets := make([]*wsClient, 0, len(h.clients))
-	for c := range h.clients {
+	clients := make([]*wsClient, 0, len(h.clients))
+	for client := range h.clients {
+		clients = append(clients, client)
+	}
+	h.mu.RUnlock()
+	for _, c := range clients {
 		if subScope != "" {
 			c.mu.RLock()
 			sub := c.subs[subScope]
@@ -300,11 +304,7 @@ func (h *WSHub) broadcastInternal(subScope, roomID string, raw []byte) {
 				continue
 			}
 		}
-		targets = append(targets, c)
-	}
-	h.mu.RUnlock()
 
-	for _, c := range targets {
 		if !c.enqueue(raw) {
 			slog.Warn("ws slow client buffer full, dropping client", "component", "ws")
 			h.removeClient(c)

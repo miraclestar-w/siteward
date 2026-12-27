@@ -40,6 +40,9 @@ collect_template:
   supported_protocols: ["snmp", "modbus_tcp", "modbus_rtu"]
   poll_interval_sec: 15
   snmp:
+    oid_instances: true
+    metric_value_maps:
+      dcim_ups_source_mode: { "3": 1, "4": 3, "5": 2 }
     version_default: "2c"
     # Compatible with RFC 1628 UPS-MIB + Huawei UPS2000 enterprise MIB
     device_metrics:

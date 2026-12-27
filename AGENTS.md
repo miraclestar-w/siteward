@@ -15,7 +15,7 @@ dcim/
 ├── CHANGELOG.md             # 语义化版本变更日志
 ├── CONTRIBUTING.md          # 开源贡献与测试指南
 ├── ARCHITECTURE.md          # 系统总体架构、数据库 DDL、协议与指标规范
-├── DEVICE_CATALOG.md        # 标准设备清单库（51 款网络/UPS/PDU/服务器/动环）
+├── DEVICE_CATALOG.md        # 标准设备清单库（99 款网络/UPS/PDU/服务器/动环）
 ├── AGENTS.md                # 本文件：开发约束与 Agent 协作规则
 ├── catalog/                 # 声明式设备物模型库（高兼容核心，非硬编码）
 │   ├── profiles/            # YAML 物模型定义（厂商型号 + 标准协议兜底模板）
@@ -32,7 +32,7 @@ dcim/
 │   │   ├── simulator/       # 演示仿真引擎（nodemo 标签可完全裁剪）
 │   │   ├── api/             # REST + WebSocket + JWT 吊销/RBAC/CSRF/Scoped PAT
 │   │   └── obs/             # 结构化 JSON 日志与 Prometheus /metrics
-│   └── migrations/          # 001–017 幂等 SQL 迁移脚本
+│   └── migrations/          # 001–021 幂等 SQL 迁移脚本
 └── frontend/                # React 19 + TypeScript + Vite + Tailwind v4 + Vitest
     └── src/
         ├── pages/           # 职场治理 / 机房 DCIM / 系统设置页面
@@ -81,7 +81,7 @@ dcim/
 
 1. **编写物模型 YAML**：在 `catalog/profiles/` 下新增 `<vendor>-<model>.yaml`（命名全部小写连字符，如 `h3c-s5130s-52s-ei.yaml`），包含：
    * `slug`, `category`, `vendor`, `model`, `u_size`, `rated_power_w`, `specs`
-   * `front_image_url`（指向 `catalog/assets/*.svg` 或导入的立面图）
+   * `front_image_url`（指向 `catalog/assets/*.svg` 或导入的立面图；空值允许使用动态 SVG 面板，需保留 `port_layout`）
    * `port_layout`（面板端口分组、数量、名称模板、端口类型）
    * `collect_template`（协议类型 `snmp`/`modbus`/`redfish`/`mqtt`，以及映射到标准指标 `dcim_*` 的 OID/寄存器/JSONPath）
    * `custom_schema`（可在前端编辑的扩展属性定义）

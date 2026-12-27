@@ -8,11 +8,12 @@ import { LedgerDeviceRiskTab } from '../components/ledger/LedgerDeviceRiskTab'
 
 interface Props {
   canWrite: boolean
+  canApprove?: boolean
   onOpenRoom: (roomId: string) => void
   onOpenDevice: (deviceId: string) => void
 }
 
-export function LedgerPage({ canWrite, onOpenRoom, onOpenDevice }: Props) {
+export function LedgerPage({ canWrite, canApprove = false, onOpenRoom, onOpenDevice }: Props) {
   const qc = useQueryClient()
   const [tab, setTab] = useState<'circuits' | 'vendors' | 'zones' | 'cabling' | 'printers' | 'device_risk'>('circuits')
   const { data: circuitsData } = useQuery({ queryKey: ['gov-circuits'], queryFn: () => api.circuits() })
@@ -181,7 +182,7 @@ export function LedgerPage({ canWrite, onOpenRoom, onOpenDevice }: Props) {
               导出 CSV
             </a>
           )}
-          {canWrite && tab !== 'device_risk' && (
+          {canWrite && (tab !== 'vendors' || canApprove) && tab !== 'device_risk' && (
             <button
               onClick={() => {
                 setShowAdd(!showAdd)

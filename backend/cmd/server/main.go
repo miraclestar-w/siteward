@@ -15,11 +15,12 @@ import (
 
 	"dcim/internal/api"
 	"dcim/internal/cluster"
+	"dcim/internal/domain"
+	"dcim/internal/notify"
 	"dcim/internal/obs"
 	"dcim/internal/poller"
 	"dcim/internal/profile"
 	"dcim/internal/scheduler"
-	"dcim/internal/simulator"
 	"dcim/internal/store"
 )
 
@@ -51,6 +52,9 @@ func main() {
 	advertiseURL := envOr("NODE_ADVERTISE_URL", "http://127.0.0.1"+listenAddr)
 	peerURLs := strings.Split(envOr("PEER_URLS", ""), ",")
 	dsn := envOr("DATABASE_URL", "postgres://dcim:dcim_dev_password@127.0.0.1:5432/dcim?sslmode=disable")
+	if !telemetryCompiledIn() && envOr("ENABLE_TELEMETRY", "false") == "true" {
+		fatalLog("telemetry was compiled out; use a full build", "component", "bootstrap")
+	}
 	enableTelemetry := telemetryCompiledIn() && envOr("ENABLE_TELEMETRY", "false") == "true"
 	if !telemetryCompiledIn() {
 		slog.Info("pure-governance notelemetry build active: embedded TSDB/poller/simulator disabled", "component", "bootstrap")
@@ -81,7 +85,13 @@ func main() {
 	allowedOrigins := strings.Split(envOr("ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080"), ",")
 	webhookURL := envOr("ALERT_WEBHOOK_URL", "")
 	enableSim := enableTelemetry && envOr("ENABLE_SIMULATOR", "false") == "true"
+	if envOr("ENABLE_CONFIG_AUTO_BACKUP", "false") == "true" && strings.TrimSpace(os.Getenv("SSH_KNOWN_HOSTS_FILE")) == "" {
+		fatalLog("automatic read-only SSH backup requires a known-hosts file", "component", "bootstrap")
+	}
 	seedDemo := envOr("SEED_DEMO", "false") == "true"
+	if !demoCompiledIn() && (seedDemo || enableSim) {
+		fatalLog("demo features were compiled out", "component", "bootstrap")
+	}
 
 	demoNoAuth := envOr("DEMO_NO_AUTH", "false") == "true"
 	allowDemoNoAuthInProd := envOr("ALLOW_DEMO_NO_AUTH_IN_PROD", "false") == "true"
@@ -106,7 +116,11 @@ func main() {
 		}
 	}
 
-	pg, err := store.NewPGStore(ctx, dsn)
+	databasePurpose := envOr("SITEWARD_DATABASE_PURPOSE", envMode)
+	if databasePurpose == "production" {
+		seedDemo = false
+	}
+	pg, err := store.NewPGStoreForPurpose(ctx, dsn, databasePurpose)
 	if err != nil {
 		fatalLog("postgres init failed", "component", "bootstrap", "error", err)
 	}
@@ -219,7 +233,11 @@ func main() {
 		}()
 	}
 
-	sim := simulator.NewEngine(pg, vm, bus, cm, webhookURL)
+	sim := newSimulation(pg, vm, bus, cm, webhookURL)
+	if webhookURL != "" {
+		bgWG.Add(1)
+		go func() { defer bgWG.Done(); notify.New(pg, cm, webhookURL).Start(bgCtx) }()
+	}
 	if enableSim {
 		bgWG.Add(1)
 		go func() {
@@ -252,8 +270,14 @@ func main() {
 		slog.Warn("passwordless demo access enabled", "component", "auth", "user", demoClaims.Username, "role", demoClaims.Role)
 	}
 	srv := api.NewServer(pg, vm, bus, cm, sim, auth, catalogDir, uploadDir, enableSim, enableTelemetry, allowedOrigins)
-	srv.SetRuntimeEngines(batch, collector)
+	srv.SetRuntimeEngines(batch, nil)
+	if collector != nil {
+		srv.SetRuntimeEngines(batch, collector)
+	}
 	srv.SetScheduler(sched)
+	srv.SetReadOnlyConfigFetcher(func(ctx context.Context, dev domain.Device, user, pass string) (*domain.ConfigSnapshot, bool, error) {
+		return poller.FetchReadOnlyConfigSnapshot(ctx, pg, dev, user, pass)
+	})
 	if metricsToken := strings.TrimSpace(os.Getenv("METRICS_TOKEN")); metricsToken != "" {
 		srv.SetMetricsToken(metricsToken)
 	}

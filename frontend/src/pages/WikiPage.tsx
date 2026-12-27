@@ -56,11 +56,7 @@ export function WikiPage({ canWrite, canApprove, isAdmin }: Props) {
   const [editTags, setEditTags] = useState('')
 
   // Wiki config form state
-  const [cfgProvider, setCfgProvider] = useState('builtin_markdown')
-  const [cfgBaseURL, setCfgBaseURL] = useState('')
-  const [cfgSpace, setCfgSpace] = useState('siteward-kb')
-  const [cfgToken, setCfgToken] = useState('')
-  const [cfgAuto, setCfgAuto] = useState(true)
+  const [cfgEdits, setCfgEdits] = useState<Partial<Awaited<ReturnType<typeof api.wikiConfig>>>>({})
   const [cfgMsg, setCfgMsg] = useState('')
 
   const { data: wikiOv, isLoading } = useQuery({
@@ -68,19 +64,16 @@ export function WikiPage({ canWrite, canApprove, isAdmin }: Props) {
     queryFn: api.wikiOverview,
   })
 
-  useQuery({
-    queryKey: ['gov-wiki-config'],
-    queryFn: async () => {
-      const cfg = await api.wikiConfig()
-      setCfgProvider(cfg.provider || 'builtin_markdown')
-      setCfgBaseURL(cfg.base_url || '')
-      setCfgSpace(cfg.space_key || 'siteward-kb')
-      setCfgToken(cfg.api_token || '')
-      setCfgAuto(cfg.auto_sync_on_close)
-      return cfg
-    },
+  const cfgQuery = useQuery({
+    queryKey: ['gov-wiki-config'], queryFn: api.wikiConfig,
     enabled: isAdmin && tab === 'sync',
   })
+  const cfg = { ...cfgQuery.data, ...cfgEdits }
+  const cfgProvider = cfg.provider ?? 'builtin_markdown'
+  const cfgBaseURL = cfg.base_url ?? ''
+  const cfgSpace = cfg.space_key ?? 'siteward-kb'
+  const cfgToken = cfg.api_token ?? ''
+  const cfgAuto = cfg.auto_sync_on_close ?? true
 
   const syncMut = useMutation({
     mutationFn: api.wikiSync,
@@ -158,6 +151,7 @@ export function WikiPage({ canWrite, canApprove, isAdmin }: Props) {
         enabled: true,
       }),
     onSuccess: () => {
+      setCfgEdits({})
       setCfgMsg('Wiki 外部同步通道配置已保存')
       void qc.invalidateQueries({ queryKey: ['gov-wiki-config'] })
     },
@@ -672,7 +666,7 @@ export function WikiPage({ canWrite, canApprove, isAdmin }: Props) {
                   <span style={{ color: 'var(--text-3)' }}>目标平台适配器</span>
                   <select
                     value={cfgProvider}
-                    onChange={(e) => setCfgProvider(e.target.value)}
+                    onChange={(e) => setCfgEdits((prev) => ({ ...prev, provider: e.target.value }))}
                     className="w-full dcim-subcard px-3 py-2"
                     style={{ color: 'var(--text)' }}
                   >
@@ -687,7 +681,7 @@ export function WikiPage({ canWrite, canApprove, isAdmin }: Props) {
                   <span style={{ color: 'var(--text-3)' }}>知识空间标识 (Space Key)</span>
                   <input
                     value={cfgSpace}
-                    onChange={(e) => setCfgSpace(e.target.value)}
+                    onChange={(e) => setCfgEdits((prev) => ({ ...prev, space_key: e.target.value }))}
                     className="w-full dcim-subcard px-3 py-2 font-mono"
                     style={{ color: 'var(--text)' }}
                   />
@@ -696,7 +690,7 @@ export function WikiPage({ canWrite, canApprove, isAdmin }: Props) {
                   <span style={{ color: 'var(--text-3)' }}>推送地址 / Base URL（内置模式可留空）</span>
                   <input
                     value={cfgBaseURL}
-                    onChange={(e) => setCfgBaseURL(e.target.value)}
+                    onChange={(e) => setCfgEdits((prev) => ({ ...prev, base_url: e.target.value }))}
                     placeholder="https://open.feishu.cn/..."
                     className="w-full dcim-subcard px-3 py-2 font-mono"
                     style={{ color: 'var(--text)' }}
@@ -707,7 +701,7 @@ export function WikiPage({ canWrite, canApprove, isAdmin }: Props) {
                   <input
                     type="password"
                     value={cfgToken}
-                    onChange={(e) => setCfgToken(e.target.value)}
+                    onChange={(e) => setCfgEdits((prev) => ({ ...prev, api_token: e.target.value }))}
                     placeholder="输入新 Bearer Token"
                     className="w-full dcim-subcard px-3 py-2 font-mono"
                     style={{ color: 'var(--text)' }}
@@ -716,14 +710,14 @@ export function WikiPage({ canWrite, canApprove, isAdmin }: Props) {
               </div>
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t" style={{ borderColor: 'var(--border)' }}>
                 <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" checked={cfgAuto} onChange={(e) => setCfgAuto(e.target.checked)} />
+                  <input type="checkbox" checked={cfgAuto} onChange={(e) => setCfgEdits((prev) => ({ ...prev, auto_sync_on_close: e.target.checked }))} />
                   <span>飞检完结 / 整改闭环 / 月报存档时自动触发增量同步</span>
                 </label>
                 <div className="flex items-center gap-3">
                   {cfgMsg && <span className="text-emerald-400 font-mono">{cfgMsg}</span>}
                   <button
                     type="button"
-                    disabled={saveCfgMut.isPending}
+                    disabled={saveCfgMut.isPending || !cfgQuery.isSuccess}
                     onClick={() => saveCfgMut.mutate()}
                     className="sw-btn px-5 py-1.5"
                   >

@@ -11,36 +11,42 @@ import (
 	"sync"
 	"time"
 
-	"dcim/internal/cluster"
 	"dcim/internal/domain"
 	"dcim/internal/obs"
-	"dcim/internal/poller"
-	"dcim/internal/scheduler"
-	"dcim/internal/simulator"
+	"dcim/internal/service"
 	"dcim/internal/store"
 	"golang.org/x/crypto/bcrypt"
 )
 
+type Simulator interface {
+	TriggerDrill(context.Context, string, string) (*domain.Event, error)
+}
+
 type Server struct {
-	pg               *store.PGStore
-	vm               *store.VMClient
-	bus              *store.Bus
-	batch            *store.BatchIngestor
-	collector        *poller.Collector
-	sched            *scheduler.Engine
-	cluster          *cluster.Manager
-	sim              *simulator.Engine
-	auth             *AuthManager
-	wsHub            *WSHub
-	metrics          *obs.Metrics
-	metricsToken     string
-	catalogDir       string
-	uploadDir        string
-	enableSim        bool
-	telemetryEnabled bool
-	allowedOrigins   map[string]bool
-	startedAt        time.Time
-	mux              *http.ServeMux
+	checklists          *service.ChecklistService
+	inspections         *service.InspectionService
+	rectifications      *service.RectificationService
+	capacity            *service.CapacityService
+	pg                  *store.PGStore
+	vm                  *store.VMClient
+	bus                 *store.Bus
+	batch               *store.BatchIngestor
+	fetchReadOnlyConfig ReadOnlyConfigFetcher
+	collector           CollectorRuntime
+	sched               SchedulerRuntime
+	cluster             ClusterRuntime
+	sim                 Simulator
+	auth                *AuthManager
+	wsHub               *WSHub
+	metrics             *obs.Metrics
+	metricsToken        string
+	catalogDir          string
+	uploadDir           string
+	enableSim           bool
+	telemetryEnabled    bool
+	allowedOrigins      map[string]bool
+	startedAt           time.Time
+	mux                 *http.ServeMux
 
 	cacheMu         sync.RWMutex
 	overviewBuildMu sync.Mutex
@@ -51,7 +57,10 @@ type Server struct {
 	apiTokenTouched map[string]time.Time
 }
 
-func NewServer(pg *store.PGStore, vm *store.VMClient, bus *store.Bus, cm *cluster.Manager, sim *simulator.Engine, auth *AuthManager, catalogDir, uploadDir string, enableSim, telemetryEnabled bool, allowedOrigins []string) *Server {
+func NewServer(pg *store.PGStore, vm *store.VMClient, bus *store.Bus, cm ClusterRuntime, sim Simulator, auth *AuthManager, catalogDir, uploadDir string, enableSim, telemetryEnabled bool, allowedOrigins []string) *Server {
+	if auth != nil && pg != nil && pg.Pool != nil {
+		auth.ticketStore = pg
+	}
 	origSet := make(map[string]bool, len(allowedOrigins))
 	for _, o := range allowedOrigins {
 		o = strings.TrimSpace(o)
@@ -61,6 +70,7 @@ func NewServer(pg *store.PGStore, vm *store.VMClient, bus *store.Bus, cm *cluste
 	}
 	s := &Server{
 		pg:               pg,
+		capacity:         service.NewCapacityService(pg),
 		vm:               vm,
 		bus:              bus,
 		cluster:          cm,
@@ -77,6 +87,11 @@ func NewServer(pg *store.PGStore, vm *store.VMClient, bus *store.Bus, cm *cluste
 		mux:              http.NewServeMux(),
 		apiTokenTouched:  make(map[string]time.Time),
 	}
+	changed := func(actor, reason string) { s.autoSyncWikiAsync(&Claims{Username: actor}, reason) }
+	s.checklists = service.NewChecklistService(pg, changed)
+	s.inspections = service.NewInspectionService(pg, changed)
+	s.rectifications = service.NewRectificationService(pg, pg, changed)
+
 	if auth != nil && pg != nil {
 		auth.SetAPITokenResolver(s.resolveAPITokenClaims)
 		auth.SetUserSessionChecker(pg.GetUserTokenState)
@@ -111,12 +126,12 @@ func NewServer(pg *store.PGStore, vm *store.VMClient, bus *store.Bus, cm *cluste
 	return s
 }
 
-func (s *Server) SetRuntimeEngines(batch *store.BatchIngestor, collector *poller.Collector) {
+func (s *Server) SetRuntimeEngines(batch *store.BatchIngestor, collector CollectorRuntime) {
 	s.batch = batch
 	s.collector = collector
 }
 
-func (s *Server) SetScheduler(sched *scheduler.Engine) {
+func (s *Server) SetScheduler(sched SchedulerRuntime) {
 	s.sched = sched
 }
 
@@ -376,7 +391,14 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if tok := extractBearerOrCookie(r); tok != "" && !strings.HasPrefix(tok, "sw_pat_") {
 		if c, err := s.auth.ParseToken(tok); err == nil && c != nil && c.UserID != "" {
 			if s.pg != nil {
-				_ = s.pg.RevokeUserTokens(r.Context(), c.UserID)
+				issued := time.Now()
+				if c.IssuedAtMs > 0 {
+					issued = time.UnixMilli(c.IssuedAtMs)
+				}
+				if err := s.pg.RevokeUserTokensAfter(r.Context(), c.UserID, issued); err != nil {
+					writeInternalError(w, "auth.logout", err)
+					return
+				}
 			}
 			s.auth.InvalidateUserSessionCache(c.UserID)
 		}

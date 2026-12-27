@@ -1,4 +1,5 @@
 import type {
+  RoomLayoutInput,
   AccessAuditResult,
   AlertRulesConfig,
   AuditLogItem,
@@ -434,6 +435,8 @@ export const api = {
   createLocation: (body: { parent_id?: string; type: 'city' | 'building' | 'floor' | 'room'; code: string; name: string; floorplan_cfg?: JSONMap; attrs?: JSONMap }) =>
     request<Location>('/api/v1/locations', { method: 'POST', body: JSON.stringify(body) }),
 
+  saveRoomLayout: (id: string, body: RoomLayoutInput) =>
+    request<{ status: string }>(`/api/v1/locations/${id}/layout`, { method: 'PUT', body: JSON.stringify(body) }),
   updateLocation: (id: string, body: { code?: string; name?: string; floorplan_cfg?: JSONMap; attrs?: JSONMap }) =>
     request<{ status: string }>(`/api/v1/locations/${encodeURIComponent(id)}`, {
       method: 'PATCH',
@@ -785,7 +788,7 @@ export const api = {
       body: JSON.stringify({ csv_text }),
     }),
   powerRedundancy: () => request<{ items: PowerRedundancyFinding[] }>('/api/v1/power-redundancy'),
-  upsertPowerFeed: (body: { device_id: string; feed_slot: 'A' | 'B'; upstream_ups_id?: string; upstream_pdu_id?: string; circuit_breaker: string }) =>
+  upsertPowerFeed: (body: { device_id: string; feed_slot: 'A' | 'B'; upstream_ups_id?: string | null; upstream_pdu_id?: string | null; circuit_breaker?: string }) =>
     request<{ id: string }>('/api/v1/power-feeds', { method: 'POST', body: JSON.stringify(body) }),
   printers: () => request<{ items: PeripheralPrinter[] }>('/api/v1/governance/printers'),
   createPrinter: (body: Partial<PeripheralPrinter>) =>

@@ -27,15 +27,19 @@ func (s *PGStore) SeedDemoData(ctx context.Context) error {
 	// 1. Default RBAC users
 	users := []struct{ user, pass, name, role string }{
 		{"admin", "admin123", "系统管理员", "admin"},
-		{"operator", "operator123", "网络运维工程师", "operator"},
 		{"viewer", "viewer123", "值班巡检员", "viewer"},
 	}
 	for _, u := range users {
-		hash, _ := bcrypt.GenerateFromPassword([]byte(u.pass), bcrypt.DefaultCost)
-		_, _ = s.Pool.Exec(ctx, `
+		hash, err := bcrypt.GenerateFromPassword([]byte(u.pass), bcrypt.DefaultCost)
+		if err != nil {
+			return fmt.Errorf("hash demo user password: %w", err)
+		}
+		if _, err = s.Pool.Exec(ctx, `
 			INSERT INTO users (username, password_hash, display_name, role)
 			VALUES ($1,$2,$3,$4) ON CONFLICT (username) DO NOTHING`,
-			u.user, string(hash), u.name, u.role)
+			u.user, string(hash), u.name, u.role); err != nil {
+			return fmt.Errorf("insert demo user: %w", err)
+		}
 	}
 
 	// Map profile slugs -> IDs

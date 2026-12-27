@@ -51,10 +51,17 @@ jobs:
         env:
           PG_DSN: postgres://dcim:dcim_ci_password@127.0.0.1:5432/dcim?sslmode=disable
           REQUIRE_LIVE_PG: "true"
+          TEST_PG_DISPOSABLE: "true"
         run: |
           test -z "$(gofmt -l cmd internal)"
           go vet ./...
-          go test -race -count=1 ./...
+          psql "$PG_DSN" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE dcim_test'
+          export TEST_PG_DSN="${PG_DSN%/*}/dcim_test?sslmode=disable"
+          export TEST_PG_MARKER="ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-$(cat /proc/sys/kernel/random/uuid)"
+          psql "$TEST_PG_DSN" -v ON_ERROR_STOP=1 --set=marker="siteward:test:$TEST_PG_MARKER" <<'SQL'
+          COMMENT ON DATABASE dcim_test IS :'marker';
+          SQL
+          go test -race -count=1 -p 1 ./...
           CGO_ENABLED=0 go build -o /tmp/siteward-api ./cmd/server
           CGO_ENABLED=0 go build -tags nodemo -o /tmp/siteward-api-nodemo ./cmd/server
           CGO_ENABLED=0 go build -tags "nodemo notelemetry" -o /tmp/siteward-api-lite ./cmd/server
@@ -81,7 +88,7 @@ jobs:
           ENV: production
           JWT_SECRET: ci_production_jwt_secret_key_32bytes_min
           CLUSTER_PEER_SECRET: ci_cluster_peer_secret_24bytes
-          ALLOWED_ORIGINS: http://127.0.0.1:18081
+          ALLOWED_ORIGINS: http://127.0.0.1:18081,http://127.0.0.1:18080
           ENABLE_TELEMETRY: "false"
           SEED_DEMO: "false"
           DEMO_NO_AUTH: "false"
@@ -94,17 +101,24 @@ jobs:
           API_BASE: http://127.0.0.1:18081
           ADMIN_USER: admin
           ADMIN_PASS: CiProdAdmin#Password2026
-          MODE: api
+          MODE: browser
+          FRESH: "true"
+          WEB_BASE: http://127.0.0.1:18080
         run: |
           PGPASSWORD=dcim_ci_password psql -h 127.0.0.1 -U dcim -d dcim -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS dcim_e2e;"
           PGPASSWORD=dcim_ci_password psql -h 127.0.0.1 -U dcim -d dcim -v ON_ERROR_STOP=1 -c "CREATE DATABASE dcim_e2e;"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "COMMENT ON DATABASE dcim_e2e IS 'siteward:production'"
           /tmp/siteward-api-nodemo > /tmp/siteward-ci-e2e.log 2>&1 &
           API_PID=$!
-          trap 'kill $API_PID 2>/dev/null || true' EXIT
+          (cd frontend && VITE_API_TARGET=http://127.0.0.1:18081 ./node_modules/.bin/vite preview --host 127.0.0.1 --port 18080 --strictPort) > /tmp/siteward-ci-web.log 2>&1 &
+          WEB_PID=$!
+          trap 'kill $API_PID $WEB_PID 2>/dev/null || true' EXIT
           for i in $(seq 1 30); do
             if curl -sf http://127.0.0.1:18081/healthz > /dev/null; then break; fi
             sleep 0.5
           done
+          curl -fsS http://127.0.0.1:18081/readyz >/dev/null
+          for i in $(seq 1 30); do if curl -fsS http://127.0.0.1:18080/ >/dev/null; then break; fi; sleep 0.5; done
           node scripts/e2e_smoke.mjs || (echo "=== API LOG ===" && cat /tmp/siteward-ci-e2e.log && exit 1)
 
   images:

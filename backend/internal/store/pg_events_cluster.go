@@ -84,6 +84,12 @@ func (s *PGStore) ResolveEvent(ctx context.Context, eventID int64, user string) 
 	return err
 }
 
+func (s *PGStore) CountRoomAlarms(ctx context.Context, rooms []string) (active, critical int, err error) {
+	err = s.Pool.QueryRow(ctx, `SELECT count(*),count(*) FILTER(WHERE e.severity='critical') FROM events e LEFT JOIN devices d ON d.id=e.device_id
+ WHERE e.resolved_at IS NULL AND e.severity IN ('warning','critical') AND COALESCE(e.location_id,d.room_id)=ANY($1::uuid[])`, rooms).Scan(&active, &critical)
+	return
+}
+
 func (s *PGStore) GetDashboardCounts(ctx context.Context) (domain.DashboardCounts, error) {
 	var c domain.DashboardCounts
 	err := s.Pool.QueryRow(ctx, `
@@ -98,7 +104,7 @@ func (s *PGStore) GetDashboardCounts(ctx context.Context) (domain.DashboardCount
 			(SELECT count(*) FROM events WHERE resolved_at IS NULL AND severity = 'critical'),
 			(SELECT count(*) FROM collectors WHERE status = 'online'),
 			(SELECT count(*) FROM collectors),
-			(SELECT COALESCE(sum(p.u_size), 0)::int FROM devices d JOIN device_profiles p ON p.id = d.profile_id WHERE d.rack_id IS NOT NULL AND d.mount_face <> 'side'),
+			(SELECT count(DISTINCT (d.rack_id,occupied.u))::int FROM devices d JOIN device_profiles p ON p.id=d.profile_id CROSS JOIN LATERAL generate_series(d.u_position,d.u_position+ceil(p.u_size)::int-1) AS occupied(u) WHERE d.rack_id IS NOT NULL AND d.mount_face IN ('front','rear')),
 			(SELECT COALESCE(sum(u_height), 0)::int FROM racks),
 			(SELECT COALESCE(sum(rated_power_w), 0)::int FROM racks)
 	`).Scan(
@@ -143,15 +149,15 @@ func (s *PGStore) ClaimUnnotifiedEvents(ctx context.Context, limit int) ([]domai
 		limit = 20
 	}
 	rows, err := s.Pool.Query(ctx, `
-		WITH claimed AS (
-			SELECT id FROM events
-			WHERE notified_at IS NULL AND severity IN ('warning','critical') AND occurred_at > now() - interval '15 minutes'
-			ORDER BY occurred_at ASC LIMIT $1
-			FOR UPDATE SKIP LOCKED
-		)
-		UPDATE events e SET notified_at = now()
-		FROM claimed c WHERE e.id = c.id
-		RETURNING e.id, e.occurred_at, e.event_type, e.severity, e.source, e.summary, e.device_name, e.if_name`, limit)
+		WITH candidates AS (
+ SELECT id FROM events pending WHERE notified_at IS NULL AND resolved_at IS NULL AND NOT suppressed AND severity IN ('warning','critical')
+ AND NOT EXISTS (SELECT 1 FROM event_delivery_leases WHERE event_id=pending.id AND retry_at>now())
+ ORDER BY occurred_at ASC LIMIT $1 FOR UPDATE SKIP LOCKED
+ ), leases AS (
+ INSERT INTO event_delivery_leases(event_id,retry_at) SELECT id, now()+interval '30 seconds' FROM candidates
+ ON CONFLICT (event_id) DO UPDATE SET retry_at=excluded.retry_at,attempt=gen_random_uuid() WHERE event_delivery_leases.retry_at<=now()
+ RETURNING event_id,attempt)
+ SELECT e.id,e.occurred_at,e.event_type,e.severity,e.source,e.summary,e.device_name,e.if_name,leases.attempt::text FROM leases JOIN events e ON e.id=leases.event_id`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -159,11 +165,19 @@ func (s *PGStore) ClaimUnnotifiedEvents(ctx context.Context, limit int) ([]domai
 	var out []domain.Event
 	for rows.Next() {
 		var ev domain.Event
-		if err := rows.Scan(&ev.ID, &ev.OccurredAt, &ev.EventType, &ev.Severity, &ev.Source, &ev.Summary, &ev.DeviceName, &ev.IfName); err == nil {
+		if err := rows.Scan(&ev.ID, &ev.OccurredAt, &ev.EventType, &ev.Severity, &ev.Source, &ev.Summary, &ev.DeviceName, &ev.IfName, &ev.DeliveryAttempt); err != nil {
+			return nil, err
+		} else {
 			out = append(out, ev)
 		}
 	}
 	return out, rows.Err()
+}
+
+func (s *PGStore) ConfirmDelivery(ctx context.Context, event *domain.Event) error {
+	_, err := s.Pool.Exec(ctx, `WITH confirmed AS (DELETE FROM event_delivery_leases WHERE event_id=$1 AND attempt=$2 RETURNING event_id)
+ UPDATE events SET notified_at=now() FROM confirmed WHERE id=confirmed.event_id AND severity=$3`, event.ID, event.DeliveryAttempt, event.Severity)
+	return err
 }
 
 func (s *PGStore) ResolveDrillEvents(ctx context.Context) error {
@@ -385,3 +399,10 @@ func (s *PGStore) GetClusterStatus(ctx context.Context, selfNodeID string) (*dom
 }
 
 // MaskSecrets recursively redacts sensitive credentials at any nesting depth before sending to API consumers.
+
+func (s *PGStore) DeliveryStillValid(ctx context.Context, event *domain.Event) (bool, error) {
+	var valid bool
+	err := s.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM events e JOIN event_delivery_leases l ON e.id=l.event_id
+ WHERE e.id=$1 AND l.attempt=$2 AND e.severity=$3 AND e.resolved_at IS NULL AND NOT e.suppressed AND e.notified_at IS NULL)`, event.ID, event.DeliveryAttempt, event.Severity).Scan(&valid)
+	return valid, err
+}

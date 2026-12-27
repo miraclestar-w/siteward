@@ -1,15 +1,28 @@
 // SiteWard Offline App Shell Service Worker
 // Enables field inspectors in offline weak-current rooms to reload or reopen the PWA
 // and continue saving inspection drafts/photos into IndexedDB until connectivity returns.
-const CACHE_NAME = 'siteward-shell-v2';
+const CACHE_NAME = 'siteward-shell-v3';
+
+async function precacheBuild(cache) {
+  const response = await fetch('/precache-manifest.json', { cache: 'no-store' });
+  if (!response.ok) throw new Error('Build manifest unavailable');
+  const manifest = await response.json();
+  const urls = new Set(APP_SHELL_URLS);
+  for (const entry of Object.values(manifest)) {
+    for (const file of [entry.file, ...(entry.css || []), ...(entry.assets || [])]) {
+      if (typeof file === 'string' && file.startsWith('assets/') && !file.includes('..')) urls.add('/' + file);
+    }
+  }
+  await cache.addAll([...urls]);
+}
+
 const APP_SHELL_URLS = ['/', '/index.html', '/manifest.webmanifest', '/siteward-icon.svg'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL_URLS))
-      .catch(() => undefined)
+      .then((cache) => precacheBuild(cache))
       .then(() => self.skipWaiting()),
   );
 });
@@ -55,7 +68,9 @@ self.addEventListener('fetch', (event) => {
   if (
     url.pathname.startsWith('/api/') ||
     url.pathname === '/metrics' ||
-    url.pathname === '/healthz'
+    url.pathname === '/healthz' ||
+    url.pathname === '/readyz' ||
+    url.pathname === '/precache-manifest.json'
   ) {
     return;
   }
@@ -67,7 +82,10 @@ self.addEventListener('fetch', (event) => {
         .then((res) => {
           if (res.ok) {
             const copy = res.clone();
-            void caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy));
+            event.waitUntil(caches.open(CACHE_NAME).then(async (cache) => {
+              await precacheBuild(cache);
+              await cache.put('/index.html', copy);
+            }).catch(() => undefined));
           }
           return res;
         })

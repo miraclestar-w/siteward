@@ -107,7 +107,7 @@ for tgt in "${TARGET_ARR[@]}"; do
   res="$(probe_icmp "$tgt" "$PING_COUNT")"
   IFS='|' read -r t_avg t_max t_jit t_loss <<< "$res"
   status_tag="正常"
-  is_bad="$(awk -v l="$t_loss" -v a="$t_avg" -v j="$t_jit" 'BEGIN{print (l>2 || a>100 || j>20) ? 1 : 0}')"
+  is_bad="$(awk -v l="$t_loss" -v a="$t_avg" -v j="$t_jit" 'BEGIN{print (l>0 || a>=100 || j>=20) ? 1 : 0}')"
   if [ "$is_bad" = "1" ]; then
     status_tag="异常/波动"
     OVERALL_STATUS="WARN"
@@ -195,7 +195,13 @@ if [ -n "$SITEWARD_URL" ] && [ -n "$LOCATION_ID" ] && [ -n "$ISP_JSON_ITEMS" ]; 
     RESP=$(curl -sf -b "$CK_FILE" -X POST -H "Content-Type: application/json" \
       -d "{\"isp_summaries\":[${ISP_JSON_ITEMS}]}" \
       "${SITEWARD_URL%/}/api/v1/governance/adapters/telemetry-batch")
-    echo " [已自动回传至 SiteWard] ${RESP}"
+    EXPECTED=$(printf '%s' "$ISP_JSON_ITEMS" | awk -F '"location_id"' '{print NF-1}')
+    QUEUED=$(printf '%s' "$RESP" | sed -nE 's/.*"queued_isp"[[:space:]]*:[[:space:]]*([0-9]+).*/\1/p')
+    if [ "$QUEUED" != "$EXPECTED" ]; then
+      echo " [回传未完成] 发送=$EXPECTED，已入队=${QUEUED:-未知}；请保留现场记录后重试"
+      exit 1
+    fi
+    echo " [SiteWard 已入队，尚未确认落库] queued_isp=$QUEUED"
   else
     echo " [跳过回传] 已指定 --siteward-url 但未传入 --user/--pass"
   fi

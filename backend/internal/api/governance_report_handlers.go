@@ -242,6 +242,11 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	defer file.Close()
+	const maxFileBytes = 10 << 20
+	if hdr.Size > maxFileBytes {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "attachment exceeds 10 MiB"})
+		return
+	}
 
 	// Sniff actual file magic bytes & strictly whitelist safe image/PDF formats (blocks HTML/SVG XSS!)
 	head := make([]byte, 512)
@@ -262,11 +267,18 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 		vendorIDPtr = &v
 	}
 	if entityType == "rectification" && entityIDStr != "" {
-		if rLoc, rVend, rErr := s.pg.GetRectificationScope(ctx, entityIDStr); rErr == nil {
-			locIDStr = rLoc
-			if rVend != "" {
-				vendorIDPtr = &rVend
-			}
+		rLoc, rVend, rErr := s.pg.GetRectificationScope(ctx, entityIDStr)
+		if rErr != nil {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "rectification not found"})
+			return
+		}
+		if c.Role == "vendor" && (c.VendorID == "" || c.VendorID != rVend) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权向非本司整改单上传证据文件"})
+			return
+		}
+		locIDStr = rLoc
+		if rVend != "" {
+			vendorIDPtr = &rVend
 		}
 	}
 	if locIDStr != "" && c.Role != "vendor" && !s.canAccessRoom(ctx, c, locIDStr) {
@@ -288,19 +300,22 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "save file failed"})
 		return
 	}
-	writtenHead, err := out.Write(head)
-	if err != nil {
-		_ = out.Close()
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "write file failed"})
+	saved := false
+	defer func() {
+		if !saved {
+			_ = os.Remove(destPath)
+		}
+	}()
+	size, writeErr := io.Copy(out, io.LimitReader(io.MultiReader(bytes.NewReader(head), file), maxFileBytes+1))
+	closeErr := out.Close()
+	if size > maxFileBytes {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "attachment exceeds 10 MiB"})
 		return
 	}
-	n, err := io.Copy(out, io.LimitReader(file, (10<<20)-int64(writtenHead)))
-	_ = out.Close()
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "write file failed"})
+	if writeErr != nil || closeErr != nil || size != hdr.Size {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "save attachment failed"})
 		return
 	}
-
 	var locPtr, entityPtr *string
 	if locIDStr != "" {
 		locPtr = &locIDStr
@@ -311,7 +326,7 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 	att := &domain.Attachment{
 		FileName:    filepath.Base(hdr.Filename),
 		ContentType: safeMIME,
-		SizeBytes:   int64(writtenHead) + n,
+		SizeBytes:   size,
 		StoragePath: safeName,
 		UploadedBy:  c.Username,
 		LocationID:  locPtr,
@@ -323,6 +338,7 @@ func (s *Server) handleUploadAttachment(w http.ResponseWriter, r *http.Request) 
 		writeInternalError(w, "attachments.insert", err)
 		return
 	}
+	saved = true
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"id":        att.ID,
 		"file_name": att.FileName,

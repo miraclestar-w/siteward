@@ -10,25 +10,18 @@ import (
 	"sync/atomic"
 	"time"
 
-	"dcim/internal/cluster"
 	"dcim/internal/domain"
 	"dcim/internal/profile"
 	"dcim/internal/store"
 	"github.com/gosnmp/gosnmp"
 )
 
-type CollectorStats struct {
-	Enabled         bool   `json:"enabled"`
-	IntervalSec     int    `json:"interval_sec"`
-	WorkerCount     int    `json:"worker_count"`
-	TrapAddr        string `json:"trap_addr"`
-	CyclesTotal     int64  `json:"cycles_total"`
-	SamplesWritten  int64  `json:"samples_written"`
-	TrapsReceived   int64  `json:"traps_received"`
-	LastCycleMs     int64  `json:"last_cycle_ms"`
-	CooldownDevices int    `json:"cooldown_devices"`
-	LastCycleAt     string `json:"last_cycle_at,omitempty"`
+// LeaderChecker is supplied by the composition root; lease semantics stay with HA.
+type LeaderChecker interface {
+	IsLeader() bool
 }
+
+type CollectorStats = domain.CollectorStats
 
 type hostBackoff struct {
 	streak int
@@ -42,7 +35,7 @@ type Collector struct {
 	vm          *store.VMClient
 	bus         *store.Bus
 	batch       *store.BatchIngestor
-	cluster     *cluster.Manager
+	cluster     LeaderChecker
 	intervalSec int
 	workers     int
 	trapAddr    string
@@ -59,7 +52,7 @@ type Collector struct {
 	nextPoll map[string]time.Time
 }
 
-func NewCollector(pg *store.PGStore, vm *store.VMClient, bus *store.Bus, batch *store.BatchIngestor, cm *cluster.Manager, intervalSec int, trapAddr string) *Collector {
+func NewCollector(pg *store.PGStore, vm *store.VMClient, bus *store.Bus, batch *store.BatchIngestor, cm LeaderChecker, intervalSec int, trapAddr string) *Collector {
 	if intervalSec <= 0 {
 		intervalSec = 15
 	}
@@ -254,6 +247,7 @@ func (c *Collector) runScheduledCycle(ctx context.Context, forceAll bool) {
 	var wg sync.WaitGroup
 	var sb strings.Builder
 	var sbMu sync.Mutex
+	var sampleTotal atomic.Int64
 
 	wCnt := c.workers
 	if len(jobs) < wCnt {
@@ -264,13 +258,17 @@ func (c *Collector) runScheduledCycle(ctx context.Context, forceAll bool) {
 		go func() {
 			defer wg.Done()
 			for d := range jobs {
-				prof := profMap[d.ProfileSlug]
+				prof, err := profile.ResolveCollection(d.ProfileSlug, profMap)
+				if err != nil {
+					c.recordPollOutcome(d.ID, false)
+					continue
+				}
 				effInterval := ResolvePollIntervalSec(d, prof, c.intervalSec)
 				lines, nSamples, ok := c.pollDevice(ctx, d, prof)
 				c.recordPollOutcome(d.ID, ok)
 				c.scheduleNextPoll(d.ID, cycleStart, effInterval)
 				if nSamples > 0 {
-					c.samplesWritten.Add(int64(nSamples))
+					sampleTotal.Add(int64(nSamples))
 					sbMu.Lock()
 					sb.WriteString(lines)
 					sbMu.Unlock()
@@ -281,7 +279,11 @@ func (c *Collector) runScheduledCycle(ctx context.Context, forceAll bool) {
 	wg.Wait()
 
 	if sb.Len() > 0 {
-		_ = c.vm.ImportPrometheus(ctx, sb.String())
+		if err := c.vm.ImportPrometheus(ctx, sb.String()); err == nil {
+			c.samplesWritten.Add(sampleTotal.Load())
+		} else {
+			slog.Warn("collected samples were not persisted", "component", "poller")
+		}
 	}
 	c.cyclesTotal.Add(1)
 	c.lastCycleMs.Store(time.Since(cycleStart).Milliseconds())
@@ -428,6 +430,10 @@ func BuildSNMPClient(d domain.Device) *gosnmp.GoSNMP {
 
 // PollDeviceOnce performs a real SNMPv2c/v3 / TCP probe for a single device using its profile's collect_template.
 func (c *Collector) pollDevice(ctx context.Context, d domain.Device, prof domain.DeviceProfile) (string, int, bool) {
+	protocol, _ := prof.CollectTemplate["primary_protocol"].(string)
+	if protocol != "" && protocol != "snmp" {
+		return "", 0, false
+	}
 	g := BuildSNMPClient(d)
 	if err := g.Connect(); err != nil {
 		ok := c.tcpProbeFallback(d)
@@ -452,8 +458,8 @@ func (c *Collector) pollDevice(ctx context.Context, d domain.Device, prof domain
 		if ifName == "" {
 			ifName = "if-" + idx
 		}
-		val := pduFloat(pdu)
-		fmt.Fprintf(&sb, "%s{%s=%q,%s=%q} %.0f %d\n",
+		val := gosnmp.ToBigInt(pdu.Value).String()
+		fmt.Fprintf(&sb, "%s{%s=%q,%s=%q} %s %d\n",
 			profile.MetricIfInOctetsTotal, profile.LabelDeviceID, d.ID, profile.LabelIfName, ifName, val, nowTs)
 		samples++
 		return nil
@@ -464,8 +470,8 @@ func (c *Collector) pollDevice(ctx context.Context, d domain.Device, prof domain
 		if ifName == "" {
 			ifName = "if-" + idx
 		}
-		val := pduFloat(pdu)
-		fmt.Fprintf(&sb, "%s{%s=%q,%s=%q} %.0f %d\n",
+		val := gosnmp.ToBigInt(pdu.Value).String()
+		fmt.Fprintf(&sb, "%s{%s=%q,%s=%q} %s %d\n",
 			profile.MetricIfOutOctetsTotal, profile.LabelDeviceID, d.ID, profile.LabelIfName, ifName, val, nowTs)
 		samples++
 		return nil
@@ -480,7 +486,8 @@ func (c *Collector) pollDevice(ctx context.Context, d domain.Device, prof domain
 			for metric, rawOID := range devMetrics {
 				if oid, ok := rawOID.(string); ok && oid != "" && metric != "" {
 					qOID := oid
-					if !strings.HasSuffix(qOID, ".0") {
+					instances, _ := snmpCfg["oid_instances"].(bool)
+					if !instances && !strings.HasSuffix(qOID, ".0") {
 						qOID += ".0"
 					}
 					oidList = append(oidList, qOID)
@@ -526,6 +533,22 @@ func (c *Collector) pollDevice(ctx context.Context, d domain.Device, prof domain
 					sc = 1
 				}
 				val := pduFloat(v) * sc
+				if snmpCfg, ok := prof.CollectTemplate["snmp"].(map[string]any); ok {
+					if maps, ok := snmpCfg["metric_value_maps"].(map[string]any); ok {
+						if values, ok := maps[metric].(map[string]any); ok {
+							if mapped, ok := values[fmt.Sprintf("%.0f", val)]; ok {
+								switch n := mapped.(type) {
+								case int:
+									val = float64(n)
+								case float64:
+									val = n
+								}
+							} else {
+								continue
+							}
+						}
+					}
+				}
 				fmt.Fprintf(&sb, "%s{%s=%q} %.4f %d\n", metric, profile.LabelDeviceID, d.ID, val, nowTs)
 				samples++
 			}
@@ -594,5 +617,6 @@ func lastOIDIndex(oid string) string {
 }
 
 func pduFloat(pdu gosnmp.SnmpPDU) float64 {
-	return float64(gosnmp.ToBigInt(pdu.Value).Int64())
+	value, _ := gosnmp.ToBigInt(pdu.Value).Float64()
+	return value
 }

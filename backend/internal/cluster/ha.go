@@ -24,15 +24,7 @@ const (
 	StaleNodeAfter    = 8 * time.Second
 )
 
-type PeerHealthPayload struct {
-	NodeID       string `json:"node_id"`
-	Role         string `json:"role"`
-	Term         int64  `json:"term"`
-	ServerTimeMs int64  `json:"server_time_ms"`
-	PgOK         bool   `json:"pg_ok"`
-	VmOK         bool   `json:"vm_ok"`
-	NatsOK       bool   `json:"nats_ok"`
-}
+type PeerHealthPayload = domain.PeerHealthPayload
 
 type Manager struct {
 	nodeID       string
@@ -121,20 +113,28 @@ func (m *Manager) SelfHealth(ctx context.Context) PeerHealthPayload {
 
 // Start runs 2s heartbeat, split-brain-safe leader lease renewal (6s TTL), and mutual peer health probing.
 func (m *Manager) Start(ctx context.Context) {
-	m.tick(ctx)
-	ticker := time.NewTicker(RenewInterval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			m.tick(ctx)
-		}
+	var workers sync.WaitGroup
+	for _, job := range []func(context.Context){m.renew, m.heartbeat, m.probeAll} {
+		workers.Add(1)
+		go func(run func(context.Context)) {
+			defer workers.Done()
+			ticker := time.NewTicker(RenewInterval)
+			defer ticker.Stop()
+			for ctx.Err() == nil {
+				run(ctx)
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		}(job)
 	}
+	workers.Wait()
 }
-
-func (m *Manager) tick(ctx context.Context) {
+func (m *Manager) renew(parent context.Context) {
+	ctx, cancel := context.WithTimeout(parent, 1500*time.Millisecond)
+	defer cancel()
 	// 1. Leader election / lease renewal with strict step-down on error or expired monotonic deadline
 	wasLeader := m.IsLeader()
 	attemptStart := time.Now()
@@ -164,19 +164,27 @@ func (m *Manager) tick(ctx context.Context) {
 			if prevTerm > 0 || term > 1 {
 				ev := &domain.Event{
 					EventType: "leader_failover",
+					DedupKey:  fmt.Sprintf("leader_failover:%d", term),
 					Severity:  "warning",
 					Source:    "cluster_ha",
 					Summary:   fmt.Sprintf("控制面主节点切换：节点 %s 接管 Leader（任期 Term %d）", m.nodeID, term),
 					Detail:    domain.JSONMap{"node_id": m.nodeID, "term": term},
 				}
-				_ = m.pg.InsertEvent(ctx, ev)
-				_ = m.bus.Publish("dcim.events.cluster", store.BusMessage{Type: "event", Payload: ev, NodeID: m.nodeID})
+				if err := m.pg.InsertEvent(ctx, ev); err == nil {
+					_ = m.bus.Publish("dcim.events.cluster", store.BusMessage{Type: "event", Payload: ev, NodeID: m.nodeID})
+				}
 			}
 		}
 	}
 
+}
+func (m *Manager) heartbeat(parent context.Context) {
+	ctx, cancel := context.WithTimeout(parent, RenewInterval)
+	defer cancel()
 	// 2. Self health & heartbeat registration
-	self := m.SelfHealth(ctx)
+	probe, stop := context.WithTimeout(ctx, 750*time.Millisecond)
+	self := m.SelfHealth(probe)
+	stop()
 	status := "healthy"
 	if !self.PgOK || !self.VmOK || !self.NatsOK {
 		status = "degraded"
@@ -207,22 +215,39 @@ func (m *Manager) tick(ctx context.Context) {
 				}
 				ev := &domain.Event{
 					EventType: "node_offline",
+					DedupKey:  "node_offline:" + deadID,
 					Severity:  "critical",
 					Source:    "cluster_ha",
 					Summary:   fmt.Sprintf("集群互检告警：控制面节点 %s 心跳超时已失联", deadID),
 					Detail:    domain.JSONMap{"failed_node": deadID, "detected_by": m.nodeID, "term": m.Term()},
 				}
-				_ = m.pg.InsertEvent(ctx, ev)
-				_ = m.bus.Publish("dcim.events.cluster", store.BusMessage{Type: "event", Payload: ev, NodeID: m.nodeID})
+				if err := m.pg.InsertEvent(ctx, ev); err == nil {
+					_ = m.bus.Publish("dcim.events.cluster", store.BusMessage{Type: "event", Payload: ev, NodeID: m.nodeID})
+				}
 			}
 		}
 	}
 
-	// 4. Mutual peer probing
+}
+func (m *Manager) probeAll(ctx context.Context) {
 	targets := m.discoverPeerTargets(ctx)
-	for toNode, url := range targets {
-		m.probePeer(ctx, toNode, url)
+	slots := make(chan struct{}, 8)
+	var workers sync.WaitGroup
+	for target, addr := range targets {
+		if ctx.Err() != nil {
+			break
+		}
+		slots <- struct{}{}
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			defer func() { <-slots }()
+			probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			m.probePeer(probe, target, addr)
+		}()
 	}
+	workers.Wait()
 }
 
 func (m *Manager) discoverPeerTargets(ctx context.Context) map[string]string {
@@ -279,13 +304,15 @@ func (m *Manager) probePeer(ctx context.Context, targetID, baseURL string) {
 		if chk.FailStreak == 3 {
 			ev := &domain.Event{
 				EventType: "peer_probe_failed",
+				DedupKey:  "peer_probe_failed:" + m.nodeID + ":" + targetID,
 				Severity:  "critical",
 				Source:    "peer_health_check",
 				Summary:   fmt.Sprintf("节点互检失败：%s 连续 3 次探测 %s 不可达", m.nodeID, targetID),
 				Detail:    domain.JSONMap{"from": m.nodeID, "to": targetID, "error": err.Error()},
 			}
-			_ = m.pg.InsertEvent(ctx, ev)
-			_ = m.bus.Publish("dcim.events.cluster", store.BusMessage{Type: "event", Payload: ev, NodeID: m.nodeID})
+			if err := m.pg.InsertEvent(ctx, ev); err == nil {
+				_ = m.bus.Publish("dcim.events.cluster", store.BusMessage{Type: "event", Payload: ev, NodeID: m.nodeID})
+			}
 		}
 		return
 	}

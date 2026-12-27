@@ -1,3 +1,4 @@
+import { shanghaiMonth } from '../lib/shanghaiMonth'
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -113,7 +114,8 @@ export function GovernanceOverviewPage({
   const [pulseModal, setPulseModal] = useState<PulseModalPayload | null>(null)
   const refetchMs = refreshSec > 0 ? refreshSec * 1000 : false
 
-  const { data: ov, isLoading, dataUpdatedAt, refetch: refetchOv } = useQuery({
+  const { data: ov,
+    isError, isLoading, dataUpdatedAt, refetch: refetchOv } = useQuery({
     queryKey: ['gov-overview'],
     queryFn: api.govOverview,
     refetchInterval: refetchMs,
@@ -225,7 +227,7 @@ export function GovernanceOverviewPage({
   const genPlanMut = useMutation({
     mutationFn: () =>
       api.generateInspectionPlan({
-        month: new Date().toISOString().slice(0, 7),
+        month: shanghaiMonth(),
         target_coverage_pct: 50,
       }),
     onSuccess: () => {
@@ -254,6 +256,8 @@ export function GovernanceOverviewPage({
       void qc.invalidateQueries({ queryKey: ['gov-snapshots'] })
     },
   })
+
+  if (isError && !ov) return <div role="alert" className="dcim-card p-5">加载失败，请重试。<button className="sw-btn" onClick={() => void refetchOv()}>重试</button></div>
 
   if (isLoading || !ov) {
     return (
@@ -289,7 +293,7 @@ export function GovernanceOverviewPage({
   const openRectSum = filteredWorkplaces.reduce((acc, w) => acc + w.open_rectifications, 0)
   const overdueSum = filteredWorkplaces.reduce((acc, w) => acc + w.overdue_count, 0)
   const currentPulse = pulseItems[tickerIdx % Math.max(1, pulseItems.length)]
-  const latestPlan = plansData?.items?.[0]
+  const latestPlan = plansData?.items?.find((plan) => plan.month === shanghaiMonth())
 
   const durItems = (durData?.items ?? []).slice(0, 5).map((d, idx) => ({
     id: String(idx),
@@ -501,7 +505,7 @@ export function GovernanceOverviewPage({
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {canWrite && (
+          {(canApprove || (canWrite && latestPlan)) && (
             <button
               type="button"
               disabled={genPlanMut.isPending}
@@ -867,7 +871,7 @@ export function GovernanceOverviewPage({
           onCreate={() => createSnapMut.mutate()}
           onCopyUrl={copyShareUrl}
           onPreview={onOpenSnapshot}
-          onDelete={(id) => deleteSnapMut.mutate(id)}
+          onDelete={canApprove ? (id) => deleteSnapMut.mutate(id) : undefined}
           onClose={() => setShowSnapshotModal(false)}
         />
       )}
@@ -876,6 +880,7 @@ export function GovernanceOverviewPage({
         <GovernancePlanModal
           latestPlan={latestPlan}
           canWrite={canWrite}
+          canGenerate={canApprove}
           defaultTemplateId={defaultTemplateId}
           generating={genPlanMut.isPending}
           onGenerate={() => genPlanMut.mutate()}

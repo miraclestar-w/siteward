@@ -10,3 +10,10 @@ docs/showcase
 *.log
 *.pdf
 *.pptx
+.env
+.env.*
+**/.env
+**/.env.*
+**/node_modules
+**/uploads
+**/backups

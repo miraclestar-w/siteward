@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"math"
 	"regexp"
 	"sort"
@@ -306,59 +305,17 @@ func (s *PGStore) GetMonthlyDurationStats(ctx context.Context, month string, sco
 
 // --- Event Engine: Dedup, Auto-Resolve, Maintenance Windows & Archival ---
 
+const ingestEventSQL = `SELECT id,occurred_at,severity,dedup_key,hit_count,suppressed FROM ingest_site_event($1::jsonb,$2)`
+
+func scanIngested(row interface{ Scan(...any) error }, ev *domain.Event) error {
+	return row.Scan(&ev.ID, &ev.OccurredAt, &ev.Severity, &ev.DedupKey, &ev.HitCount, &ev.Suppressed)
+}
 func (s *PGStore) IngestEventWithEngine(ctx context.Context, ev *domain.Event) error {
-	if ev.DedupKey == "" {
-		ev.DedupKey = fmt.Sprintf("%s:%s:%s", ev.EventType, derefStr(ev.DeviceID), ev.IfName)
+	payload, err := json.Marshal(ev)
+	if err != nil {
+		return err
 	}
-	// Auto-resolve matching open alerts when recovery event arrives
-	recoveryMap := map[string]string{
-		"link_up":     "link_down",
-		"water_dry":   "water_leak",
-		"ups_online":  "ups_on_battery",
-		"temp_normal": "high_temp",
-	}
-	if targetFault, isRecovery := recoveryMap[ev.EventType]; isRecovery && ev.DeviceID != nil {
-		_, _ = s.Pool.Exec(ctx, `
-			UPDATE events SET resolved_at = now()
-			WHERE resolved_at IS NULL AND device_id = $1 AND event_type = $2`, *ev.DeviceID, targetFault)
-	}
-
-	// Check active maintenance window suppression
-	var inMaint bool
-	_ = s.Pool.QueryRow(ctx, `
-		SELECT EXISTS (
-			SELECT 1 FROM maintenance_windows
-			WHERE now() >= start_at AND now() <= end_at
-			  AND ((location_id IS NOT NULL AND location_id = $1) OR (device_id IS NOT NULL AND device_id = $2))
-		)`, ev.LocationID, ev.DeviceID).Scan(&inMaint)
-	ev.Suppressed = inMaint
-
-	// Deduplicate still-open event by dedup_key (increment hit_count instead of spamming rows)
-	if ev.Severity != "info" && ev.DedupKey != "" {
-		var existingID int64
-		var existingTime time.Time
-		err := s.Pool.QueryRow(ctx, `
-			UPDATE events
-			SET hit_count = hit_count + 1, summary = $2, occurred_at = now(), suppressed = $3
-			WHERE id = (
-				SELECT id FROM events WHERE dedup_key = $1 AND resolved_at IS NULL ORDER BY occurred_at DESC LIMIT 1
-			)
-			RETURNING id, occurred_at`, ev.DedupKey, ev.Summary, ev.Suppressed).Scan(&existingID, &existingTime)
-		if err == nil {
-			ev.ID = existingID
-			ev.OccurredAt = existingTime
-			return nil
-		}
-	}
-
-	detailJSON, _ := json.Marshal(ev.Detail)
-	return s.Pool.QueryRow(ctx, `
-		INSERT INTO events (occurred_at, location_id, device_id, device_name, interface_id, if_name, event_type, severity, source, summary, detail, dedup_key, suppressed)
-		VALUES (COALESCE(NULLIF($1, '0001-01-01T00:00:00Z'::timestamptz), now()), $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-		RETURNING id, occurred_at`,
-		ev.OccurredAt, ev.LocationID, ev.DeviceID, ev.DeviceName, ev.InterfaceID, ev.IfName,
-		ev.EventType, ev.Severity, ev.Source, ev.Summary, detailJSON, ev.DedupKey, ev.Suppressed,
-	).Scan(&ev.ID, &ev.OccurredAt)
+	return scanIngested(s.Pool.QueryRow(ctx, ingestEventSQL, payload, 1), ev)
 }
 
 func (s *PGStore) ArchiveOldResolvedEvents(ctx context.Context, olderThanDays int) (int64, error) {
@@ -375,7 +332,7 @@ func (s *PGStore) ArchiveOldResolvedEvents(ctx context.Context, olderThanDays in
 	tag, err := tx.Exec(ctx, `
 		WITH moved AS (
 			DELETE FROM events
-			WHERE resolved_at IS NOT NULL AND occurred_at < $1
+			WHERE resolved_at IS NOT NULL AND occurred_at < $1 AND NOT EXISTS (SELECT 1 FROM incidents WHERE related_event_id=events.id)
 			RETURNING *
 		)
 		INSERT INTO events_archive SELECT * FROM moved`, cutoff)
@@ -549,7 +506,10 @@ func DetectPseudoRedundantPower(feeds []domain.PowerFeed, locationByDev map[stri
 		case p.a == nil || p.b == nil:
 			f.Status = "single_feed"
 			f.Detail = "缺少 A 或 B 路电源接入记录"
-		case p.a.UpstreamUPSID != nil && p.b.UpstreamUPSID != nil && *p.a.UpstreamUPSID == *p.b.UpstreamUPSID:
+		case p.a.UpstreamUPSID == nil || p.b.UpstreamUPSID == nil:
+			f.Status = "unknown"
+			f.Detail = "A/B 上游 UPS 关系不完整，无法确认冗余"
+		case *p.a.UpstreamUPSID == *p.b.UpstreamUPSID:
 			f.Status = "pseudo_redundant"
 			f.Detail = "伪双电源：A/B 两路接入同一台 UPS (" + f.FeedAUPS + ")"
 		default:

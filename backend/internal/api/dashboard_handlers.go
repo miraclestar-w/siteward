@@ -114,6 +114,16 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		counts.RackCount = rackCount
 		counts.TotalDevices = len(devs)
 		counts.OnlineDevices = onlineDevs
+		roomIDs := make([]string, 0, len(allowedRooms))
+		for room := range allowedRooms {
+			roomIDs = append(roomIDs, room)
+		}
+		var countErr error
+		activeAlerts, criticalAlerts, countErr = s.pg.CountRoomAlarms(ctx, roomIDs)
+		if countErr != nil {
+			writeInternalError(w, "dashboard.alarms", countErr)
+			return
+		}
 		counts.ActiveAlerts = activeAlerts
 		counts.CriticalAlerts = criticalAlerts
 		counts.UsedU = usedU

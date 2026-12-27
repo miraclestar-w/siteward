@@ -105,6 +105,13 @@ func (r *Registry) All() []domain.DeviceProfile {
 
 func (r *Registry) Get(slug string) (domain.DeviceProfile, bool) {
 	p, ok := r.bySlug[slug]
+	if ok {
+		resolved, err := ResolveCollection(slug, r.bySlug)
+		if err != nil {
+			return p, false
+		}
+		return resolved, true
+	}
 	return p, ok
 }
 
@@ -113,53 +120,66 @@ func (r *Registry) Get(slug string) (domain.DeviceProfile, bool) {
 func (r *Registry) Match(slug, sysObjectID, category string) (domain.DeviceProfile, string, bool) {
 	if slug != "" {
 		if p, ok := r.bySlug[slug]; ok {
-			return p, "tier1_exact_model", true
+			resolved, err := ResolveCollection(p.Slug, r.bySlug)
+			return resolved, "tier1_exact_model", err == nil
 		}
 	}
 	if sysObjectID != "" {
 		var best *domain.DeviceProfile
 		bestLen := 0
+		ambiguous := false
 		for i := range r.list {
 			p := r.list[i]
 			if prefix, ok := p.Specs["sys_object_id_prefix"].(string); ok && prefix != "" {
-				if strings.HasPrefix(sysObjectID, prefix) && len(prefix) > bestLen {
+				if (category == "" || p.Category == category) && (sysObjectID == prefix || strings.HasPrefix(sysObjectID, strings.TrimSuffix(prefix, ".")+".")) && len(prefix) >= bestLen {
+					if len(prefix) == bestLen && best != nil {
+						ambiguous = true
+						continue
+					}
+					ambiguous = false
 					cp := p
 					best = &cp
 					bestLen = len(prefix)
 				}
 			}
 		}
+		if best != nil && ambiguous {
+			return domain.DeviceProfile{}, "tier2_ambiguous", false
+		}
 		if best != nil {
-			return *best, "tier2_vendor_oid", true
+			resolved, err := ResolveCollection(best.Slug, r.bySlug)
+			return resolved, "tier2_vendor_oid", err == nil
 		}
 	}
 	fallbackSlugs := map[string]string{
 		"switch":         "generic-rfc-switch",
 		"router":         "generic-rfc-switch",
+		"gateway":        "generic-gateway",
 		"firewall":       "generic-rfc-switch",
 		"server":         "generic-redfish-server",
 		"ups":            "generic-rfc1628-ups",
-		"ups_battery":    "huawei-ebm72v-battery",
-		"pdu":            "apc-ap8953-pdu",
+		"ups_battery":    "generic-ups-battery",
+		"pdu":            "generic-pdu",
 		"temp_humi":      "generic-modbus-temp-humi",
 		"water_leak":     "generic-modbus-water-leak",
 		"io_module":      "generic-io-module",
-		"access_control": "hikvision-ds-k2604t-access",
-		"camera":         "hikvision-ds-2cd3t46-camera",
-		"nvr":            "hikvision-ds-7732nxi-nvr",
-		"ap":             "huawei-airengine-ap",
-		"ac":             "huawei-ac6508-ac",
+		"access_control": "generic-access-control",
+		"camera":         "generic-camera",
+		"nvr":            "generic-nvr",
+		"ap":             "generic-ap",
+		"ac":             "generic-ac",
 		"odf":            "generic-odf-48lc",
-		"storage":        "synology-rs1221rp-nas",
+		"storage":        "generic-storage",
 		"patch_panel":    "generic-patch-panel-24-cat6a",
 		"cable_manager":  "generic-cable-manager-1u",
 		"blank_panel":    "generic-blank-panel-1u",
 		"shelf":          "generic-rack-shelf-1u",
-		"kvm":            "aten-cl1008m-kvm",
+		"kvm":            "generic-kvm",
 	}
 	if fb, ok := fallbackSlugs[category]; ok {
 		if p, exists := r.bySlug[fb]; exists {
-			return p, "tier3_standard_fallback", true
+			resolved, err := ResolveCollection(p.Slug, r.bySlug)
+			return resolved, "tier3_standard_fallback", err == nil
 		}
 	}
 	return domain.DeviceProfile{}, "", false
@@ -171,14 +191,15 @@ func CompileTelegrafConfig(roomCode, vmAgentURL string, devices []domain.Device,
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Auto-compiled by DCIM Control Plane for room %s\n", roomCode)
 	b.WriteString("# Recommended edge pipeline: Telegraf -> local vmagent (-remoteWrite.tmpDataPath) -> center vmauth (TLS+Token)\n")
-	b.WriteString("[agent]\n  interval = \"15s\"\n  round_interval = true\n  flush_interval = \"10s\"\n\n")
+	b.WriteString("[agent]\n  interval = \"15s\"\n  round_interval = true\n  omit_hostname = true\n  flush_interval = \"10s\"\n\n")
 	fmt.Fprintf(&b, "[[outputs.http]]\n  url = %q\n  data_format = \"prometheus\"\n  content_encoding = \"gzip\"\n\n", vmAgentURL)
 
 	for _, d := range devices {
 		if d.MgmtIP == "" {
 			continue
 		}
-		prof, ok := profiles[d.ProfileSlug]
+		prof, resolveErr := ResolveCollection(d.ProfileSlug, profiles)
+		ok := resolveErr == nil
 		if !ok && d.Profile != nil {
 			prof = *d.Profile
 		}
@@ -188,11 +209,16 @@ func CompileTelegrafConfig(roomCode, vmAgentURL string, devices []domain.Device,
 		}
 
 		switch proto {
+		case "none":
+			fmt.Fprintf(&b, "# Asset-only profile %q; no collection protocol configured\n", prof.Slug)
 		case "snmp":
 			compileSNMPDevice(&b, d, prof)
 		case "modbus_tcp", "modbus_rtu":
 			compileModbusDevice(&b, d, prof)
+		default:
+			fmt.Fprintf(&b, "# Unsupported collection protocol %q for %q; no collector emitted\n", proto, d.Name)
 		}
+		compileMetricEnums(&b, d, prof)
 	}
 
 	b.WriteString("[[inputs.snmp_trap]]\n  service_address = \"udp://:1162\"\n")
@@ -228,7 +254,7 @@ func compileSNMPDevice(b *strings.Builder, d domain.Device, prof domain.DevicePr
 		sort.Strings(keys)
 		for _, metricName := range keys {
 			if oid, ok := devMetrics[metricName].(string); ok && oid != "" {
-				fmt.Fprintf(b, "  [[inputs.snmp.field]]\n    name = %q\n    oid = %q\n", metricName, oid)
+				fmt.Fprintf(b, "  [[inputs.snmp.field]]\n    name = %q\n    oid = %q\n", strings.TrimPrefix(metricName, "dcim_"), oid)
 			}
 		}
 	}
@@ -237,13 +263,13 @@ func compileSNMPDevice(b *strings.Builder, d domain.Device, prof domain.DevicePr
 	if d.Category == "switch" || d.Category == "router" || d.Category == "firewall" {
 		b.WriteString("  [[inputs.snmp.table]]\n    name = \"dcim_if\"\n    oid = \"IF-MIB::ifXTable\"\n")
 		fmt.Fprintf(b, "    [[inputs.snmp.table.field]]\n      name = %q\n      oid = \".1.3.6.1.2.1.31.1.1.1.1\"\n      is_tag = true\n", LabelIfName)
-		fmt.Fprintf(b, "    [[inputs.snmp.table.field]]\n      name = %q\n      oid = \".1.3.6.1.2.1.31.1.1.1.6\"\n", MetricIfInOctetsTotal)
-		fmt.Fprintf(b, "    [[inputs.snmp.table.field]]\n      name = %q\n      oid = \".1.3.6.1.2.1.31.1.1.1.10\"\n", MetricIfOutOctetsTotal)
-		fmt.Fprintf(b, "    [[inputs.snmp.table.field]]\n      name = %q\n      oid = \".1.3.6.1.2.1.2.2.1.8\"\n", MetricIfOperStatus)
+		fmt.Fprintf(b, "    [[inputs.snmp.table.field]]\n      name = %q\n      oid = \".1.3.6.1.2.1.31.1.1.1.6\"\n", strings.TrimPrefix(MetricIfInOctetsTotal, "dcim_if_"))
+		fmt.Fprintf(b, "    [[inputs.snmp.table.field]]\n      name = %q\n      oid = \".1.3.6.1.2.1.31.1.1.1.10\"\n", strings.TrimPrefix(MetricIfOutOctetsTotal, "dcim_if_"))
+		fmt.Fprintf(b, "    [[inputs.snmp.table.field]]\n      name = %q\n      oid = \".1.3.6.1.2.1.2.2.1.8\"\n", strings.TrimPrefix(MetricIfOperStatus, "dcim_if_"))
 
 		if optTbl := asMap(snmpCfg["optical_table"]); len(optTbl) > 0 {
 			if rxOID, ok := optTbl[MetricIfOpticalRxDbm].(string); ok && rxOID != "" {
-				fmt.Fprintf(b, "    [[inputs.snmp.table.field]]\n      name = %q\n      oid = %q\n", MetricIfOpticalRxDbm, rxOID)
+				fmt.Fprintf(b, "    [[inputs.snmp.table.field]]\n      name = %q\n      oid = %q\n", strings.TrimPrefix(MetricIfOpticalRxDbm, "dcim_if_"), rxOID)
 			}
 		}
 	}
@@ -255,9 +281,8 @@ func compileModbusDevice(b *strings.Builder, d domain.Device, prof domain.Device
 	if v, ok := d.Attrs["modbus_slave_id"].(float64); ok && v > 0 {
 		slaveID = int(v)
 	}
-	fmt.Fprintf(b, "[[inputs.modbus]]\n  name = \"dcim_env\"\n  slave_id = %d\n  timeout = \"2s\"\n  pause_between_requests = \"200ms\"\n  controller = \"tcp://%s:502\"\n",
+	fmt.Fprintf(b, "[[inputs.modbus]]\n  name = \"dcim\"\n  slave_id = %d\n  timeout = \"2s\"\n  pause_between_requests = \"200ms\"\n  controller = \"tcp://%s:502\"\n",
 		slaveID, d.MgmtIP)
-	fmt.Fprintf(b, "  [inputs.modbus.tags]\n    %s = %q\n", LabelDeviceID, d.ID)
 
 	modbusCfg := asMap(prof.CollectTemplate["modbus"])
 	if regs, ok := modbusCfg["registers"].([]any); ok && len(regs) > 0 {
@@ -277,10 +302,11 @@ func compileModbusDevice(b *strings.Builder, d domain.Device, prof domain.Device
 				addr = int(adf)
 			}
 			fmt.Fprintf(b, "    { name = %q, byte_order = \"AB\", data_type = %q, scale = %g, address = [%d] },\n",
-				mName, strings.ToUpper(dt), scale, addr)
+				strings.TrimPrefix(mName, "dcim_"), strings.ToUpper(dt), scale, addr)
 		}
 		b.WriteString("  ]\n")
 	}
+	fmt.Fprintf(b, "  [inputs.modbus.tags]\n    %s = %q\n", LabelDeviceID, d.ID)
 	b.WriteString("\n")
 }
 
@@ -294,4 +320,35 @@ func sanitizeEnvSuffix(name string) string {
 		}
 	}
 	return b.String()
+}
+
+func compileMetricEnums(b *strings.Builder, d domain.Device, prof domain.DeviceProfile) {
+	maps := asMap(asMap(prof.CollectTemplate["snmp"])["metric_value_maps"])
+	if len(maps) == 0 {
+		return
+	}
+	fields := make([]string, 0, len(maps))
+	for field := range maps {
+		fields = append(fields, field)
+	}
+	sort.Strings(fields)
+	fmt.Fprintf(b, "[[processors.enum]]\n  namepass = [\"dcim\"]\n")
+	for _, field := range fields {
+		values := asMap(maps[field])
+		keys := make([]string, 0, len(values))
+		for key := range values {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		fmt.Fprintf(b, "  [[processors.enum.mapping]]\n    fields = [%q]\n    default = 0\n    [processors.enum.mapping.value_mappings]\n", strings.TrimPrefix(field, "dcim_"))
+		for _, key := range keys {
+			switch value := values[key].(type) {
+			case int:
+				fmt.Fprintf(b, "      %q = %d\n", key, value)
+			case float64:
+				fmt.Fprintf(b, "      %q = %g\n", key, value)
+			}
+		}
+	}
+	fmt.Fprintf(b, "  [processors.enum.tagpass]\n    device_id = [%q]\n\n", d.ID)
 }
