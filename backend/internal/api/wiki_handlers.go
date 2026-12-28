@@ -16,15 +16,26 @@ func (s *Server) registerWikiRoutes() {
 	govWrite := func(h http.HandlerFunc) http.HandlerFunc {
 		return s.auth.RequireRole([]string{"admin", "reviewer", "site_owner"}, h)
 	}
+	// Shared Wiki storage is keyed only by document, with no location or vendor partition.
+	globalWiki := func(h http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			c := ClaimsFromContext(r.Context())
+			if _, restricted := c.AllowedRoomSet(); restricted || c.IsVendorScoped() {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "仅全局范围账号可操作共享 Wiki 或查看历史版本"})
+				return
+			}
+			h(w, r)
+		}
+	}
 	reviewAuth := func(h http.HandlerFunc) http.HandlerFunc {
-		return s.auth.RequireRole([]string{"admin", "reviewer"}, h)
+		return s.auth.RequireRole([]string{"admin", "reviewer"}, globalWiki(h))
 	}
 	adminAuth := func(h http.HandlerFunc) http.HandlerFunc {
 		return s.auth.RequireRole([]string{"admin"}, h)
 	}
 
 	s.mux.HandleFunc("GET /api/v1/governance/wiki/overview", anyAuth(s.handleWikiOverview))
-	s.mux.HandleFunc("GET /api/v1/governance/wiki/pages/versions", anyAuth(s.handleListWikiPageVersions))
+	s.mux.HandleFunc("GET /api/v1/governance/wiki/pages/versions", anyAuth(globalWiki(s.handleListWikiPageVersions)))
 	s.mux.HandleFunc("PUT /api/v1/governance/wiki/pages", reviewAuth(s.handleSaveManualWikiPage))
 	s.mux.HandleFunc("POST /api/v1/governance/wiki/pages/reset", reviewAuth(s.handleResetManualWikiPage))
 	s.mux.HandleFunc("GET /api/v1/governance/wiki/export.zip", anyAuth(s.handleWikiExportZIP))
@@ -112,15 +123,19 @@ func (s *Server) handleWikiOverview(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, "wiki", err)
 		return
 	}
-	runs, err := s.pg.ListWikiRuns(ctx, 15)
-	if err != nil {
-		writeInternalError(w, "wiki", err)
-		return
+	runs := make([]domain.WikiSyncRun, 0)
+	if !scope.Restricted {
+		runs, err = s.pg.ListWikiRuns(ctx, 15)
+		if err != nil {
+			writeInternalError(w, "wiki", err)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, domain.WikiOverviewPayload{
-		Pages: pages,
-		QAs:   qas,
-		Runs:  runs,
+		SharedAccess: !scope.Restricted,
+		Pages:        pages,
+		QAs:          qas,
+		Runs:         runs,
 	})
 }
 

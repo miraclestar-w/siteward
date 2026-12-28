@@ -338,7 +338,7 @@ flowchart TB
 8. **`user_location_scopes` & `attachments`**：支持 5 角色（`admin | reviewer | site_owner | vendor | viewer`）+ 职场范围隔离（供应商仅可见指派给自己的整改单），以及现场照片附件存储。
 
 ### 8.1 职场风险分（Risk Score 0~100）与飞检智能排程
-* **风险分计算**：综合「逾期整改数（×25）+ 未闭环高危/严重整改（×15）+ 近 90 天故障次数（×12）+ 距上次飞检超期天数（超 30 天每天 +0.5）+ 缺少双线主备（+10）」，封顶 100 分。
+* **风险分计算**：综合「逾期整改数（×25）+ 未闭环高危/严重整改（×15）+ 近 90 天故障次数（×12）+ 距上次有效检查天数（31–59 天按超出 30 天的天数 ×0.4 取整，60–89 天默认 +10，90 天起默认 +20）+ 登记的启用线路不足两条（+10）+ 近期改造（+18）」，封顶 100 分。
 * **智能排程**：首页按风险分降序排列，自动推荐「必检高风险职场」+「长期未检轮巡抽取」，并实时追踪滚动覆盖率。
 
 ### 8.2 单工程模式 vs 极简模式 vs 外接集群扩展
@@ -364,3 +364,13 @@ flowchart TB
 当前代码的模块依赖、容量服务与运行态接口、前端业务模块位置、可执行边界检查及后续迁移范围见 [项目依赖与分层解耦](docs/architecture/DEPENDENCIES.md)。容量业务采用 `api → service → repository 接口 → store`，启动入口注入具体运行组件；存量其他业务按独立用例继续迁移。
 
 治理模板、飞检与整改的 19 个核心接口已接入独立服务，持久化状态机与事务保持在存储层，详见 [治理主流程分层解耦](docs/architecture/GOVERNANCE_DECOUPLING.md)。
+
+治理总览、供应商/专线/工位区台账与 CSV/Excel 导入已分离服务编排、领域投影与 SQL 持久化，详见 [治理总览与台账分层解耦](docs/architecture/OVERVIEW_LEDGER_DECOUPLING.md)。
+
+故障复盘、外部故障导入、月报与证据包已接入独立服务和渲染接口，详见 [故障与月报分层解耦](docs/architecture/INCIDENT_REPORT_DECOUPLING.md)。
+
+附件上传/下载与飞检计划已接入独立服务、本地文件存储接口和领域抽样策略，详见 [附件与飞检计划分层解耦](docs/architecture/ATTACHMENT_PLAN_DECOUPLING.md)。
+
+门禁比对、治理设置与 NetBox 导入已接入服务及转换接口，详见 [剩余治理操作分层解耦](docs/architecture/OPERATIONS_NETBOX_DECOUPLING.md)。
+
+全项目审查确认的六项权限/一致性问题已按 [六项修复说明](docs/architecture/SIX_FINDINGS_FIXES.md) 修复，快照读取和聚合必须在当前授权范围内完成。

@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, Copy, Plus, Trash2, Upload } from 'lucide-react'
 import type { ChecklistItemSpec, ChecklistTemplate } from '../../api/types'
+import { missingCriteria, type ChecklistDraft } from '../../features/inspection/acceptanceDrafts'
 import { ModalShell } from '../ui/ModalShell'
 
 interface Props {
-  initial?: ChecklistTemplate | null
+  initial?: ChecklistDraft | null
   saving: boolean
   error?: string
   onClose: () => void
@@ -103,6 +104,7 @@ export function ChecklistEditorModal({ initial, saving, error, onClose, onSave }
             method: String(it.method || ''),
             pass_criteria: String(it.pass_criteria || ''),
             require_photo: Boolean(it.require_photo),
+            require_criteria: it.require_criteria === true,
             metric_unit: it.metric_unit ? String(it.metric_unit) : '',
           })),
         )
@@ -150,7 +152,9 @@ export function ChecklistEditorModal({ initial, saving, error, onClose, onSave }
   return (
     <ModalShell
       title={isEdit ? `编辑验收标准草稿 · ${initial?.code} v${initial?.version}` : '新建验收标准模板'}
-      subtitle="支持多条目顺序编排、必拍照片控制与 JSON 模板导入；保存后为草稿状态，评审通过即发布生效"
+      subtitle={items.some(missingCriteria)
+        ? '可先保存草稿。请在通过条件中补齐标记为【待填】的内容，确认业务依据后再发布。'
+        : '支持调整条目顺序、设置必拍项目和导入 JSON。保存为草稿后需经评审发布。'}
       onClose={onClose}
       maxWidthClass="max-w-5xl"
     >
@@ -314,7 +318,7 @@ export function ChecklistEditorModal({ initial, saving, error, onClose, onSave }
                   className="px-2.5 py-1.5 border"
                   style={{ background: 'var(--bg)', borderColor: 'var(--border)', color: 'var(--text)' }}
                 />
-                <input
+                <textarea rows={2}
                   aria-label={`检查项 ${idx + 1} 方法`}
                   value={it.method}
                   onChange={(e) => updateItem(idx, { method: e.target.value })}
@@ -332,7 +336,8 @@ export function ChecklistEditorModal({ initial, saving, error, onClose, onSave }
                 />
               </div>
 
-              <input
+              {missingCriteria(it) && <p className="text-amber-500">请补齐本项的通过条件后再发布</p>}
+              <textarea rows={2}
                 aria-label={`检查项 ${idx + 1} 通过条件`}
                 value={it.pass_criteria}
                 onChange={(e) => updateItem(idx, { pass_criteria: e.target.value })}

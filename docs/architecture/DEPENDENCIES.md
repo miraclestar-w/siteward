@@ -1,6 +1,6 @@
 # 项目依赖与分层解耦
 
-本次基于当前工作区梳理，保留已有修复，不升级依赖、不修改数据库结构与公开 HTTP/JSON 契约。这是一次可验证的增量解耦，尚未将全部业务迁移到 service。后续治理主流程迁移见 [治理分层解耦](GOVERNANCE_DECOUPLING.md)。
+本次基于当前工作区梳理，保留已有修复，不升级依赖、不修改数据库结构与公开 HTTP/JSON 契约。这是一次可验证的增量解耦，尚未将全部业务迁移到 service。后续治理主流程迁移见 [治理分层解耦](GOVERNANCE_DECOUPLING.md)，总览、台账与导入迁移见 [总览与台账解耦](OVERVIEW_LEDGER_DECOUPLING.md)，故障与报表迁移见 [故障与月报解耦](INCIDENT_REPORT_DECOUPLING.md)，附件与计划迁移见 [附件与飞检计划解耦](ATTACHMENT_PLAN_DECOUPLING.md)，剩余治理操作见 [门禁设置与 NetBox 解耦](OPERATIONS_NETBOX_DECOUPLING.md)。
 
 ## 依赖现状与调整
 
@@ -39,7 +39,7 @@ flowchart TD
   API --> Obs[obs 日志与指标]
 ```
 
-图中的接口边表示编译时依赖，虚线表示实现关系。容量及治理主流程服务通过接口调用 PGStore；其源码没有对具体存储包的依赖。总览、台账、故障复盘、报表等存量 handler 尚直接调用 store，不能将此图解读为所有业务均已完成迁移。
+图中的接口边表示编译时依赖，虚线表示实现关系。容量及治理主流程服务通过接口调用 PGStore；其源码没有对具体存储包的依赖。Grafana 集成、通知策略与其他系统模块等存量 handler 尚直接调用 store，不能将此图解读为所有业务均已完成迁移。
 
 | Go 包 | 当前项目内直接依赖（不含测试） |
 | --- | --- |
@@ -47,13 +47,15 @@ flowchart TD
 | obs | 无 |
 | profile | domain |
 | service | domain |
-| store | domain、profile |
+| store | domain、profile、report |
+| report | domain |
+| filestore | domain |
 | cluster | domain、store |
 | poller | domain、profile、store |
 | simulator | domain、profile、store |
 | scheduler | domain、poller、store |
 | notify | domain、store |
-| api | domain、obs、profile、service、store |
+| api | domain、obs、profile、report、filestore、service、store |
 
 `cmd/server` 是组合入口，创建具体组件、注入接口并管理启动/停止。关闭遥测时必须注入真正的 nil CollectorRuntime，避免 typed nil 被误判为已启用。只读配置抓取仍由 poller 的既有实现执行，入口无论是否启用周期采集都注入该能力；新建独立 API 实例未注入时返回 503。
 
@@ -101,12 +103,12 @@ flowchart TD
 
 ## 下一轮可独立迁移的边界
 
-1. 治理总览、台账与故障复盘：模板、飞检、整改已完成主流程服务接入；下一轮按独立用例迁移剩余计算与导入编排，保留权限和事务回归。
+1. 进行全项目边界复核，优先检查 Grafana 集成、通知策略与系统模块的存量直接依赖；核心治理 handlers 已按各轮用例接入服务，避免把单纯拆文件计作解耦。
 2. 备份与报表：store 当前同时承载 PG、附件、S3、Excel、PDF 与恢复编排，适合按 BackupRepository、AttachmentStorage、ReportRenderer 分离；避免只迁文件而保留反向依赖。
 3. 遥测接入：BatchIngestor、VMClient、Bus 仍集中在 store，scheduler 仍复用 poller 的 SSH 实现。下一步可提取独立只读配置适配器与遥测端口，保持 Leader 单例和指标/事件分流。
 4. 前端 API Client 仍是统一大入口。后续可按业务域拆请求模块并保留统一传输、认证与缓存策略；当前无循环依赖，不需要为拆文件引入新的状态容器。
 
-## 本次实际验证
+## 依赖检查引入时的验证结果
 
 - 后端：新建一次性 PostgreSQL 16 容器和带身份标记的 `siteward_layers_test` 数据库，执行 `go vet ./...`、`go test -race -count=1 ./...`、`go build -tags 'nodemo notelemetry' -o /tmp/siteward-lean ./cmd/server`、`go build -o /tmp/siteward-full ./cmd/server`，全部通过，包含需要实库的 store/API 回归。结束已清理本次测试容器。
 - 前端：`npm run lint`、`npx tsc --noEmit`、`npm test`、`npm run build` 全部通过；27 个测试文件、61 项测试。既有 `act(...)` 环境提示仍存在。
@@ -114,6 +116,10 @@ flowchart TD
 - 迁移一致性：与本次开始时保存的工作区快照比对，容量核心辅助算法、路由运行逻辑及两份离线模块逻辑保持一致，离线模块仅调整导入路径。
 - 新空库 `MODE=browser FRESH=true node scripts/e2e_smoke.mjs` 已通过，含容量汇总/推荐、整改闭环、证据包、命令面板导航、系统设置和公开快照；浏览器无未捕获异常与控制台错误。
 
-完整检查日志保存在本机 `/tmp/dcim-layer-backend.log`、`/tmp/dcim-layer-frontend.log`。验证只使用新建的临时数据库、合成数据与测试认证信息；未连接业务库、真实设备或发布服务。
+验证只使用新建的临时数据库、合成数据与测试认证信息；未连接业务库、真实设备或发布服务。
 
-补充离线浏览器回归：同一新建 PG16 验证环境完成 `MODE=browser FRESH=true` 后，再执行 `MODE=offline FRESH=false node scripts/e2e_smoke.mjs`，照片解码、水印 JPEG、附件读取、断网冷重载、草稿持久化与认证重连回传均通过。首次临时环境缺少随机预览源的 `ALLOWED_ORIGINS` 配置，出现 `cross-origin state-changing request blocked`；修正环境配置后复验通过，未放宽项目 CSRF 防护。最终日志为 `/tmp/dcim-layer-e2e-final.log`，测试 API、预览进程和容器均已清理。
+补充离线浏览器回归：同一新建 PG16 验证环境完成 `MODE=browser FRESH=true` 后，再执行 `MODE=offline FRESH=false node scripts/e2e_smoke.mjs`，照片解码、水印 JPEG、附件读取、断网冷重载、草稿持久化与认证重连回传均通过。首次临时环境缺少随机预览源的 `ALLOWED_ORIGINS` 配置，出现 `cross-origin state-changing request blocked`；修正环境配置后复验通过，未放宽项目 CSRF 防护。测试 API、预览进程和容器均已清理。
+
+## 审查发现修复
+
+R1–R6 的权限、一致性与风险评分变更见 [六项审查发现修复](SIX_FINDINGS_FIXES.md)。存量依赖与架构检查覆盖欠账仍按前述后续范围处理。

@@ -1,3 +1,5 @@
+import { routineTemplateId, usableTemplate } from '../features/inspection/acceptanceDrafts'
+import { measuredTrend, workplaceMetrics } from '../features/inspection/governanceMetrics'
 import { shanghaiMonth } from '../lib/shanghaiMonth'
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -70,7 +72,7 @@ const WINDOW_OPTIONS = [
 ]
 
 const ANN_TOGGLES: Array<{ key: GovernanceAnnotation['category']; label: string; dot: string }> = [
-  { key: 'inspection', label: '专项飞检', dot: '#38bdf8' },
+  { key: 'inspection', label: '验收与飞检', dot: '#38bdf8' },
   { key: 'rectification', label: '整改闭环', dot: '#10b981' },
   { key: 'incident', label: '故障事件', dot: '#f43f5e' },
   { key: 'maintenance', label: '维护静默', dot: '#a855f7' },
@@ -203,10 +205,7 @@ export function GovernanceOverviewPage({
     return () => clearInterval(timer)
   }, [pulseItems.length])
 
-  const defaultTemplateId =
-    (checklistsData?.items ?? []).find((t) => t.status === 'approved' && t.category === 'comprehensive')?.id ||
-    (checklistsData?.items ?? []).find((t) => t.status === 'approved')?.id ||
-    ''
+  const defaultTemplateId = routineTemplateId(checklistsData?.items)
 
   const quickInspectMut = useMutation({
     mutationFn: (locId: string) =>
@@ -284,14 +283,13 @@ export function GovernanceOverviewPage({
     label: `${w.city_name}·${w.name}`,
     value: w.risk_score,
     color: tierColor(w.risk_tier),
-    detail: `逾期 ${w.overdue_count} · 90天故障 ${w.incidents_90d} · ${w.has_dual_circuits ? '双线' : '单线'}`,
+    detail: `逾期 ${w.overdue_count} · 90天故障 ${w.incidents_90d} · ${w.has_dual_circuits ? '已登记至少两条线路' : '登记不足两条'}`,
   }))
 
-  const dualCount = filteredWorkplaces.filter((w) => w.has_dual_circuits).length
-  const dualPct = filteredWorkplaces.length > 0 ? (dualCount / filteredWorkplaces.length) * 100 : 0
-  const highRiskCount = filteredWorkplaces.filter((w) => w.risk_tier === 'critical' || w.risk_tier === 'high').length
-  const openRectSum = filteredWorkplaces.reduce((acc, w) => acc + w.open_rectifications, 0)
-  const overdueSum = filteredWorkplaces.reduce((acc, w) => acc + w.overdue_count, 0)
+  const metrics = workplaceMetrics(filteredWorkplaces)
+  const trend = measuredTrend(analytics?.trend)
+  const latest = trend[trend.length - 1]
+  const compliance = latest?.compliance_pct
   const currentPulse = pulseItems[tickerIdx % Math.max(1, pulseItems.length)]
   const latestPlan = plansData?.items?.find((plan) => plan.month === shanghaiMonth())
 
@@ -303,7 +301,7 @@ export function GovernanceOverviewPage({
     detail: `${d.event_count} 次 · 最长 ${d.max_single_minutes} 分钟`,
   }))
 
-  const riskDist = analytics?.risk_distribution ?? {
+  const riskDist = {
     critical: filteredWorkplaces.filter((w) => w.risk_tier === 'critical').length,
     high: filteredWorkplaces.filter((w) => w.risk_tier === 'high').length,
     medium: filteredWorkplaces.filter((w) => w.risk_tier === 'medium').length,
@@ -317,12 +315,9 @@ export function GovernanceOverviewPage({
   ]
 
   const esc = analytics?.escalation_summary
-  const avgRiskLatest =
-    analytics?.risk_score_spark && analytics.risk_score_spark.length > 0
-      ? analytics.risk_score_spark[analytics.risk_score_spark.length - 1]
-      : filteredWorkplaces.length > 0
-        ? filteredWorkplaces.reduce((s, w) => s + w.risk_score, 0) / filteredWorkplaces.length
-        : 0
+  const avgRiskLatest = metrics.total
+    ? (filteredWorkplaces.reduce((sum, w) => sum + w.risk_score, 0) / metrics.total).toFixed(1)
+    : '—'
 
   const copyShareUrl = (snap: GovernanceSnapshot) => {
     const url = `${window.location.origin}/snapshot/${encodeURIComponent(snap.share_token)}`
@@ -332,7 +327,7 @@ export function GovernanceOverviewPage({
   }
 
   const onboardingReady = checklistsData !== undefined && locationsData !== undefined
-  const approvedChecklistCount = (checklistsData?.items ?? []).filter((t) => t.status === 'approved').length
+  const approvedChecklistCount = (checklistsData?.items ?? []).filter(usableTemplate).length
   const totalRoomCount = (locationsData?.rooms ?? []).length || ov.workplaces.length
   const inspectedRoomCount = ov.workplaces.filter((w) => Boolean(w.last_inspected_date)).length
 
@@ -500,7 +495,7 @@ export function GovernanceOverviewPage({
             </button>
           ) : (
             <span className="text-[11px] font-mono" style={{ color: 'var(--text-3)' }}>
-              全网运行平稳，暂无高危治理动态
+              暂无待展示的治理动态
             </span>
           )}
         </div>
@@ -533,140 +528,53 @@ export function GovernanceOverviewPage({
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <StatSparklineCard
           label="高危 / 必检职场"
-          value={highRiskCount}
+          value={metrics.highRisk}
           unit={`/ ${filteredWorkplaces.length}`}
-          subtitle={`平均风险分 ${avgRiskLatest.toFixed(1)} · 近 90 天故障 ${ov.incidents_90d} 起`}
-          sparkline={analytics?.risk_score_spark}
-          tone={highRiskCount > 0 ? 'rose' : 'emerald'}
-          deltaText={highRiskCount > 0 ? '需优先飞检' : '全线健康'}
+          subtitle={`平均风险分 ${avgRiskLatest} · 近 90 天故障 ${metrics.incidents} 起`}
+          tone={metrics.highRisk > 0 ? 'rose' : 'emerald'}
+          deltaText={metrics.highRisk > 0 ? '需优先飞检' : '暂无高危记录'}
           onClick={() => onChangeFilters({ riskFilter: riskFilter === 'priority' ? 'all' : 'priority' })}
         />
 
         <StatSparklineCard
           label="在途整改 / 逾期闭环"
-          value={openRectSum}
-          unit={overdueSum > 0 ? `(${overdueSum} 逾期)` : '项在途'}
+          value={metrics.open}
+          unit={metrics.overdue > 0 ? `(${metrics.overdue} 逾期)` : '项在途'}
           subtitle={
-            ov.pending_verify_count > 0
+            cityFilter === 'all' && riskFilter === 'all' && ov.pending_verify_count > 0
               ? `${ov.pending_verify_count} 项已提请复验 · 点击进入整改台 →`
               : '点击进入分级升级与整改闭环台 →'
           }
-          sparkline={analytics?.overdue_spark}
-          tone={overdueSum > 0 ? 'amber' : 'sky'}
-          deltaText={esc && esc.l2_escalate_count > 0 ? `L2 升级 ${esc.l2_escalate_count}` : undefined}
+          tone={metrics.overdue > 0 ? 'amber' : 'sky'}
+          deltaText={riskFilter === 'all' && esc && esc.l2_escalate_count > 0 ? `L2 升级 ${esc.l2_escalate_count}` : undefined}
           onClick={onOpenRectifications}
         />
 
         <StatSparklineCard
-          label="治理综合合规趋势"
-          value={
-            analytics?.trend && analytics.trend.length > 0
-              ? analytics.trend[analytics.trend.length - 1].compliance_pct.toFixed(1)
-              : ov.rolling_coverage_pct.toFixed(1)
-          }
-          unit="%"
-          subtitle={`90 天滚动飞检覆盖 ${ov.rolling_coverage_pct.toFixed(1)}% · 窗口 ${windowDays}d`}
-          sparkline={analytics?.compliance_spark}
-          tone="emerald"
-          deltaText={`近 ${windowDays} 天`}
+          label="最近一期合规率"
+          value={compliance == null ? '—' : compliance.toFixed(1)}
+          unit={compliance == null ? '' : '%'}
+          subtitle={compliance == null ? '本期暂无有效样本' : `${latest.sample_count} 份有效检查单的平均得分`}
+          sparkline={trend.map((pt) => pt.compliance_pct)}
+          tone="sky"
+          deltaText={(cityFilter === 'all' ? '全部城市' : cityFilter) + (riskFilter === 'all' ? '' : ' · 全部等级')}
         />
-
         <StatSparklineCard
-          label="主备双线合规率"
-          value={dualPct.toFixed(1)}
-          unit="%"
-          subtitle={`${dualCount} / ${filteredWorkplaces.length} 职场已接入双运营商专线`}
-          sparkline={analytics?.incidents_spark}
-          tone={dualPct >= 80 ? 'sky' : 'amber'}
-          deltaText={dualPct >= 80 ? '冗余达标' : '存在单线'}
+          label="启用线路登记 ≥ 2 条"
+          value={metrics.dual}
+          unit={`/ ${metrics.total} 职场`}
+          subtitle="台账数量，不代表路径独立或切换达标"
+          tone="sky"
+          deltaText="台账"
         />
       </div>
 
-      {/* Row 2: Grafana-Style Annotated Trend Hero (8 cols) + Gauge & Risk Donut (4 cols) */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
-        <div className="dcim-card p-4 sm:p-5 xl:col-span-8 space-y-3 min-w-0">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-semibold">治理合规与隐患趋势（事件标注轴 · {windowDays} 天）</h2>
-              <div className="text-[11px] font-mono mt-0.5" style={{ color: 'var(--text-3)' }}>
-                纵轴绿色带为 ≥90% 健康区、红色带为 ≤75% 告警区；点击图钉标注查看对应飞检 / 故障 / 整改闭环详情
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-              {ANN_TOGGLES.map((t) => {
-                const active = enabledAnns[t.key] !== false
-                return (
-                  <button
-                    key={t.key}
-                    type="button"
-                    onClick={() => setEnabledAnns((prev) => ({ ...prev, [t.key]: !active }))}
-                    className={`px-2 py-0.5 border font-mono inline-flex items-center gap-1.5 transition ${
-                      active ? 'bg-white/5 border-white/20' : 'opacity-45 border-transparent'
-                    }`}
-                  >
-                    <span className="w-2 h-2 rounded-full" style={{ background: t.dot }} />
-                    <span>{t.label}</span>
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-
-          <GovernanceTrendAnnotatedChart
-            trend={analytics?.trend ?? []}
-            annotations={analytics?.annotations ?? []}
-            enabledCategories={enabledAnns}
-            height={270}
-            onAnnotationClick={(ann) =>
-              setPulseModal({
-                title: ann.title,
-                badge: ANN_TOGGLES.find((x) => x.key === ann.category)?.label || ann.category,
-                detail: `${ann.date} · ${ann.detail}`,
-                locationId: ann.location_id,
-              })
-            }
-          />
-        </div>
-
-        <div className="xl:col-span-4 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 gap-4 min-w-0">
-          <div className="dcim-card p-4">
-            <div className="flex items-center justify-between mb-1">
-              <span className="text-xs font-semibold">90 天飞检覆盖仪表盘</span>
-              <span className="text-[10px] font-mono" style={{ color: 'var(--text-3)' }}>
-                目标 ≥ 85%
-              </span>
-            </div>
-            <ComplianceThresholdGauge
-              value={ov.rolling_coverage_pct}
-              label="滚动覆盖率"
-              sublabel={`覆盖 ${filteredWorkplaces.filter((w) => w.days_since_inspect <= 90 && w.last_inspected_date).length} / ${filteredWorkplaces.length} 职场`}
-              height={155}
-            />
-          </div>
-
-          <div className="dcim-card p-4">
-            <div className="flex items-center justify-between mb-1">
-              <span className="text-xs font-semibold">职场风险等级分布</span>
-              <span className="text-[10px] font-mono" style={{ color: 'var(--text-3)' }}>
-                {cityFilter === 'all' ? '全国' : cityFilter}
-              </span>
-            </div>
-            <DonutBreakdownChart
-              slices={riskDonutSlices}
-              centerValue={filteredWorkplaces.length}
-              centerLabel="职场总数"
-              height={165}
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* Row 3: Core Actionable Workbench (7 cols) + Risk Ranking & Monthly Outage Focus (5 cols) */}
+      {/* Row 2: Core Actionable Workbench (7 cols) + Risk Ranking & Monthly Outage Focus (5 cols) */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
         <div className="dcim-card p-4 sm:p-5 xl:col-span-7 space-y-4 min-w-0">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
             <div className="min-w-0">
-              <h2 className="text-sm font-semibold">本月必检与整改闭环工作台</h2>
+              <h2 className="text-sm font-semibold">本月验收、飞检与整改</h2>
               <div className="text-[11px] font-mono mt-0.5" style={{ color: 'var(--text-3)' }}>
                 按职场（聚合多楼层弱电间）显示 {showAllWorkplaces ? filteredWorkplaces.length : Math.min(6, filteredWorkplaces.length)} / {filteredWorkplaces.length} 个
               </div>
@@ -715,8 +623,8 @@ export function GovernanceOverviewPage({
                       <span>{w.open_rectifications} 待改</span>
                       {w.overdue_count > 0 && <span className="text-rose-500 ml-1">({w.overdue_count} 逾期)</span>}
                     </div>
-                    <div className={w.has_dual_circuits ? 'text-emerald-500' : 'text-amber-500'}>
-                      {w.has_dual_circuits ? '双线正常' : '单线风险'} · {w.incidents_90d}起
+                    <div className={w.has_dual_circuits ? 'text-sky-500' : 'text-amber-500'}>
+                      {w.has_dual_circuits ? '已登记 ≥2 条' : '登记不足 2 条'} · {w.incidents_90d}起
                     </div>
                     <div className="col-span-2" style={{ color: 'var(--text-2)' }}>
                       上次检查：{w.last_inspected_date ? `${w.last_inspected_date} (${w.days_since_inspect}d)` : '从未检查'} · {w.schedule_recommendation}
@@ -791,8 +699,8 @@ export function GovernanceOverviewPage({
                           {w.open_rectifications} 待改
                           {w.overdue_count > 0 && <span className="text-rose-500 ml-1">({w.overdue_count} 逾期)</span>}
                         </div>
-                        <div className={`text-[11px] ${w.has_dual_circuits ? 'text-emerald-500' : 'text-amber-500'}`}>
-                          {w.has_dual_circuits ? '双线正常' : '单线风险'} · {w.incidents_90d}起故障
+                        <div className={`text-[11px] ${w.has_dual_circuits ? 'text-sky-500' : 'text-amber-500'}`}>
+                          {w.has_dual_circuits ? '已登记 ≥2 条' : '登记不足 2 条'} · {w.incidents_90d}起故障
                         </div>
                       </td>
                       <td className="py-2.5 pr-3 font-mono text-[11px]" style={{ color: 'var(--text-2)' }}>
@@ -844,6 +752,89 @@ export function GovernanceOverviewPage({
                 本月暂无中断时长记录
               </div>
             )}
+          </div>
+        </div>
+      </div>
+
+      {/* Row 3: Grafana-Style Annotated Trend Hero (8 cols) + Gauge & Risk Donut (4 cols) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+        <div className="dcim-card p-4 sm:p-5 xl:col-span-8 space-y-3 min-w-0">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold">治理合规与隐患趋势（事件标注轴 · {windowDays} 天）</h2>
+              <div className="text-[11px] font-mono mt-0.5" style={{ color: 'var(--text-3)' }}>
+                按所选城市汇总全部风险等级的有效检查单。空白时段没有有效样本，点击标注查看详情。
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              {ANN_TOGGLES.map((t) => {
+                const active = enabledAnns[t.key] !== false
+                return (
+                  <button
+                    key={t.key}
+                    type="button"
+                    onClick={() => setEnabledAnns((prev) => ({ ...prev, [t.key]: !active }))}
+                    className={`px-2 py-0.5 border font-mono inline-flex items-center gap-1.5 transition ${
+                      active ? 'bg-white/5 border-white/20' : 'opacity-45 border-transparent'
+                    }`}
+                  >
+                    <span className="w-2 h-2 rounded-full" style={{ background: t.dot }} />
+                    <span>{t.label}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <GovernanceTrendAnnotatedChart
+            trend={trend}
+            annotations={analytics?.annotations ?? []}
+            enabledCategories={enabledAnns}
+            height={270}
+            onAnnotationClick={(ann) =>
+              setPulseModal({
+                title: ann.title,
+                badge: ANN_TOGGLES.find((x) => x.key === ann.category)?.label || ann.category,
+                detail: `${ann.date} · ${ann.detail}`,
+                locationId: ann.location_id,
+              })
+            }
+          />
+        </div>
+
+        <div className="xl:col-span-4 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 gap-4 min-w-0">
+          <div className="dcim-card p-4">
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-xs font-semibold">90 天有效检查覆盖率</span>
+              <span className="text-[10px] font-mono" style={{ color: 'var(--text-3)' }}>
+                当前筛选范围
+              </span>
+            </div>
+            {metrics.coverage == null ? (
+              <p className="py-12 text-center text-xs text-slate-500">当前范围暂无职场</p>
+            ) : (
+              <ComplianceThresholdGauge
+                value={metrics.coverage}
+                label="滚动覆盖率"
+                sublabel={`覆盖 ${metrics.covered} / ${metrics.total} 职场`}
+                height={155}
+              />
+            )}
+          </div>
+
+          <div className="dcim-card p-4">
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-xs font-semibold">职场风险等级分布</span>
+              <span className="text-[10px] font-mono" style={{ color: 'var(--text-3)' }}>
+                {cityFilter === 'all' ? '全国' : cityFilter}
+              </span>
+            </div>
+            <DonutBreakdownChart
+              slices={riskDonutSlices}
+              centerValue={filteredWorkplaces.length}
+              centerLabel="职场总数"
+              height={165}
+            />
           </div>
         </div>
       </div>

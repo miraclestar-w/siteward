@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"dcim/internal/domain"
+	"dcim/internal/service"
 	"dcim/internal/store"
+	"errors"
 )
 
 func (s *Server) registerIngestAndScaleRoutes() {
@@ -336,16 +338,15 @@ func (s *Server) handleImportCircuitsExcel(w http.ResponseWriter, r *http.Reques
 	}
 
 	parsed, errs := store.ParseCircuitsExcel(rawXLSX)
-	if claims != nil && claims.Role == "site_owner" {
-		for _, row := range parsed {
-			if rid, rErr := s.pg.ResolveRoomIDByCode(ctx, row.LocationCode); rErr == nil && !s.canAccessRoom(ctx, claims, rid) {
-				writeJSON(w, http.StatusForbidden, map[string]string{"error": "导入表格包含非管辖职场: " + row.LocationCode})
-				return
-			}
-		}
-	}
-	applied, warnings, err := s.pg.ImportCircuitRows(ctx, parsed, errs)
+
+	_, restricted := s.resolveAllowedRooms(ctx, claims)
+	applied, warnings, err := s.ledger.ImportRows(ctx, parsed, errs, service.CircuitImportPolicy{Restricted: restricted, Authorize: func(room string) bool { return s.canAccessRoom(ctx, claims, room) }, ForbiddenPrefix: "导入表格包含非管辖职场: "})
 	if err != nil {
+		var scopeError *service.LedgerScopeError
+		if errors.As(err, &scopeError) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
+			return
+		}
 		writeInternalError(w, "excel.import", err)
 		return
 	}

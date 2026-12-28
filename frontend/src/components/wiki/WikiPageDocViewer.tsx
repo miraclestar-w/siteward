@@ -16,6 +16,7 @@ export function WikiPageDocViewer({
   selectedVersion,
   onSelectVersion,
   canEdit,
+  canViewHistory,
   copiedKey,
   onCopy,
 }: {
@@ -26,6 +27,7 @@ export function WikiPageDocViewer({
   selectedVersion: number | null
   onSelectVersion: (v: number | null) => void
   canEdit: boolean
+  canViewHistory: boolean
   copiedKey: string
   onCopy: (md: string, key: string) => void
 }) {
@@ -40,9 +42,9 @@ export function WikiPageDocViewer({
   const { data: verData } = useQuery({
     queryKey: ['wiki-page-versions', activeDoc?.doc_key],
     queryFn: () => api.wikiPageVersions(activeDoc!.doc_key),
-    enabled: Boolean(activeDoc?.doc_key) && !creatingDoc,
+    enabled: canViewHistory && Boolean(activeDoc?.doc_key) && !creatingDoc,
   })
-  const versions = verData?.items ?? []
+  const versions = canViewHistory ? (verData?.items ?? []) : []
   const pickedVer = selectedVersion !== null ? versions.find((v) => v.version === selectedVersion) : undefined
   const displayedMD = pickedVer ? pickedVer.markdown : activeDoc?.markdown || ''
   const copyToken = pickedVer ? `${activeDoc?.doc_key}@v${pickedVer.version}` : activeDoc?.doc_key || ''

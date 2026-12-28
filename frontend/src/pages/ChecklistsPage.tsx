@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Archive, ArchiveRestore, Copy, Download, Edit3, GitBranchPlus, Trash2 } from 'lucide-react'
 import { api } from '../api/client'
 import type { ChecklistItemSpec, ChecklistTemplate } from '../api/types'
+import { acceptanceDrafts, buildAcceptanceDraft, missingCriteria, type ChecklistDraft } from '../features/inspection/acceptanceDrafts'
 import { ChecklistEditorModal } from '../components/governance/ChecklistEditorModal'
 import { StatusBadge } from '../components/ui/StatusBadge'
 import { downloadJSON } from '../lib/download'
@@ -25,7 +26,7 @@ export function ChecklistsPage({ canApprove }: Props) {
 
   const [categoryFilter, setCategoryFilter] = useState<'all' | ChecklistTemplate['category']>('all')
   const [statusFilter, setStatusFilter] = useState<'all' | 'approved' | 'draft' | 'archived'>('all')
-  const [editorState, setEditorState] = useState<{ open: boolean; editing: ChecklistTemplate | null }>({
+  const [editorState, setEditorState] = useState<{ open: boolean; editing: ChecklistDraft | null }>({
     open: false,
     editing: null,
   })
@@ -54,6 +55,8 @@ export function ChecklistsPage({ canApprove }: Props) {
     onSuccess: (saved, vars) => {
       setSaveError('')
       setEditorState({ open: false, editing: null })
+      setStatusFilter('draft')
+      setCategoryFilter('all')
       showNotice(vars.id ? `已保存草稿 ${saved.code} v${saved.version}（${saved.items.length} 条）` : `已创建草稿 ${saved.code} v${saved.version}`)
       void qc.invalidateQueries({ queryKey: ['gov-checklists'] })
     },
@@ -65,6 +68,7 @@ export function ChecklistsPage({ canApprove }: Props) {
   const approveMut = useMutation({
     mutationFn: (id: string) => api.approveChecklist(id),
     onSuccess: () => {
+      setStatusFilter('approved')
       showNotice('模板已评审通过并发布生效')
       void qc.invalidateQueries({ queryKey: ['gov-checklists'] })
     },
@@ -112,7 +116,7 @@ export function ChecklistsPage({ canApprove }: Props) {
     },
   })
 
-  const allItems = useMemo(() => data?.items ?? [], [data?.items])
+  const allItems = useMemo(() => (data?.items ?? []).map(tpl => tpl.items ? tpl : { ...tpl, items: [] }), [data?.items])
   const filteredItems = useMemo(
     () =>
       allItems.filter((tpl) => {
@@ -203,6 +207,35 @@ export function ChecklistsPage({ canApprove }: Props) {
         </div>
       </div>
 
+      {canApprove && (
+        <section className="dcim-card px-5 py-4 flex flex-wrap gap-3 items-center justify-between" aria-label="专项验收草稿">
+          <div>
+            <h3 className="text-sm font-semibold">从专项样表新建</h3>
+            <p className="mt-1 text-xs" style={{ color: 'var(--text-3)' }}>
+              先试填，再保存为草稿。发布前请根据业务要求补齐通过条件。
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {acceptanceDrafts.map((preset) => (
+              <button
+                type="button"
+                key={preset.code}
+                className="sw-btn-ghost text-xs"
+                disabled={!data}
+                onClick={() => {
+                  setSaveError('')
+                  setEditorState({ open: true, editing: buildAcceptanceDraft(preset, allItems) })
+                }}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+      {approveMut.isError && <p role="alert" className="text-sm text-rose-500">{approveMut.error.message}</p>}
+      {archiveMut.isError && <p role="alert" className="text-sm text-rose-500">{archiveMut.error.message}</p>}
+
       {filteredItems.length === 0 ? (
         <div className="dcim-card p-10 text-center space-y-2 text-xs" style={{ color: 'var(--text-3)' }}>
           <div>当前筛选条件下暂无验收标准模板</div>
@@ -217,6 +250,10 @@ export function ChecklistsPage({ canApprove }: Props) {
       ) : (
         <div className="space-y-4">
           {filteredItems.map((tpl) => {
+            const incomplete = tpl.items.filter(missingCriteria).length
+            const publicationIssue = tpl.items.length === 0
+              ? '请先添加检查项'
+              : incomplete ? '待补 ' + incomplete + ' 项通过条件' : ''
             const statusTone = tpl.status === 'approved' ? 'online' : tpl.status === 'draft' ? 'warning' : 'offline'
             const statusLabel = tpl.status === 'approved' ? '已发布' : tpl.status === 'draft' ? '草稿' : '已归档'
             return (
@@ -275,11 +312,11 @@ export function ChecklistsPage({ canApprove }: Props) {
                         </button>
                         <button
                           type="button"
-                          disabled={approveMut.isPending}
+                          disabled={approveMut.isPending || Boolean(publicationIssue)}
                           onClick={() => approveMut.mutate(tpl.id)}
                           className="sw-btn"
                         >
-                          评审通过发布
+                          {publicationIssue || '评审通过发布'}
                         </button>
                         <button
                           type="button"

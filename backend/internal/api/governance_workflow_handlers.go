@@ -112,6 +112,10 @@ func (s *Server) handleArchiveChecklist(w http.ResponseWriter, r *http.Request) 
 	c := ClaimsFromContext(r.Context())
 	updated, err := s.checklists.SetChecklistArchive(r.Context(), id, req.Archived, c.Username)
 	if err != nil {
+		if errors.Is(err, domain.ErrChecklistIncomplete) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+			return
+		}
 		if strings.Contains(err.Error(), "no rows") {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "checklist template not found"})
 			return
@@ -148,7 +152,7 @@ func (s *Server) handleApproveChecklist(w http.ResponseWriter, r *http.Request) 
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
 			return
 		}
-		if errors.Is(err, domain.ErrChecklistNotDraft) {
+		if errors.Is(err, domain.ErrChecklistNotDraft) || errors.Is(err, domain.ErrChecklistIncomplete) {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 			return
 		}
@@ -277,7 +281,9 @@ func (s *Server) handleCompleteInspection(w http.ResponseWriter, r *http.Request
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":              "completed",
-		"score_pct":           score,
+		"score_pct":           score.ScorePct,
+		"score_status":        score.Status(),
+		"applicable_count":    score.ApplicableCount,
 		"auto_rectifications": autoRects,
 	})
 }

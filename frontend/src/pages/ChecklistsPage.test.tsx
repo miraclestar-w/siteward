@@ -1,6 +1,9 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { ChecklistsPage } from './ChecklistsPage'
+import { acceptanceDrafts, buildAcceptanceDraft, missingCriteria, routineTemplateId } from '../features/inspection/acceptanceDrafts'
 import { ChecklistEditorModal } from '../components/governance/ChecklistEditorModal'
 import type { ChecklistTemplate } from '../api/types'
 
@@ -116,5 +119,73 @@ describe('ChecklistEditorModal', () => {
       saveBtn!.click()
     })
     expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ id: 'tpl-v2', code: 'STD-NET-01' }))
+  })
+})
+
+describe('specialist acceptance drafts', () => {
+  let root: Root
+  let container: HTMLDivElement
+  let client: QueryClient
+  const template: ChecklistTemplate = {
+    ...buildAcceptanceDraft(acceptanceDrafts[0], []),
+    id: 'template', version: 1, status: 'draft', created_by: 'fixture',
+  }
+  function render(canApprove: boolean, record = template) {
+    client = new QueryClient({ defaultOptions: { queries: { enabled: false, staleTime: Infinity } } })
+    client.setQueryData(['gov-checklists'], { items: [record] })
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    act(() => root.render(
+      <QueryClientProvider client={client}>
+        <ChecklistsPage canApprove={canApprove} />
+      </QueryClientProvider>,
+    ))
+  }
+  function button(text: string) {
+    return Array.from(container.querySelectorAll('button')).find(b => b.textContent?.includes(text))
+  }
+  afterEach(() => {
+    act(() => root.unmount())
+    container.remove()
+    client.clear()
+  })
+  it('blocks publication and creates independent copies with an unused template code', () => {
+    render(true)
+    expect(button('待补 5 项通过条件')?.disabled).toBe(true)
+    for (const preset of acceptanceDrafts) {
+      act(() => button(preset.label)!.click())
+      const code = container.querySelector<HTMLInputElement>('input[placeholder*="STD-PWR"]')
+      expect(code?.value).toBe(preset.code + (preset.code === template.code.slice(0, -2) ? '-2' : '-1'))
+      expect(container.querySelectorAll('textarea[aria-label*="通过条件"]')).toHaveLength(preset.items.length)
+      expect(button('创建草稿模板')?.disabled).toBe(false)
+      act(() => button('取消')!.click())
+    }
+    expect(client.getQueryData(['gov-checklists'])).toEqual({ items: [template] })
+  })
+  it('requires a check item before an empty draft can be published', () => {
+    render(true, { ...template, items: [] })
+    expect(button('请先添加检查项')?.disabled).toBe(true)
+    expect(button('编辑条目')?.disabled).toBe(false)
+  })
+  it('does not show write controls to a reader', () => {
+    render(false)
+    expect(container.querySelector('[aria-label="专项验收草稿"]')).toBeNull()
+    expect(button('编辑条目')).toBeUndefined()
+    expect(button('待补')).toBeUndefined()
+  })
+  it('retains required conditions on copies and never defaults to a specialist template', () => {
+    const draft = buildAcceptanceDraft(acceptanceDrafts[1], [{ code: 'ENDPOINT-1' }, { code: 'ENDPOINT-2' }])
+    expect(draft.code).toBe('ENDPOINT-3')
+    draft.items[0].pass_criteria = ' '
+    expect(missingCriteria(draft.items[0])).toBe(true)
+    expect(buildAcceptanceDraft(acceptanceDrafts[1], []).items[0].pass_criteria).toContain('【待填')
+    const specialist: ChecklistTemplate = { ...template, ...draft, id: 'endpoint', status: 'approved' }
+    expect(routineTemplateId(null)).toBe('')
+    expect(routineTemplateId([template, specialist])).toBe('')
+    const routine = { ...specialist, id: 'routine', items: [{ ...draft.items[0], require_criteria: false, pass_criteria: '' }] }
+    expect(routineTemplateId([{ ...routine, items: [] }])).toBe('')
+    expect(routineTemplateId([specialist, routine])).toBe('routine')
+    expect(missingCriteria(routine.items[0])).toBe(false)
   })
 })

@@ -12,7 +12,10 @@ import (
 	"time"
 
 	"dcim/internal/domain"
+	"dcim/internal/filestore"
 	"dcim/internal/obs"
+	"dcim/internal/profile"
+	"dcim/internal/report"
 	"dcim/internal/service"
 	"dcim/internal/store"
 	"golang.org/x/crypto/bcrypt"
@@ -23,6 +26,14 @@ type Simulator interface {
 }
 
 type Server struct {
+	operations          *service.GovernanceOperationsService
+	netbox              *service.NetBoxImportService
+	attachments         *service.AttachmentService
+	plans               *service.InspectionPlanService
+	incidents           *service.IncidentService
+	reports             *service.MonthlyReportService
+	governanceOverview  *service.GovernanceOverviewService
+	ledger              *service.GovernanceLedgerService
 	checklists          *service.ChecklistService
 	inspections         *service.InspectionService
 	rectifications      *service.RectificationService
@@ -88,6 +99,14 @@ func NewServer(pg *store.PGStore, vm *store.VMClient, bus *store.Bus, cm Cluster
 		apiTokenTouched:  make(map[string]time.Time),
 	}
 	changed := func(actor, reason string) { s.autoSyncWikiAsync(&Claims{Username: actor}, reason) }
+	s.governanceOverview = service.NewGovernanceOverviewService(pg, pg)
+	s.ledger = service.NewGovernanceLedgerService(pg, changed)
+	s.operations = service.NewGovernanceOperationsService(pg)
+	s.netbox = service.NewNetBoxImportService(pg, profile.NetBoxConverter{})
+	s.attachments = service.NewAttachmentService(pg, filestore.NewAttachments(uploadDir))
+	s.plans = service.NewInspectionPlanService(pg)
+	s.incidents = service.NewIncidentService(pg, changed)
+	s.reports = service.NewMonthlyReportService(pg, report.Renderer{}, changed)
 	s.checklists = service.NewChecklistService(pg, changed)
 	s.inspections = service.NewInspectionService(pg, changed)
 	s.rectifications = service.NewRectificationService(pg, pg, changed)

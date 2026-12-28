@@ -117,8 +117,8 @@ func (f *inspectionFixture) GetInspectionDetail(context.Context, string) (*domai
 	f.reads++
 	return &domain.Inspection{ID: "inspection", LocationID: "room"}, nil
 }
-func (f *inspectionFixture) CompleteInspection(context.Context, string, string, string) (float64, int, error) {
-	return 75, 1, f.err
+func (f *inspectionFixture) CompleteInspection(context.Context, string, string, string) (domain.InspectionScore, int, error) {
+	return domain.ScoreInspection(3, 1), 1, f.err
 }
 
 func TestInspectionActorReadbackAndCompletionEffects(t *testing.T) {
@@ -141,8 +141,8 @@ func TestInspectionActorReadbackAndCompletionEffects(t *testing.T) {
 	}
 	fixture.err = nil
 	score, rects, err := svc.CompleteInspection(context.Background(), "inspection", "owner", "done")
-	if err != nil || score != 75 || rects != 1 || len(changes) != 1 || changes[0] != "owner:inspection_completed" {
-		t.Fatalf("completion: %.1f %d %v %v", score, rects, err, changes)
+	if err != nil || score.ScorePct == nil || *score.ScorePct != 75 || score.ApplicableCount != 4 || rects != 1 || len(changes) != 1 || changes[0] != "owner:inspection_completed" {
+		t.Fatalf("completion: %+v %d %v %v", score, rects, err, changes)
 	}
 }
 

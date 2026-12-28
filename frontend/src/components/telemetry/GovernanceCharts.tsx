@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import { echarts } from '../../lib/echartsCore'
 import type { GovernanceAnnotation, GovernanceTrendPoint } from '../../api/types'
 import { useECharts, useIsDarkMode } from '../../lib/useECharts'
@@ -38,7 +39,7 @@ export function StatSparklineCard({
   value: string | number
   unit?: string
   subtitle?: string
-  sparkline?: number[]
+  sparkline?: (number | null)[]
   tone?: 'emerald' | 'amber' | 'rose' | 'sky' | 'indigo'
   deltaText?: string
   onClick?: () => void
@@ -82,22 +83,22 @@ export function StatSparklineCard({
   }
   const c = palette[tone]
 
-  // Build smooth SVG sparkline path (zero ECharts instance overhead per KPI card)
-  const pts = sparkline.length >= 2 ? sparkline : [0, 0]
-  const minV = Math.min(...pts)
-  const maxV = Math.max(...pts)
-  const span = maxV - minV || 1
+  // A missing bucket breaks the line. A measured zero remains a point.
+  const values = sparkline.filter((value): value is number => value != null && Number.isFinite(value))
+  const minV = values.length ? Math.min(...values) : 0
+  const span = values.length ? Math.max(...values) - minV || 1 : 1
   const W = 220
   const H = 44
-  const coords = pts.map((v, i) => {
-    const x = (i / Math.max(1, pts.length - 1)) * W
-    const y = H - 5 - ((v - minV) / span) * (H - 12)
-    return { x, y }
+  const segments: { x: number; y: number }[][] = []
+  sparkline.forEach((value, index) => {
+    if (value == null || !Number.isFinite(value)) return
+    if (index === 0 || !Number.isFinite(sparkline[index - 1])) segments.push([])
+    segments[segments.length - 1].push({
+      x: sparkline.length === 1 ? W / 2 : (index / (sparkline.length - 1)) * W,
+      y: H - 5 - ((value - minV) / span) * (H - 12),
+    })
   })
-  const linePath = coords.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')
-  const areaPath = `${linePath} L${W},${H} L0,${H} Z`
-  const gradId = `spark-${tone}-${label.replace(/[^a-zA-Z0-9]/g, '')}`
-  const lastPt = coords[coords.length - 1]
+  const gradId = useId()
 
   return (
     <div
@@ -138,27 +139,38 @@ export function StatSparklineCard({
       )}
 
       {/* Embedded Sparkline */}
-      <div className="mt-2 -mx-1 h-[36px] relative">
-        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="w-full h-full overflow-visible">
+      {segments.length > 0 && (
+        <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="mt-2 w-full h-9 overflow-visible" aria-hidden>
           <defs>
             <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor={c.fillTop} />
               <stop offset="100%" stopColor={c.fillBottom} />
             </linearGradient>
           </defs>
-          <path d={areaPath} fill={`url(#${gradId})`} />
-          <path d={linePath} fill="none" stroke={c.stroke} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-          {lastPt && (
-            <circle cx={lastPt.x} cy={lastPt.y} r="3" fill={c.stroke} stroke="var(--bg-card)" strokeWidth="1.5" />
-          )}
+          {segments.map((segment) => {
+            const first = segment[0]
+            const last = segment[segment.length - 1]
+            const line = segment.map(({ x, y }, i) => `${ i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ')
+            return (
+              <g key={first.x}>
+                {segment.length > 1 && (
+                  <>
+                    <path d={`${line} L${last.x},${H} L${first.x},${H} Z`} fill={`url(#${gradId})`} />
+                    <path d={line} fill="none" stroke={c.stroke} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                  </>
+                )}
+                <circle cx={last.x} cy={last.y} r="3" fill={c.stroke} stroke="var(--bg-card)" strokeWidth="1.5" />
+              </g>
+            )
+          })}
         </svg>
-      </div>
+      )}
     </div>
   )
 }
 
 const ANN_META: Record<GovernanceAnnotation['category'], { color: string; short: string; label: string }> = {
-  inspection: { color: '#38bdf8', short: '检', label: '专项飞检' },
+  inspection: { color: '#38bdf8', short: '检', label: '验收与飞检' },
   rectification: { color: '#10b981', short: '闭', label: '整改闭环' },
   incident: { color: '#f43f5e', short: '故', label: '故障事件' },
   maintenance: { color: '#a855f7', short: '静', label: '维护静默' },
@@ -206,12 +218,14 @@ export function GovernanceTrendAnnotatedChart({
       const idx = dates.indexOf(dateKey)
       const primary = list[0]
       const meta = ANN_META[primary.category]
-      const compVal = trend[idx]?.compliance_pct ?? 90
+      const compVal = trend[idx]?.compliance_pct
       markLineData.push({
         xAxis: idx,
+        annotation: primary,
         lineStyle: { color: meta.color, type: 'dashed', width: 1.3, opacity: 0.75 },
         label: { show: false },
       })
+      if (compVal == null) return
       markPointData.push({
         name: primary.title,
         coord: [idx, compVal],
@@ -248,8 +262,8 @@ export function GovernanceTrendAnnotatedChart({
             const dayAnns = annsByDate.get(pt.date) ?? []
             const rows = [
               `<div style="font-weight:600;margin-bottom:6px;font-family:ui-monospace,monospace">${pt.date}</div>`,
-              `<div style="display:flex;justify-content:space-between;gap:16px"><span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#10b981;margin-right:6px"></span>治理合规率</span><b style="font-family:ui-monospace,monospace">${pt.compliance_pct.toFixed(1)}%</b></div>`,
-              `<div style="display:flex;justify-content:space-between;gap:16px"><span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#38bdf8;margin-right:6px"></span>平均风险分</span><b style="font-family:ui-monospace,monospace">${pt.avg_risk_score.toFixed(1)}</b></div>`,
+              `<div style="display:flex;justify-content:space-between;gap:16px"><span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#10b981;margin-right:6px"></span>治理合规率</span><b style="font-family:ui-monospace,monospace">${pt.compliance_pct == null ? '无有效样本' : pt.compliance_pct.toFixed(1) + '%'}</b></div>`,
+              `<div style="display:flex;justify-content:space-between;gap:16px"><span><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#38bdf8;margin-right:6px"></span>估算风险分</span><b style="font-family:ui-monospace,monospace">${pt.avg_risk_score.toFixed(1)}</b></div>`,
               `<div style="display:flex;justify-content:space-between;gap:16px"><span><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#f43f5e;margin-right:6px"></span>逾期隐患数</span><b style="font-family:ui-monospace,monospace">${pt.overdue_count}</b></div>`,
               `<div style="display:flex;justify-content:space-between;gap:16px"><span><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:#f59e0b;margin-right:6px"></span>在途整改</span><b style="font-family:ui-monospace,monospace">${pt.open_rectifications}</b></div>`,
             ]
@@ -290,7 +304,7 @@ export function GovernanceTrendAnnotatedChart({
           {
             type: 'value',
             name: '合规率 %',
-            min: 40,
+            min: 0,
             max: 100,
             nameTextStyle: { color: axisText, fontSize: 10, padding: [0, 0, 0, -14] },
             splitLine: { lineStyle: { color: gridColor, type: 'dashed' } },
@@ -309,8 +323,9 @@ export function GovernanceTrendAnnotatedChart({
           {
             name: '合规率 %',
             type: 'line',
+            connectNulls: false,
             yAxisIndex: 0,
-            smooth: 0.35,
+            smooth: false,
             showSymbol: true,
             symbol: 'circle',
             symbolSize: 5,
@@ -329,20 +344,7 @@ export function GovernanceTrendAnnotatedChart({
                 { offset: 1, color: 'rgba(16, 185, 129, 0.0)' },
               ]),
             },
-            markArea: {
-              silent: true,
-              data: [
-                [
-                  { yAxis: 90, itemStyle: { color: 'rgba(16, 185, 129, 0.05)' } },
-                  { yAxis: 100 },
-                ],
-                [
-                  { yAxis: 40, itemStyle: { color: 'rgba(244, 63, 94, 0.045)' } },
-                  { yAxis: 75 },
-                ],
-              ],
-            },
-            markLine: markLineData.length > 0 ? { silent: true, symbol: ['none', 'none'], data: markLineData } : undefined,
+            markLine: markLineData.length > 0 ? { silent: !onAnnotationClick, symbol: ['none', 'none'], data: markLineData } : undefined,
             markPoint:
               markPointData.length > 0
                 ? {
@@ -355,7 +357,7 @@ export function GovernanceTrendAnnotatedChart({
             data: trend.map((t) => t.compliance_pct),
           },
           {
-            name: '平均风险分',
+            name: '估算风险分',
             type: 'line',
             yAxisIndex: 0,
             smooth: 0.35,
@@ -387,7 +389,7 @@ export function GovernanceTrendAnnotatedChart({
     if (onAnnotationClick) {
       chart.on('click', (params: unknown) => {
         const p = params as { componentType?: string; data?: { annotation?: GovernanceAnnotation } | null }
-        if (p?.componentType === 'markPoint' && p?.data?.annotation) {
+        if ((p?.componentType === 'markPoint' || p?.componentType === 'markLine') && p.data?.annotation) {
           onAnnotationClick(p.data.annotation)
         }
       })

@@ -1,3 +1,4 @@
+import { measuredTrend, workplaceMetrics } from '../features/inspection/governanceMetrics'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft, Camera, Clock, Lock, Printer, ShieldCheck } from 'lucide-react'
 import { api } from '../api/client'
@@ -52,8 +53,9 @@ export function SnapshotViewPage({
   const workplaces = (ov?.workplaces ?? []).filter(
     (w) => !snap.scope_city || snap.scope_city === 'all' || w.city_name === snap.scope_city,
   )
-  const dualCount = workplaces.filter((w) => w.has_dual_circuits).length
-  const dualPct = workplaces.length > 0 ? (dualCount / workplaces.length) * 100 : 0
+  const metrics = workplaceMetrics(workplaces)
+  const trend = measuredTrend(analytics?.trend)
+  const historical = trend.length === 0 || trend.some((point) => point.sample_count == null)
   const riskBars = workplaces.slice(0, 8).map((w) => ({
     id: w.location_id,
     label: `${w.city_name}·${w.name}`,
@@ -125,44 +127,41 @@ export function SnapshotViewPage({
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
           <StatSparklineCard
             label="高危 / 必检职场"
-            value={ov?.high_risk_workplaces ?? 0}
-            unit={`/ ${ov?.total_workplaces ?? workplaces.length}`}
-            subtitle={`近 90 天累计故障 ${ov?.incidents_90d ?? 0} 起`}
-            sparkline={analytics?.risk_score_spark}
-            tone={(ov?.high_risk_workplaces ?? 0) > 0 ? 'rose' : 'emerald'}
+            value={metrics.highRisk}
+            unit={`/ ${metrics.total}`}
+            subtitle={`近 90 天累计故障 ${metrics.incidents} 起`}
+            tone={(metrics.highRisk) > 0 ? 'rose' : 'emerald'}
           />
           <StatSparklineCard
             label="在途整改 / 逾期"
-            value={ov?.open_rectifications ?? 0}
-            unit={`(${ov?.overdue_rectifications ?? 0} 逾期)`}
-            subtitle={`待复验 ${ov?.pending_verify_count ?? 0} 项`}
-            sparkline={analytics?.overdue_spark}
-            tone={(ov?.overdue_rectifications ?? 0) > 0 ? 'amber' : 'sky'}
+            value={metrics.open}
+            unit={`(${metrics.overdue} 逾期)`}
+            subtitle="按快照职场范围汇总"
+            tone={(metrics.overdue) > 0 ? 'amber' : 'sky'}
           />
           <StatSparklineCard
-            label="90 天滚动飞检覆盖"
-            value={(ov?.rolling_coverage_pct ?? 0).toFixed(1)}
-            unit="%"
-            subtitle={`时间窗口 ${snap.window_days} 天`}
-            sparkline={analytics?.compliance_spark}
+            label={historical ? '90 天检查覆盖（旧口径）' : '90 天有效检查覆盖'}
+            value={metrics.coverage?.toFixed(1) ?? '—'}
+            unit={metrics.coverage == null ? '' : '%'}
+            subtitle={`覆盖 ${metrics.covered} / ${metrics.total} 个职场`}
             tone="emerald"
           />
           <StatSparklineCard
-            label="主备双线合规率"
-            value={dualPct.toFixed(1)}
-            unit="%"
-            subtitle={`${dualCount} / ${workplaces.length} 职场已接入双线`}
-            sparkline={analytics?.incidents_spark}
-            tone={dualPct >= 80 ? 'sky' : 'amber'}
+            label="启用线路登记 ≥ 2 条"
+            value={metrics.dual}
+            unit={`/ ${metrics.total} 职场`}
+            subtitle="台账数量，不代表路径独立或切换达标"
+            tone="sky"
           />
         </div>
 
         {/* Trend + Gauge & Donut */}
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
           <div className="dcim-card p-5 xl:col-span-8 space-y-2">
-            <h2 className="text-sm font-semibold">治理合规趋势与事件标注（冻结时刻）</h2>
+            <h2 className="text-sm font-semibold">治理合规趋势与事件标注（快照前 {snap.window_days} 天）</h2>
+            {historical && <p className="text-xs text-amber-500">旧版快照没有样本数，已隐藏无法核实的合规率。历史覆盖率沿用原记录。</p>}
             <GovernanceTrendAnnotatedChart
-              trend={analytics?.trend ?? []}
+              trend={trend}
               annotations={analytics?.annotations ?? []}
               enabledCategories={{ inspection: true, rectification: true, incident: true, maintenance: true }}
               height={260}
@@ -170,8 +169,8 @@ export function SnapshotViewPage({
           </div>
           <div className="xl:col-span-4 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 gap-4">
             <div className="dcim-card p-4">
-              <div className="text-xs font-semibold mb-1">90 天飞检覆盖率</div>
-              <ComplianceThresholdGauge value={ov?.rolling_coverage_pct ?? 0} height={150} />
+              <div className="text-xs font-semibold mb-1">{historical ? '90 天检查覆盖率（旧口径）' : '90 天有效检查覆盖率'}</div>
+              {metrics.coverage == null ? <p className="text-xs text-slate-500">暂无职场</p> : <ComplianceThresholdGauge value={metrics.coverage} height={150} />}
             </div>
             <div className="dcim-card p-4">
               <div className="text-xs font-semibold mb-1">职场风险等级分布</div>

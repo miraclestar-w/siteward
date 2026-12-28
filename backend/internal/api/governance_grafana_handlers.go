@@ -99,7 +99,8 @@ func (s *Server) handleListEscalations(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListGovernanceSnapshots(w http.ResponseWriter, r *http.Request) {
-	items, err := s.pg.ListGovernanceSnapshots(r.Context(), 30)
+	scope := s.resolveGovernanceScope(r.Context(), ClaimsFromContext(r.Context()))
+	items, err := s.pg.ListGovernanceSnapshots(r.Context(), 30, scope)
 	if err != nil {
 		writeInternalError(w, "governance_grafana", err)
 		return
@@ -123,7 +124,12 @@ func (s *Server) handleCreateGovernanceSnapshot(w http.ResponseWriter, r *http.R
 	}
 
 	scope := s.resolveGovernanceScope(r.Context(), ClaimsFromContext(r.Context()))
-	ov, err := s.pg.BuildGovernanceOverview(r.Context(), s.telemetryEnabled, scope)
+	if scope.Restricted && len(scope.Locations) == 0 {
+		writeErr(w, http.StatusForbidden, "没有可分享的职场范围")
+		return
+	}
+	req.City = strings.TrimSpace(req.City)
+	ov, err := s.governanceOverview.BuildCity(r.Context(), s.telemetryEnabled, scope, req.City)
 	if err != nil {
 		writeInternalError(w, "governance_grafana", err)
 		return
@@ -159,7 +165,7 @@ func (s *Server) handleCreateGovernanceSnapshot(w http.ResponseWriter, r *http.R
 			"analytics": analytics,
 		},
 	}
-	if err := s.pg.CreateGovernanceSnapshot(r.Context(), snap); err != nil {
+	if err := s.pg.CreateGovernanceSnapshot(r.Context(), snap, scope); err != nil {
 		writeInternalError(w, "governance_grafana", err)
 		return
 	}
@@ -194,7 +200,12 @@ func (s *Server) handleDeleteGovernanceSnapshot(w http.ResponseWriter, r *http.R
 		writeErr(w, 400, "missing id")
 		return
 	}
-	if err := s.pg.DeleteGovernanceSnapshot(r.Context(), id); err != nil {
+	scope := s.resolveGovernanceScope(r.Context(), ClaimsFromContext(r.Context()))
+	if err := s.pg.DeleteGovernanceSnapshot(r.Context(), id, scope); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			writeErr(w, http.StatusNotFound, "snapshot not found")
+			return
+		}
 		writeInternalError(w, "governance_grafana", err)
 		return
 	}

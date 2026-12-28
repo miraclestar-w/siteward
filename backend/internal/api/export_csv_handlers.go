@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/csv"
-	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -11,17 +10,7 @@ import (
 )
 
 // sanitizeCSVCell neutralizes spreadsheet formula injection (=, +, -, @, tab, CR) on exported CSV cells.
-func sanitizeCSVCell(s string) string {
-	if s == "" {
-		return ""
-	}
-	switch s[0] {
-	case '=', '+', '-', '@', '\t', '\r':
-		return "'" + s
-	default:
-		return s
-	}
-}
+func sanitizeCSVCell(s string) string { return domain.SanitizeCSVCell(s) }
 
 // writeCSVDownload streams a UTF-8 BOM Excel-safe CSV attachment with every cell sanitized.
 func writeCSVDownload(w http.ResponseWriter, filename string, header []string, rows [][]string) {
@@ -111,11 +100,15 @@ func (s *Server) handleExportCircuitsCSV(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权导出非管辖职场专线"})
 		return
 	}
-	items, err := s.pg.ListCircuits(ctx, locID, scope)
+	items, err := s.ledger.ListCircuits(ctx, locID, scope)
 	if err != nil {
 		writeInternalError(w, "circuits.export_csv", err)
 		return
 	}
+	writeCircuitCSV(w, items)
+}
+
+func writeCircuitCSV(w http.ResponseWriter, items []domain.Circuit) {
 	rows := make([][]string, 0, len(items))
 	for _, it := range items {
 		expire := ""
@@ -124,26 +117,31 @@ func (s *Server) handleExportCircuitsCSV(w http.ResponseWriter, r *http.Request)
 		}
 		failover := ""
 		if it.LastFailoverSec != nil {
-			failover = fmt.Sprintf("%.1f", *it.LastFailoverSec)
+			failover = strconv.FormatFloat(*it.LastFailoverSec, 'f', -1, 64)
 		}
+		tested, imported := it.FailoverTimeCells()
 		rows = append(rows, []string{
-			it.LocationName,
+			it.LocationCode,
 			it.Carrier,
 			it.CircuitCode,
 			it.Role,
 			strconv.Itoa(it.BandwidthMbps),
+			it.Status,
+			failover,
+			tested,
+			imported,
+			it.LocationName,
 			it.GatewayDeviceName,
 			it.GatewayInterface,
 			it.VendorName,
 			expire,
-			failover,
-			it.Status,
 		})
 	}
 	fn := "siteward-circuits-" + time.Now().Format("20060102-1504") + ".csv"
 	writeCSVDownload(w, fn, []string{
-		"机房/职场", "运营商", "电路编号", "线路角色", "带宽(Mbps)",
-		"接入网关", "接入端口", "维保服务商", "合同到期日", "最近切换耗时(s)", "状态",
+		"职场编码", "运营商", "电路编号", "线路角色", "带宽(Mbps)", "状态",
+		"最近切换耗时(s)", "切换测试时间", "切换记录导入时间", "机房/职场",
+		"接入网关", "接入端口", "维保服务商", "合同到期日",
 	}, rows)
 }
 

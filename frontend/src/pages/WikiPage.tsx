@@ -161,6 +161,8 @@ export function WikiPage({ canWrite, canApprove, isAdmin }: Props) {
   const pages = useMemo(() => wikiOv?.pages ?? [], [wikiOv?.pages])
   const qas = useMemo(() => wikiOv?.qas ?? [], [wikiOv?.qas])
   const runs = wikiOv?.runs ?? []
+  const sharedAccess = wikiOv?.shared_access === true
+  const canEditWiki = sharedAccess && canApprove
 
   const groupedSections = useMemo(() => {
     const map = new Map<string, WikiSyncPage[]>()
@@ -214,7 +216,7 @@ export function WikiPage({ canWrite, canApprove, isAdmin }: Props) {
               <Download size={13} />
               <span>导出 Markdown 知识库 (.zip)</span>
             </a>
-            {canApprove && (
+            {canEditWiki && (
               <button
                 type="button"
                 disabled={syncMut.isPending}
@@ -252,14 +254,16 @@ export function WikiPage({ canWrite, canApprove, isAdmin }: Props) {
             <BookOpen size={13} />
             <span>运维 QA 知识库 ({qas.length})</span>
           </button>
-          <button
-            type="button"
-            onClick={() => setTab('sync')}
-            className={`sw-tab py-1.5 px-3 inline-flex items-center gap-1.5 ${tab === 'sync' ? 'sw-tab-active' : ''}`}
-          >
-            <Settings2 size={13} />
-            <span>同步通道与历史 ({runs.length})</span>
-          </button>
+          {sharedAccess && (
+            <button
+              type="button"
+              onClick={() => setTab('sync')}
+              className={`sw-tab py-1.5 px-3 inline-flex items-center gap-1.5 ${tab === 'sync' ? 'sw-tab-active' : ''}`}
+            >
+              <Settings2 size={13} />
+              <span>同步通道与历史 ({runs.length})</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -269,7 +273,7 @@ export function WikiPage({ canWrite, canApprove, isAdmin }: Props) {
           <div className="dcim-card p-4 lg:col-span-3 space-y-4 min-w-0">
             <div className="flex items-center justify-between gap-2">
               <div className="text-xs font-semibold">5 大知识库目录树</div>
-              {canApprove && (
+              {canEditWiki && (
                 <button
                   type="button"
                   onClick={() => {
@@ -327,7 +331,7 @@ export function WikiPage({ canWrite, canApprove, isAdmin }: Props) {
           <WikiPageDocViewer
             key={creatingDoc ? '__new__' : (activeDoc?.doc_key || '__none__')}
             activeDoc={activeDoc}
-            creatingDoc={creatingDoc}
+            creatingDoc={creatingDoc && canEditWiki}
             onFinishCreate={(docKey) => {
               setCreatingDoc(false)
               if (docKey) setSelectedDocKey(docKey)
@@ -336,7 +340,8 @@ export function WikiPage({ canWrite, canApprove, isAdmin }: Props) {
             onCancelCreate={() => setCreatingDoc(false)}
             selectedVersion={selectedVersion}
             onSelectVersion={setSelectedVersion}
-            canEdit={canApprove}
+            canEdit={canEditWiki}
+            canViewHistory={sharedAccess}
             copiedKey={copiedKey}
             onCopy={(md, key) => {
               void navigator.clipboard.writeText(md)
@@ -651,7 +656,7 @@ export function WikiPage({ canWrite, canApprove, isAdmin }: Props) {
       )}
 
       {/* Tab 3: External Wiki Adapter Config & Sync History */}
-      {tab === 'sync' && (
+      {sharedAccess && tab === 'sync' && (
         <div className="space-y-5 text-xs">
           {isAdmin && (
             <div className="dcim-card p-5 space-y-4">
@@ -781,4 +786,3 @@ export function WikiPage({ canWrite, canApprove, isAdmin }: Props) {
     </div>
   )
 }
-

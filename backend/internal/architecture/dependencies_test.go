@@ -21,6 +21,17 @@ func TestLayerDependencies(t *testing.T) {
 		"scheduler": {"api": true, "cluster": true},
 		"cluster":   {"api": true, "poller": true, "scheduler": true, "simulator": true},
 	}
+	serviceHandlers := map[string]bool{
+		"api/attachment_handlers.go":            true,
+		"api/evidence_bundle_handlers.go":       true,
+		"api/governance_adapter_handlers.go":    true,
+		"api/governance_handlers.go":            true,
+		"api/governance_incident_handlers.go":   true,
+		"api/governance_operations_handlers.go": true,
+		"api/governance_report_handlers.go":     true,
+		"api/governance_workflow_handlers.go":   true,
+		"api/inspection_plan_handlers.go":       true,
+	}
 	err := filepath.WalkDir("..", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -37,14 +48,14 @@ func TestLayerDependencies(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if filepath.ToSlash(rel) == "api/governance_workflow_handlers.go" {
+		serviceHandler := serviceHandlers[filepath.ToSlash(rel)]
+		if serviceHandler {
 			ast.Inspect(file, func(node ast.Node) bool {
 				selector, ok := node.(*ast.SelectorExpr)
 				if !ok {
 					return true
 				}
-				receiver, ok := selector.X.(*ast.Ident)
-				if ok && receiver.Name == "s" && (selector.Sel.Name == "pg" || selector.Sel.Name == "autoSyncWikiAsync") {
+				if selector.Sel.Name == "pg" || selector.Sel.Name == "autoSyncWikiAsync" {
 					t.Errorf("%s: workflow handlers must call services instead of %s", rel, selector.Sel.Name)
 				}
 				return true
@@ -55,18 +66,21 @@ func TestLayerDependencies(t *testing.T) {
 			if err != nil {
 				return err
 			}
+			if serviceHandler && (target == "os" || target == "io/ioutil") {
+				t.Errorf("%s: file operations must stay behind the file storage interface", rel)
+			}
 			if !strings.HasPrefix(target, "dcim/internal/") {
 				continue
 			}
 			dependency := strings.Split(strings.TrimPrefix(target, "dcim/internal/"), "/")[0]
 			blocked := forbidden[layer][dependency]
-			if filepath.ToSlash(rel) == "api/governance_workflow_handlers.go" && dependency == "store" {
+			if serviceHandler && dependency == "store" {
 				blocked = true
 			}
 			if layer == "domain" || layer == "obs" {
 				blocked = true
 			}
-			if layer == "service" || layer == "profile" {
+			if layer == "service" || layer == "profile" || layer == "report" || layer == "filestore" {
 				blocked = dependency != "domain"
 			}
 			if blocked {

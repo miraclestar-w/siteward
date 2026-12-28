@@ -198,25 +198,22 @@ func (s *PGStore) BuildFullExcelWorkbook(ctx context.Context) ([]byte, error) {
 	})
 
 	// 3. 专线台账 (Headers intentionally match import order so exported sheet can be edited & re-imported!)
-	circuitRows := [][]any{}
-	if rows, err := s.Pool.Query(ctx, `
-		SELECT l.code, c.carrier, c.circuit_code, c.role, c.bandwidth_mbps, c.status, COALESCE(c.last_failover_sec, 0)
-		FROM circuits c
-		JOIN locations l ON l.id = c.location_id
-		ORDER BY l.code, c.circuit_code`); err == nil {
-		for rows.Next() {
-			var lc, car, cc, role, st string
-			var bw int
-			var fo float64
-			if rows.Scan(&lc, &car, &cc, &role, &bw, &st, &fo) == nil {
-				circuitRows = append(circuitRows, []any{lc, car, cc, role, bw, st, fo})
-			}
+	circuits, err := s.ListCircuits(ctx, "", nil)
+	if err != nil {
+		return nil, fmt.Errorf("export circuits: %w", err)
+	}
+	circuitRows := make([][]any, 0, len(circuits))
+	for _, c := range circuits {
+		var seconds any
+		if c.LastFailoverSec != nil {
+			seconds = *c.LastFailoverSec
 		}
-		rows.Close()
+		tested, imported := c.FailoverTimeCells()
+		circuitRows = append(circuitRows, []any{c.LocationCode, c.Carrier, c.CircuitCode, c.Role, c.BandwidthMbps, c.Status, seconds, tested, imported})
 	}
 	sheets = append(sheets, ExcelSheetSpec{
 		Name:    "专线台账",
-		Headers: []string{"location_code", "carrier", "circuit_code", "role", "bandwidth_mbps", "status", "last_failover_sec"},
+		Headers: []string{"location_code", "carrier", "circuit_code", "role", "bandwidth_mbps", "status", "last_failover_sec", "last_failover_tested", "last_failover_imported_at"},
 		Rows:    circuitRows,
 	})
 

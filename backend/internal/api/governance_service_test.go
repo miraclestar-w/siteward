@@ -31,9 +31,9 @@ func (f *httpInspectionRepository) UpdateInspectionItem(context.Context, string,
 	f.updates++
 	return nil
 }
-func (f *httpInspectionRepository) CompleteInspection(context.Context, string, string, string) (float64, int, error) {
+func (f *httpInspectionRepository) CompleteInspection(context.Context, string, string, string) (domain.InspectionScore, int, error) {
 	f.completions++
-	return 80, 1, nil
+	return domain.ScoreInspection(4, 1), 1, nil
 }
 
 func workflowRequest(method, id, body string, claims *Claims) *http.Request {

@@ -73,7 +73,7 @@ const MENU_GROUPS: NavGroup[] = [
     title: '职场治理',
     items: [
       { key: 'checklists', label: '验收标准', icon: BookCheck },
-      { key: 'inspections', label: '现场飞检', icon: ClipboardCheck },
+      { key: 'inspections', label: '验收与飞检', icon: ClipboardCheck },
       { key: 'rectifications', label: '整改单', icon: Wrench },
       { key: 'incidents', label: '故障与月报', icon: FileBarChart2 },
       { key: 'wiki', label: '知识库与 QA', icon: BookOpenText },

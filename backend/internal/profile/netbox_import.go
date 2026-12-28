@@ -421,3 +421,10 @@ func inferCategoryFromNetBox(model string, ifCnt, frontPortCnt int) string {
 		return "switch"
 	}
 }
+
+// NetBoxConverter is the conversion adapter injected into import use cases.
+type NetBoxConverter struct{}
+
+func (NetBoxConverter) Convert(raw []byte, category string) (domain.DeviceProfile, string, error) {
+	return ConvertNetBoxToProfile(raw, category)
+}

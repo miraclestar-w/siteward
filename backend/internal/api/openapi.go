@@ -167,6 +167,18 @@ func (s *Server) buildOpenAPISpec() map[string]any {
 				"get":  map[string]any{"tags": []string{"Inspections"}, "summary": "List inspection sheets (site-scoped)", "responses": map[string]any{"200": map[string]any{"description": "Inspection list"}}},
 				"post": map[string]any{"tags": []string{"Inspections"}, "summary": "Create inspection sheet from checklist template", "responses": map[string]any{"201": map[string]any{"description": "Created"}}},
 			},
+			"/api/v1/governance/inspections/{id}/complete": map[string]any{
+				"parameters": []any{map[string]any{"name": "id", "in": "path", "required": true, "schema": map[string]any{"type": "string", "format": "uuid"}}},
+				"post": map[string]any{"tags": []string{"Inspections"}, "summary": "Archive the inspection and open rectifications for failed items",
+					"responses": map[string]any{"200": map[string]any{"description": "No applicable items yields a null score, not a passing grade.",
+						"content": map[string]any{"application/json": map[string]any{"schema": map[string]any{"type": "object", "properties": map[string]any{
+							"score_pct":           map[string]any{"type": []string{"number", "null"}},
+							"score_status":        map[string]any{"enum": []string{"scored", "no_sample"}},
+							"applicable_count":    map[string]any{"type": "integer"},
+							"auto_rectifications": map[string]any{"type": "integer"},
+							"status":              map[string]any{"const": "completed"},
+						}}}}}}},
+			},
 			"/api/v1/governance/inspections/{id}/items/{itemId}": map[string]any{
 				"patch": map[string]any{"tags": []string{"Inspections"}, "summary": "Update single inspection checklist item result, notes, and photo evidence", "responses": map[string]any{"200": map[string]any{"description": "Updated"}}},
 			},

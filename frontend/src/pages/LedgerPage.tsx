@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
+import type { Circuit } from '../api/types'
 import { StatusBadge } from '../components/ui/StatusBadge'
 import { DonutBreakdownChart, GroupedBarChart, HorizontalBarChart } from '../components/telemetry/GovernanceCharts'
 import { LedgerCablingTab, LedgerPrintersTab } from '../components/ledger/LedgerAuxTabs'
@@ -11,6 +12,37 @@ interface Props {
   canApprove?: boolean
   onOpenRoom: (roomId: string) => void
   onOpenDevice: (deviceId: string) => void
+}
+
+const ledgerTime = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+})
+
+function recordedTime(value?: string) {
+  if (!value) return null
+  const millis = Date.parse(value)
+  return Number.isFinite(millis) ? ledgerTime.format(millis) : null
+}
+
+function FailoverRecord({ circuit }: { circuit: Circuit }) {
+  const seconds = circuit.last_failover_sec
+  if (seconds == null) return <span style={{ color: 'var(--text-3)' }}>未实测</span>
+
+  const tested = recordedTime(circuit.last_failover_tested)
+  const imported = recordedTime(circuit.last_failover_imported_at)
+  return (
+    <div className="space-y-0.5 text-[11px]">
+      <div className="text-xs font-medium">
+        {seconds} 秒{seconds === 0 && <span className="font-sans">（精度内未检出中断）</span>}
+      </div>
+      {tested
+        ? <div>测试 {tested}{!imported && <span className="ml-1 text-amber-500">来源待核</span>}</div>
+        : <div className="text-amber-500">测试时间未知</div>}
+      {imported && <div style={{ color: 'var(--text-3)' }}>导入 {imported}</div>}
+    </div>
+  )
 }
 
 export function LedgerPage({ canWrite, canApprove = false, onOpenRoom, onOpenDevice }: Props) {
@@ -30,7 +62,7 @@ export function LedgerPage({ canWrite, canApprove = false, onOpenRoom, onOpenDev
   // Quick Add Circuit / CSV Import / Vendor / Zone Forms
   const [showAdd, setShowAdd] = useState(false)
   const [showCSV, setShowCSV] = useState(false)
-  const [csvText, setCsvText] = useState('ROOM-BJ-A3F,中国电信,BJA-CT-888,backup,500,active,2.1')
+  const [csvText, setCsvText] = useState('')
   const [csvRes, setCsvRes] = useState<{ applied: number; warnings?: string[] } | null>(null)
   const [locId, setLocId] = useState('')
   const [carrier, setCarrier] = useState('中国联通')
@@ -75,6 +107,7 @@ export function LedgerPage({ canWrite, canApprove = false, onOpenRoom, onOpenDev
       void qc.invalidateQueries({ queryKey: ['gov-circuits'] })
       void qc.invalidateQueries({ queryKey: ['gov-overview'] })
     },
+    onError: (err) => setCsvRes({ applied: 0, warnings: [err.message] }),
   })
 
   const addVendorMut = useMutation({
@@ -216,16 +249,27 @@ export function LedgerPage({ canWrite, canApprove = false, onOpenRoom, onOpenDev
                 className="hidden"
                 onChange={async (e) => {
                   const f = e.target.files?.[0]
-                  if (f) setCsvText(await f.text())
+                  if (f) {
+                    setCsvText(await f.text())
+                    setCsvRes(null)
+                  }
                 }}
               />
             </label>
           </div>
+          <p style={{ color: 'var(--text-2)' }}>
+            切换耗时可填 0。只填耗时会将本次测试时间记为未知，两项都留空会保留已有记录。
+            时间支持 RFC3339 或上海时间 YYYY-MM-DD HH:MM:SS。导入时间由系统记录。
+          </p>
           <textarea
             rows={4}
             value={csvText}
-            onChange={(e) => setCsvText(e.target.value)}
-            placeholder="职场编码,运营商,专线号,主备(primary/backup),带宽(Mbps),状态(active/degraded/down),切换耗时(秒)"
+            onChange={(e) => {
+              setCsvText(e.target.value)
+              setCsvRes(null)
+            }}
+            aria-label="专线 CSV 内容"
+            placeholder={'职场编码,运营商,电路编号,线路角色,带宽(Mbps),状态,切换耗时(秒),切换测试时间\nROOM-01,运营商A,LINE-A,primary,500,active,0.025,2025-01-01T08:00:00+08:00'}
             className="w-full dcim-subcard p-2.5 font-mono"
             style={{ color: 'var(--text)' }}
           />
@@ -233,7 +277,7 @@ export function LedgerPage({ canWrite, canApprove = false, onOpenRoom, onOpenDev
             <span className="font-mono" style={{ color: 'var(--text-3)' }}>
               {csvRes
                 ? `已导入/更新 ${csvRes.applied} 条${csvRes.warnings?.length ? ` · 提示：${csvRes.warnings.join('；')}` : ''}`
-                : '格式：职场编码,运营商,专线号,主备,带宽,状态,切换秒数'}
+                : '格式：职场编码,运营商,电路编号,线路角色,带宽,状态,切换秒数,切换测试时间（可选）'}
             </span>
             <button
               disabled={!csvText.trim() || importCsvMut.isPending}
@@ -380,12 +424,14 @@ export function LedgerPage({ canWrite, canApprove = false, onOpenRoom, onOpenDev
           {(() => {
             const items = circuitsData?.items ?? []
             const carrierBw = new Map<string, number>()
-            let tested = 0
+            let dated = 0
+            let undated = 0
             let untested = 0
             items.forEach((c) => {
               carrierBw.set(c.carrier, (carrierBw.get(c.carrier) || 0) + c.bandwidth_mbps)
-              if (c.last_failover_sec && c.last_failover_sec > 0) tested++
-              else untested++
+              if (c.last_failover_sec == null) untested++
+              else if (recordedTime(c.last_failover_tested)) dated++
+              else undated++
             })
             const palette = ['#6366f1', '#38bdf8', '#10b981', '#f59e0b', '#a855f7']
             const bwBars = Array.from(carrierBw.entries()).map(([name, val], idx) => ({
@@ -400,14 +446,15 @@ export function LedgerPage({ canWrite, canApprove = false, onOpenRoom, onOpenDev
                   <HorizontalBarChart items={bwBars} unit="M" height={190} />
                 </div>
                 <div className="dcim-card p-5 lg:col-span-5">
-                  <h3 className="text-sm font-semibold mb-2">主备切换实测覆盖</h3>
+                  <h3 className="text-sm font-semibold mb-2">主备切换记录</h3>
                   <DonutBreakdownChart
                     height={190}
                     centerValue={items.length}
                     centerLabel="专线总数"
                     slices={[
-                      { name: '已实测切换', value: tested, color: '#10b981' },
-                      { name: '待实测', value: untested, color: '#f59e0b' },
+                      { name: '有测试时间', value: dated, color: '#38bdf8' },
+                      { name: '测试时间未知', value: undated, color: '#f59e0b' },
+                      { name: '未实测', value: untested, color: '#64748b' },
                     ]}
                   />
                 </div>
@@ -416,6 +463,9 @@ export function LedgerPage({ canWrite, canApprove = false, onOpenRoom, onOpenDev
           })()}
 
           <div className="dcim-card p-3.5 sm:p-5">
+            <p className="mb-3 text-xs" style={{ color: 'var(--text-3)' }}>
+              时间均为上海时间。旧记录的测试时间可能来自导入，使用前请核对原始报告。
+            </p>
             {/* Mobile Circuit Cards */}
             <div className="md:hidden space-y-2.5 text-xs">
               {(circuitsData?.items ?? []).map((c) => (
@@ -430,8 +480,8 @@ export function LedgerPage({ canWrite, canApprove = false, onOpenRoom, onOpenDev
                     <StatusBadge status={c.status === 'active' ? 'online' : 'warning'} label={c.status} />
                   </div>
                   <div className="grid grid-cols-2 gap-1.5 text-[11px] font-mono pt-1.5 border-t" style={{ borderColor: 'var(--border)' }}>
-                    <div className={c.last_failover_sec && c.last_failover_sec > 0 ? 'text-emerald-500' : 'text-amber-500'}>
-                      切换：{c.last_failover_sec && c.last_failover_sec > 0 ? `${c.last_failover_sec.toFixed(1)} 秒` : '未实测'}
+                    <div className="col-span-2">
+                      <FailoverRecord circuit={c} />
                     </div>
                     <div style={{ color: 'var(--text-3)' }}>到期：{c.contract_expire || '-'}</div>
                     {c.gateway_device_id && (
@@ -454,7 +504,7 @@ export function LedgerPage({ canWrite, canApprove = false, onOpenRoom, onOpenDev
                   <th className="py-2 pr-3">运营商 / 专线号</th>
                 <th className="py-2 pr-3">主备 / 带宽</th>
                 <th className="py-2 pr-3">接入设备与端口</th>
-                <th className="py-2 pr-3">上次切换耗时</th>
+                <th className="py-2 pr-3">切换耗时与时间</th>
                 <th className="py-2 pr-3">合同到期</th>
                 <th className="py-2">状态</th>
               </tr>
@@ -482,12 +532,8 @@ export function LedgerPage({ canWrite, canApprove = false, onOpenRoom, onOpenDev
                       '-'
                     )}
                   </td>
-                  <td className="py-3 pr-3">
-                    {c.last_failover_sec && c.last_failover_sec > 0 ? (
-                      <span className="text-emerald-500">{c.last_failover_sec.toFixed(1)} 秒</span>
-                    ) : (
-                      <span className="text-amber-500">未实测</span>
-                    )}
+                  <td className="py-3 pr-3 whitespace-nowrap">
+                    <FailoverRecord circuit={c} />
                   </td>
                   <td className="py-3 pr-3">{c.contract_expire || '-'}</td>
                   <td className="py-3">

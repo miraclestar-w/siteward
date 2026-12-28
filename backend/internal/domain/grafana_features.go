@@ -4,13 +4,14 @@ import "time"
 
 // GovernanceTrendPoint represents a single bucket on the governance compliance & risk time-series chart.
 type GovernanceTrendPoint struct {
-	Date                 string  `json:"date"`
-	CompliancePct        float64 `json:"compliance_pct"`
-	AvgRiskScore         float64 `json:"avg_risk_score"`
-	OpenRectifications   int     `json:"open_rectifications"`
-	OverdueCount         int     `json:"overdue_count"`
-	InspectionsCompleted int     `json:"inspections_completed"`
-	IncidentsCount       int     `json:"incidents_count"`
+	Date                 string   `json:"date"`
+	SampleCount          int      `json:"sample_count"`
+	CompliancePct        *float64 `json:"compliance_pct"`
+	AvgRiskScore         float64  `json:"avg_risk_score"`
+	OpenRectifications   int      `json:"open_rectifications"`
+	OverdueCount         int      `json:"overdue_count"`
+	InspectionsCompleted int      `json:"inspections_completed"`
+	IncidentsCount       int      `json:"incidents_count"`
 }
 
 // GovernanceAnnotation represents a Grafana-style vertical timeline annotation overlaid on trend charts.
@@ -44,7 +45,7 @@ type GovernanceAnalyticsResponse struct {
 	City              string                      `json:"city"`
 	Trend             []GovernanceTrendPoint      `json:"trend"`
 	Annotations       []GovernanceAnnotation      `json:"annotations"`
-	ComplianceSpark   []float64                   `json:"compliance_spark"`
+	ComplianceSpark   []*float64                  `json:"compliance_spark"`
 	OverdueSpark      []float64                   `json:"overdue_spark"`
 	IncidentsSpark    []float64                   `json:"incidents_spark"`
 	RiskScoreSpark    []float64                   `json:"risk_score_spark"`

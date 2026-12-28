@@ -70,7 +70,8 @@ type WikiSyncRun struct {
 }
 
 type WikiOverviewPayload struct {
-	Pages []WikiSyncPage `json:"pages"`
-	QAs   []KnowledgeQA  `json:"qas"`
-	Runs  []WikiSyncRun  `json:"runs"`
+	SharedAccess bool           `json:"shared_access"`
+	Pages        []WikiSyncPage `json:"pages"`
+	QAs          []KnowledgeQA  `json:"qas"`
+	Runs         []WikiSyncRun  `json:"runs"`
 }

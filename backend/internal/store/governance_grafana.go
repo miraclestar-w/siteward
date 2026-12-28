@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"dcim/internal/domain"
 )
@@ -253,6 +254,14 @@ func (s *PGStore) GetEscalationPolicy(ctx context.Context) (domain.GovernanceEsc
 }
 
 func (s *PGStore) SaveEscalationPolicy(ctx context.Context, p *domain.GovernanceEscalationPolicy) error {
+	return saveEscalationPolicy(ctx, s.Pool, p)
+}
+
+type policyExecutor interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}
+
+func saveEscalationPolicy(ctx context.Context, db policyExecutor, p *domain.GovernanceEscalationPolicy) error {
 	if p.ID == "" {
 		p.ID = "default"
 	}
@@ -268,7 +277,7 @@ func (s *PGStore) SaveEscalationPolicy(ctx context.Context, p *domain.Governance
 	if strings.TrimSpace(p.UpdatedBy) == "" {
 		p.UpdatedBy = "admin"
 	}
-	_, err := s.Pool.Exec(ctx, `
+	_, err := db.Exec(ctx, `
 		INSERT INTO governance_escalation_policies (
 			id, enabled, l1_overdue_days, l2_overdue_days, l2_cc_role, respect_maintenance_silence, updated_by, updated_at
 		) VALUES ($1,$2,$3,$4,$5,$6,$7,now())
@@ -298,10 +307,14 @@ func (s *PGStore) EvaluateRectificationEscalations(ctx context.Context, scope *d
 		return nil, domain.GovernanceEscalationSummary{}, err
 	}
 
-	now := time.Now().UTC()
+	items, summary := evaluateEscalations(recs, silences, policy, time.Now().In(ShanghaiLoc))
+	return items, summary, nil
+}
+
+func evaluateEscalations(recs []domain.Rectification, silences []domain.MaintenanceWindow, policy domain.GovernanceEscalationPolicy, now time.Time) ([]domain.RectificationEscalationItem, domain.GovernanceEscalationSummary) {
 	activeSilences := make([]domain.MaintenanceWindow, 0)
 	for _, mw := range silences {
-		if !now.Before(mw.StartAt) && !!now.Before(mw.EndAt) {
+		if !now.Before(mw.StartAt) && now.Before(mw.EndAt) {
 			activeSilences = append(activeSilences, mw)
 		}
 	}
@@ -338,7 +351,7 @@ func (s *PGStore) EvaluateRectificationEscalations(ctx context.Context, scope *d
 		return items[i].OverdueDays > items[j].OverdueDays
 	})
 
-	return items, summary, nil
+	return items, summary
 }
 
 // GetGovernanceAnalytics builds Grafana-style time-series trends, event annotations, sparklines, and breakdowns.
@@ -347,13 +360,19 @@ func (s *PGStore) GetGovernanceAnalytics(ctx context.Context, telemetryEnabled b
 		windowDays = 30
 	}
 
-	ov, err := s.BuildGovernanceOverview(ctx, telemetryEnabled, scope)
+	data, err := s.LoadGovernanceOverview(ctx, scope)
 	if err != nil {
 		return nil, err
 	}
-	inspections, err := s.ListInspections(ctx, "", scope)
-	if err != nil {
-		return nil, err
+	now := time.Now().In(ShanghaiLoc)
+	scope = data.ScopeForCity(scope, city)
+	ov := domain.BuildGovernanceOverview(data, telemetryEnabled, scope, now)
+	var inspections []domain.Inspection
+	if scope == nil || scope.VendorID == "" {
+		inspections, err = s.ListInspections(ctx, "", scope)
+		if err != nil {
+			return nil, err
+		}
 	}
 	recs, err := s.ListRectifications(ctx, "", "", "", scope)
 	if err != nil {
@@ -367,39 +386,31 @@ func (s *PGStore) GetGovernanceAnalytics(ctx context.Context, telemetryEnabled b
 	if err != nil {
 		return nil, err
 	}
-	_, escSummary, err := s.EvaluateRectificationEscalations(ctx, scope)
+	policy, err := s.GetEscalationPolicy(ctx)
 	if err != nil {
 		return nil, err
 	}
-
-	// Build city location filter set if city != ""
-	allowedLocs := map[string]bool{}
-	workplaces := make([]domain.WorkplaceRiskSummary, 0, len(ov.Workplaces))
+	// Vendor lists are also filtered by assignment. Keep only authorized
+	// locations in the selected city for both the chart and escalation counts.
+	if scope != nil && scope.VendorID != "" {
+		visible := recs[:0]
+		for _, r := range recs {
+			if scope.AllowsLocation(r.LocationID) {
+				visible = append(visible, r)
+			}
+		}
+		recs = visible
+	}
+	_, escSummary := evaluateEscalations(recs, silences, policy, now)
 	riskDist := map[string]int{"critical": 0, "high": 0, "medium": 0, "low": 0}
 	var avgRiskSum float64
 	for _, w := range ov.Workplaces {
-		if city != "" && city != "all" && w.CityName != city {
-			continue
-		}
-		workplaces = append(workplaces, w)
-		allowedLocs[w.LocationID] = true
-		if w.PrimaryRoomID != "" {
-			allowedLocs[w.PrimaryRoomID] = true
-		}
 		riskDist[w.RiskTier]++
 		avgRiskSum += float64(w.RiskScore)
 	}
-	filterByCity := city != "" && city != "all"
-	locAllowed := func(locID string) bool {
-		if !filterByCity {
-			return true
-		}
-		return allowedLocs[locID]
-	}
-
-	baseAvgRisk := 25.0
-	if len(workplaces) > 0 {
-		baseAvgRisk = avgRiskSum / float64(len(workplaces))
+	baseAvgRisk := 0.0
+	if len(ov.Workplaces) > 0 {
+		baseAvgRisk = avgRiskSum / float64(len(ov.Workplaces))
 	}
 
 	// Choose bucket granularity so charts stay clean (10-15 points across any window)
@@ -412,8 +423,7 @@ func (s *PGStore) GetGovernanceAnalytics(ctx context.Context, telemetryEnabled b
 		numBuckets = 12
 	}
 
-	now := time.Now().UTC()
-	endDay := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	endDay := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, ShanghaiLoc)
 	startDay := endDay.AddDate(0, 0, -(windowDays - 1))
 	stepDays := float64(windowDays) / float64(numBuckets)
 
@@ -456,9 +466,6 @@ func (s *PGStore) GetGovernanceAnalytics(ctx context.Context, telemetryEnabled b
 	scoreSums := make([]float64, numBuckets)
 	scoreCounts := make([]int, numBuckets)
 	for _, ins := range inspections {
-		if !locAllowed(ins.LocationID) {
-			continue
-		}
 		ts := ins.CreatedAt
 		if ins.CompletedAt != nil {
 			ts = *ins.CompletedAt
@@ -471,9 +478,9 @@ func (s *PGStore) GetGovernanceAnalytics(ctx context.Context, telemetryEnabled b
 				scoreCounts[idx]++
 			}
 			sev := "info"
-			scoreStr := "已完成"
+			scoreStr := ins.ScoreLabel()
 			if ins.ScorePct != nil {
-				scoreStr = fmt.Sprintf("得分 %.0f%%", *ins.ScorePct)
+				scoreStr = "得分 " + scoreStr
 				if *ins.ScorePct < 75 {
 					sev = "warning"
 				}
@@ -484,7 +491,7 @@ func (s *PGStore) GetGovernanceAnalytics(ctx context.Context, telemetryEnabled b
 				OccurredAt:   ts.Format(time.RFC3339),
 				Category:     "inspection",
 				Severity:     sev,
-				Title:        fmt.Sprintf("飞检归档 · %s", ins.LocationName),
+				Title:        fmt.Sprintf("检查归档 · %s", ins.LocationName),
 				Detail:       fmt.Sprintf("%s（%s，异常 %d 项）", ins.Code, scoreStr, ins.FailCount),
 				LocationID:   ins.LocationID,
 				LocationName: ins.LocationName,
@@ -495,21 +502,21 @@ func (s *PGStore) GetGovernanceAnalytics(ctx context.Context, telemetryEnabled b
 
 	// 2. Rectifications -> active open/overdue curves & closure annotations
 	for _, r := range recs {
-		if !locAllowed(r.LocationID) {
-			continue
-		}
 		catBreakdown[r.RiskLevel]++
 		created := r.CreatedAt
 		closedAt := time.Time{}
 		if r.VerifiedAt != nil {
 			closedAt = *r.VerifiedAt
 		}
-		due, dueErr := time.Parse("2006-01-02", r.DueDate[:minInt(10, len(r.DueDate))])
+		due, dueErr := time.ParseInLocation("2006-01-02", r.DueDate, ShanghaiLoc)
 		for i := range buckets {
-			bMid := buckets[i].end.Add(-12 * time.Hour)
-			if created.Before(buckets[i].end) && (closedAt.IsZero() || closedAt.After(bMid)) {
+			asOf := buckets[i].end.Add(-time.Nanosecond)
+			if asOf.After(now) {
+				asOf = now
+			}
+			if !created.After(asOf) && (closedAt.IsZero() || closedAt.After(asOf)) {
 				buckets[i].pt.OpenRectifications++
-				if dueErr == nil && bMid.After(due) {
+				if dueErr == nil && !asOf.Before(due.AddDate(0, 0, 1)) {
 					buckets[i].pt.OverdueCount++
 				}
 			}
@@ -534,7 +541,7 @@ func (s *PGStore) GetGovernanceAnalytics(ctx context.Context, telemetryEnabled b
 
 	// 3. Incidents -> count & critical annotations
 	for _, inc := range incidents {
-		if !locAllowed(inc.LocationID) {
+		if !scope.AllowsLocation(inc.LocationID) {
 			continue
 		}
 		if idx := findBucket(inc.StartedAt); idx >= 0 {
@@ -560,7 +567,7 @@ func (s *PGStore) GetGovernanceAnalytics(ctx context.Context, telemetryEnabled b
 
 	// 4. Maintenance Silence Windows -> maintenance annotations
 	for _, mw := range silences {
-		if mw.LocationID != nil && !locAllowed(*mw.LocationID) {
+		if mw.LocationID != nil && !scope.AllowsLocation(*mw.LocationID) {
 			continue
 		}
 		if idx := findBucket(mw.StartAt); idx >= 0 {
@@ -582,24 +589,19 @@ func (s *PGStore) GetGovernanceAnalytics(ctx context.Context, telemetryEnabled b
 		}
 	}
 
-	// Derive smooth compliance % and risk score curves across buckets
-	lastCompliance := math.Max(68, math.Min(98, 96-baseAvgRisk*0.32))
+	// Empty buckets are gaps, not estimated inspection results.
 	trend := make([]domain.GovernanceTrendPoint, numBuckets)
-	compSpark := make([]float64, numBuckets)
+	compSpark := make([]*float64, numBuckets)
 	overdueSpark := make([]float64, numBuckets)
 	incSpark := make([]float64, numBuckets)
 	riskSpark := make([]float64, numBuckets)
 
 	for i := range buckets {
 		pt := buckets[i].pt
-		if scoreCounts[i] > 0 {
-			pt.CompliancePct = math.Round((scoreSums[i]/float64(scoreCounts[i]))*10) / 10
-			lastCompliance = pt.CompliancePct
-		} else {
-			penalty := float64(pt.OverdueCount)*1.4 + float64(pt.IncidentsCount)*2.2
-			est := math.Max(55, math.Min(99, lastCompliance-penalty*0.4+float64(pt.InspectionsCompleted)*0.8))
-			pt.CompliancePct = math.Round(est*10) / 10
-			lastCompliance = pt.CompliancePct
+		pt.SampleCount = scoreCounts[i]
+		if pt.SampleCount > 0 {
+			value := math.Round(scoreSums[i]*10/float64(pt.SampleCount)) / 10
+			pt.CompliancePct = &value
 		}
 		pt.AvgRiskScore = math.Round(math.Max(5, math.Min(95, baseAvgRisk+float64(pt.OverdueCount-ov.OverdueRectifications)*1.5+float64(pt.IncidentsCount)*3))*10) / 10
 
@@ -640,7 +642,10 @@ func randomHexToken(nBytes int) string {
 	return hex.EncodeToString(buf)
 }
 
-func (s *PGStore) CreateGovernanceSnapshot(ctx context.Context, snap *domain.GovernanceSnapshot) error {
+func (s *PGStore) CreateGovernanceSnapshot(ctx context.Context, snap *domain.GovernanceSnapshot, scope *domain.ScopeFilter) error {
+	if scope == nil || scope.VendorID != "" {
+		return errors.New("dashboard creation requires a non-vendor scope")
+	}
 	if snap.ID == "" {
 		snap.ID = "snap-" + randomHexToken(8)
 	}
@@ -650,7 +655,16 @@ func (s *PGStore) CreateGovernanceSnapshot(ctx context.Context, snap *domain.Gov
 	if snap.WindowDays <= 0 {
 		snap.WindowDays = 30
 	}
-	raw, err := json.Marshal(snap.Payload)
+	// Keep authorization metadata out of both the creation response and public share.
+	payload := make(domain.JSONMap, len(snap.Payload)+1)
+	for k, v := range snap.Payload {
+		payload[k] = v
+	}
+	delete(payload, "_scope_locations")
+	if scope.Restricted {
+		payload["_scope_locations"] = scope.LocationIDs()
+	}
+	raw, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
@@ -661,16 +675,28 @@ func (s *PGStore) CreateGovernanceSnapshot(ctx context.Context, snap *domain.Gov
 	`, snap.ID, snap.ShareToken, snap.Title, snap.ScopeCity, snap.WindowDays, snap.CreatedBy, snap.ExpiresAt, raw).Scan(&snap.CreatedAt)
 }
 
-func (s *PGStore) ListGovernanceSnapshots(ctx context.Context, limit int) ([]domain.GovernanceSnapshot, error) {
+// Legacy and global snapshots have no location array. Only global accounts
+// can manage them. Apply the same restriction before LIMIT and during DELETE.
+const dashboardScopePredicate = `($2::boolean OR (
+    jsonb_typeof(payload_json->'_scope_locations') = 'array'
+    AND jsonb_array_length(payload_json->'_scope_locations') > 0
+    AND to_jsonb($3::text[]) @> (payload_json->'_scope_locations')
+))`
+
+func (s *PGStore) ListGovernanceSnapshots(ctx context.Context, limit int, scope *domain.ScopeFilter) ([]domain.GovernanceSnapshot, error) {
+	if scope == nil || scope.VendorID != "" {
+		return []domain.GovernanceSnapshot{}, nil
+	}
 	if limit <= 0 || limit > 100 {
 		limit = 30
 	}
 	rows, err := s.Pool.Query(ctx, `
 		SELECT id, share_token, title, scope_city, window_days, created_by, expires_at, created_at
 		FROM governance_snapshots
+        WHERE `+dashboardScopePredicate+`
 		ORDER BY created_at DESC
 		LIMIT $1
-	`, limit)
+	`, limit, !scope.Restricted, scope.LocationIDs())
 	if err != nil {
 		return nil, err
 	}
@@ -691,7 +717,7 @@ func (s *PGStore) GetGovernanceSnapshotByToken(ctx context.Context, token string
 	var sn domain.GovernanceSnapshot
 	var raw []byte
 	err := s.Pool.QueryRow(ctx, `
-		SELECT id, share_token, title, scope_city, window_days, created_by, expires_at, payload_json, created_at
+		SELECT id, share_token, title, scope_city, window_days, created_by, expires_at, payload_json - '_scope_locations', created_at
 		FROM governance_snapshots
 		WHERE share_token = $1
 	`, token).Scan(&sn.ID, &sn.ShareToken, &sn.Title, &sn.ScopeCity, &sn.WindowDays, &sn.CreatedBy, &sn.ExpiresAt, &raw, &sn.CreatedAt)
@@ -702,9 +728,11 @@ func (s *PGStore) GetGovernanceSnapshotByToken(ctx context.Context, token string
 	return &sn, nil
 }
 
-func (s *PGStore) DeleteGovernanceSnapshot(ctx context.Context, id string) error {
-	_, err := s.Pool.Exec(ctx, `DELETE FROM governance_snapshots WHERE id = $1`, id)
-	return err
+func (s *PGStore) DeleteGovernanceSnapshot(ctx context.Context, id string, scope *domain.ScopeFilter) error {
+	if scope == nil || scope.VendorID != "" {
+		return pgx.ErrNoRows
+	}
+	return s.Pool.QueryRow(ctx, `DELETE FROM governance_snapshots WHERE id = $1 AND `+dashboardScopePredicate+` RETURNING id`, id, !scope.Restricted, scope.LocationIDs()).Scan(&id)
 }
 
 func (s *PGStore) ExportProvisioningBundle(ctx context.Context, exportedBy string) (*domain.ProvisioningBundle, error) {
@@ -739,12 +767,16 @@ func (s *PGStore) ImportProvisioningBundle(ctx context.Context, bundle *domain.P
 	validCats := map[string]bool{
 		"network": true, "power": true, "access": true, "cabling": true, "comprehensive": true,
 	}
-	importedChecklists := 0
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
 	for _, tpl := range bundle.Checklists {
 		code := strings.TrimSpace(tpl.Code)
 		name := strings.TrimSpace(tpl.Name)
 		if code == "" || name == "" {
-			return importedChecklists, false, fmt.Errorf("checklist code and name are required")
+			return 0, false, fmt.Errorf("checklist code and name are required")
 		}
 		cat := tpl.Category
 		if !validCats[cat] {
@@ -758,35 +790,46 @@ func (s *PGStore) ImportProvisioningBundle(ctx context.Context, bundle *domain.P
 		if status != "draft" && status != "approved" && status != "archived" {
 			status = "approved"
 		}
+		if status == "approved" {
+			if err := domain.ValidateChecklistPublication(tpl.Items); err != nil {
+				return 0, false, err
+			}
+		}
 		itemsJSON, err := json.Marshal(tpl.Items)
 		if err != nil {
-			return importedChecklists, false, err
+			return 0, false, err
 		}
-		_, err = s.Pool.Exec(ctx, `
-			INSERT INTO checklist_templates (code, name, category, version, status, description, items, created_by, approved_by, approved_at)
+		_, err = tx.Exec(ctx, `
+			INSERT INTO checklist_templates AS existing (code, name, category, version, status, description, items, created_by, approved_by, approved_at)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8, CASE WHEN $5 = 'approved' THEN $8 ELSE NULL END, CASE WHEN $5 = 'approved' THEN now() ELSE NULL END)
 			ON CONFLICT (code, version) DO UPDATE SET
 				name = EXCLUDED.name,
 				category = EXCLUDED.category,
 				status = EXCLUDED.status,
+				approved_by = EXCLUDED.approved_by,
+				approved_at = EXCLUDED.approved_at,
 				description = EXCLUDED.description,
 				items = EXCLUDED.items
+			WHERE (existing.name, existing.category, existing.status, existing.description, existing.items)
+				IS DISTINCT FROM (EXCLUDED.name, EXCLUDED.category, EXCLUDED.status, EXCLUDED.description, EXCLUDED.items)
+				OR (existing.status = 'approved' AND (existing.approved_by IS NULL OR existing.approved_at IS NULL))
+				OR (existing.status = 'draft' AND (existing.approved_by IS NOT NULL OR existing.approved_at IS NOT NULL))
 		`, code, name, cat, ver, status, tpl.Description, itemsJSON, actor)
 		if err != nil {
-			return importedChecklists, false, fmt.Errorf("upsert checklist %s: %w", code, err)
+			return 0, false, fmt.Errorf("upsert checklist %s: %w", code, err)
 		}
-		importedChecklists++
 	}
 
-	policyUpdated := false
 	if bundle.EscalationPolicy != nil {
 		pol := *bundle.EscalationPolicy
 		pol.ID = "default"
 		pol.UpdatedBy = actor
-		if err := s.SaveEscalationPolicy(ctx, &pol); err != nil {
-			return importedChecklists, false, err
+		if err := saveEscalationPolicy(ctx, tx, &pol); err != nil {
+			return 0, false, err
 		}
-		policyUpdated = true
 	}
-	return importedChecklists, policyUpdated, nil
+	if err := tx.Commit(ctx); err != nil {
+		return 0, false, err
+	}
+	return len(bundle.Checklists), bundle.EscalationPolicy != nil, nil
 }

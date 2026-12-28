@@ -172,6 +172,7 @@ export interface WikiSyncRun {
 }
 
 export interface WikiOverviewPayload {
+  shared_access?: boolean
   pages: WikiSyncPage[]
   qas: KnowledgeQA[]
   runs: WikiSyncRun[]
