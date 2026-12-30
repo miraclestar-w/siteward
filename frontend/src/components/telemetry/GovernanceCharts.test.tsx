@@ -76,3 +76,27 @@ describe('StatSparklineCard', () => {
     expect(onClick).toHaveBeenCalledTimes(1)
   })
 })
+
+function renderTrend(values: (number | null)[]) {
+  const el = document.createElement('div')
+  const root = createRoot(el)
+  act(() => root.render(<StatSparklineCard label="合规率" value="—" sparkline={values} />))
+  const svg = el.querySelector('svg')?.cloneNode(true) as SVGElement | undefined
+  act(() => root.unmount())
+  return svg
+}
+
+describe('governance sparklines', () => {
+  it('shows no invented line when the range has no observations', () => {
+    expect(renderTrend([])).toBeUndefined()
+    expect(renderTrend([null, null])).toBeUndefined()
+  })
+  it('keeps zero and splits the line at every missing observation', () => {
+    const svg = renderTrend([0, null, 50, 20, null, 80, 100])!
+    expect(svg.querySelectorAll('g')).toHaveLength(3)
+    expect(svg.querySelectorAll('path[fill="none"]')).toHaveLength(2)
+    expect(svg.querySelector('g')?.querySelector('path')).toBeNull()
+    expect(svg.querySelector('circle')?.getAttribute('cx')).toBe('0')
+    expect(svg.querySelector('circle')?.getAttribute('cy')).toBe('39')
+  })
+})

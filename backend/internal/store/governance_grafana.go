@@ -298,10 +298,14 @@ func (s *PGStore) EvaluateRectificationEscalations(ctx context.Context, scope *d
 		return nil, domain.GovernanceEscalationSummary{}, err
 	}
 
-	now := time.Now().UTC()
+	items, summary := evaluateEscalations(recs, silences, policy, time.Now().In(ShanghaiLoc))
+	return items, summary, nil
+}
+
+func evaluateEscalations(recs []domain.Rectification, silences []domain.MaintenanceWindow, policy domain.GovernanceEscalationPolicy, now time.Time) ([]domain.RectificationEscalationItem, domain.GovernanceEscalationSummary) {
 	activeSilences := make([]domain.MaintenanceWindow, 0)
 	for _, mw := range silences {
-		if !now.Before(mw.StartAt) && !!now.Before(mw.EndAt) {
+		if !now.Before(mw.StartAt) && now.Before(mw.EndAt) {
 			activeSilences = append(activeSilences, mw)
 		}
 	}
@@ -338,7 +342,7 @@ func (s *PGStore) EvaluateRectificationEscalations(ctx context.Context, scope *d
 		return items[i].OverdueDays > items[j].OverdueDays
 	})
 
-	return items, summary, nil
+	return items, summary
 }
 
 // GetGovernanceAnalytics builds Grafana-style time-series trends, event annotations, sparklines, and breakdowns.
@@ -347,13 +351,19 @@ func (s *PGStore) GetGovernanceAnalytics(ctx context.Context, telemetryEnabled b
 		windowDays = 30
 	}
 
-	ov, err := s.BuildGovernanceOverview(ctx, telemetryEnabled, scope)
+	data, err := s.LoadGovernanceOverview(ctx, scope)
 	if err != nil {
 		return nil, err
 	}
-	inspections, err := s.ListInspections(ctx, "", scope)
-	if err != nil {
-		return nil, err
+	now := time.Now().In(ShanghaiLoc)
+	scope = data.ScopeForCity(scope, city)
+	ov := domain.BuildGovernanceOverview(data, telemetryEnabled, scope, now)
+	var inspections []domain.Inspection
+	if scope == nil || scope.VendorID == "" {
+		inspections, err = s.ListInspections(ctx, "", scope)
+		if err != nil {
+			return nil, err
+		}
 	}
 	recs, err := s.ListRectifications(ctx, "", "", "", scope)
 	if err != nil {
@@ -367,39 +377,31 @@ func (s *PGStore) GetGovernanceAnalytics(ctx context.Context, telemetryEnabled b
 	if err != nil {
 		return nil, err
 	}
-	_, escSummary, err := s.EvaluateRectificationEscalations(ctx, scope)
+	policy, err := s.GetEscalationPolicy(ctx)
 	if err != nil {
 		return nil, err
 	}
-
-	// Build city location filter set if city != ""
-	allowedLocs := map[string]bool{}
-	workplaces := make([]domain.WorkplaceRiskSummary, 0, len(ov.Workplaces))
+	// Vendor lists are also filtered by assignment. Keep only authorized
+	// locations in the selected city for both the chart and escalation counts.
+	if scope != nil && scope.VendorID != "" {
+		visible := recs[:0]
+		for _, r := range recs {
+			if scope.AllowsLocation(r.LocationID) {
+				visible = append(visible, r)
+			}
+		}
+		recs = visible
+	}
+	_, escSummary := evaluateEscalations(recs, silences, policy, now)
 	riskDist := map[string]int{"critical": 0, "high": 0, "medium": 0, "low": 0}
 	var avgRiskSum float64
 	for _, w := range ov.Workplaces {
-		if city != "" && city != "all" && w.CityName != city {
-			continue
-		}
-		workplaces = append(workplaces, w)
-		allowedLocs[w.LocationID] = true
-		if w.PrimaryRoomID != "" {
-			allowedLocs[w.PrimaryRoomID] = true
-		}
 		riskDist[w.RiskTier]++
 		avgRiskSum += float64(w.RiskScore)
 	}
-	filterByCity := city != "" && city != "all"
-	locAllowed := func(locID string) bool {
-		if !filterByCity {
-			return true
-		}
-		return allowedLocs[locID]
-	}
-
-	baseAvgRisk := 25.0
-	if len(workplaces) > 0 {
-		baseAvgRisk = avgRiskSum / float64(len(workplaces))
+	baseAvgRisk := 0.0
+	if len(ov.Workplaces) > 0 {
+		baseAvgRisk = avgRiskSum / float64(len(ov.Workplaces))
 	}
 
 	// Choose bucket granularity so charts stay clean (10-15 points across any window)
@@ -412,8 +414,7 @@ func (s *PGStore) GetGovernanceAnalytics(ctx context.Context, telemetryEnabled b
 		numBuckets = 12
 	}
 
-	now := time.Now().UTC()
-	endDay := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	endDay := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, ShanghaiLoc)
 	startDay := endDay.AddDate(0, 0, -(windowDays - 1))
 	stepDays := float64(windowDays) / float64(numBuckets)
 
@@ -456,9 +457,6 @@ func (s *PGStore) GetGovernanceAnalytics(ctx context.Context, telemetryEnabled b
 	scoreSums := make([]float64, numBuckets)
 	scoreCounts := make([]int, numBuckets)
 	for _, ins := range inspections {
-		if !locAllowed(ins.LocationID) {
-			continue
-		}
 		ts := ins.CreatedAt
 		if ins.CompletedAt != nil {
 			ts = *ins.CompletedAt
@@ -471,9 +469,9 @@ func (s *PGStore) GetGovernanceAnalytics(ctx context.Context, telemetryEnabled b
 				scoreCounts[idx]++
 			}
 			sev := "info"
-			scoreStr := "已完成"
+			scoreStr := ins.ScoreLabel()
 			if ins.ScorePct != nil {
-				scoreStr = fmt.Sprintf("得分 %.0f%%", *ins.ScorePct)
+				scoreStr = "得分 " + scoreStr
 				if *ins.ScorePct < 75 {
 					sev = "warning"
 				}
@@ -484,7 +482,7 @@ func (s *PGStore) GetGovernanceAnalytics(ctx context.Context, telemetryEnabled b
 				OccurredAt:   ts.Format(time.RFC3339),
 				Category:     "inspection",
 				Severity:     sev,
-				Title:        fmt.Sprintf("飞检归档 · %s", ins.LocationName),
+				Title:        fmt.Sprintf("检查归档 · %s", ins.LocationName),
 				Detail:       fmt.Sprintf("%s（%s，异常 %d 项）", ins.Code, scoreStr, ins.FailCount),
 				LocationID:   ins.LocationID,
 				LocationName: ins.LocationName,
@@ -495,21 +493,21 @@ func (s *PGStore) GetGovernanceAnalytics(ctx context.Context, telemetryEnabled b
 
 	// 2. Rectifications -> active open/overdue curves & closure annotations
 	for _, r := range recs {
-		if !locAllowed(r.LocationID) {
-			continue
-		}
 		catBreakdown[r.RiskLevel]++
 		created := r.CreatedAt
 		closedAt := time.Time{}
 		if r.VerifiedAt != nil {
 			closedAt = *r.VerifiedAt
 		}
-		due, dueErr := time.Parse("2006-01-02", r.DueDate[:minInt(10, len(r.DueDate))])
+		due, dueErr := time.ParseInLocation("2006-01-02", r.DueDate, ShanghaiLoc)
 		for i := range buckets {
-			bMid := buckets[i].end.Add(-12 * time.Hour)
-			if created.Before(buckets[i].end) && (closedAt.IsZero() || closedAt.After(bMid)) {
+			asOf := buckets[i].end.Add(-time.Nanosecond)
+			if asOf.After(now) {
+				asOf = now
+			}
+			if !created.After(asOf) && (closedAt.IsZero() || closedAt.After(asOf)) {
 				buckets[i].pt.OpenRectifications++
-				if dueErr == nil && bMid.After(due) {
+				if dueErr == nil && !asOf.Before(due.AddDate(0, 0, 1)) {
 					buckets[i].pt.OverdueCount++
 				}
 			}
@@ -534,7 +532,7 @@ func (s *PGStore) GetGovernanceAnalytics(ctx context.Context, telemetryEnabled b
 
 	// 3. Incidents -> count & critical annotations
 	for _, inc := range incidents {
-		if !locAllowed(inc.LocationID) {
+		if !scope.AllowsLocation(inc.LocationID) {
 			continue
 		}
 		if idx := findBucket(inc.StartedAt); idx >= 0 {
@@ -560,7 +558,7 @@ func (s *PGStore) GetGovernanceAnalytics(ctx context.Context, telemetryEnabled b
 
 	// 4. Maintenance Silence Windows -> maintenance annotations
 	for _, mw := range silences {
-		if mw.LocationID != nil && !locAllowed(*mw.LocationID) {
+		if mw.LocationID != nil && !scope.AllowsLocation(*mw.LocationID) {
 			continue
 		}
 		if idx := findBucket(mw.StartAt); idx >= 0 {
@@ -582,24 +580,19 @@ func (s *PGStore) GetGovernanceAnalytics(ctx context.Context, telemetryEnabled b
 		}
 	}
 
-	// Derive smooth compliance % and risk score curves across buckets
-	lastCompliance := math.Max(68, math.Min(98, 96-baseAvgRisk*0.32))
+	// Empty buckets are gaps, not estimated inspection results.
 	trend := make([]domain.GovernanceTrendPoint, numBuckets)
-	compSpark := make([]float64, numBuckets)
+	compSpark := make([]*float64, numBuckets)
 	overdueSpark := make([]float64, numBuckets)
 	incSpark := make([]float64, numBuckets)
 	riskSpark := make([]float64, numBuckets)
 
 	for i := range buckets {
 		pt := buckets[i].pt
-		if scoreCounts[i] > 0 {
-			pt.CompliancePct = math.Round((scoreSums[i]/float64(scoreCounts[i]))*10) / 10
-			lastCompliance = pt.CompliancePct
-		} else {
-			penalty := float64(pt.OverdueCount)*1.4 + float64(pt.IncidentsCount)*2.2
-			est := math.Max(55, math.Min(99, lastCompliance-penalty*0.4+float64(pt.InspectionsCompleted)*0.8))
-			pt.CompliancePct = math.Round(est*10) / 10
-			lastCompliance = pt.CompliancePct
+		pt.SampleCount = scoreCounts[i]
+		if pt.SampleCount > 0 {
+			value := math.Round(scoreSums[i]*10/float64(pt.SampleCount)) / 10
+			pt.CompliancePct = &value
 		}
 		pt.AvgRiskScore = math.Round(math.Max(5, math.Min(95, baseAvgRisk+float64(pt.OverdueCount-ov.OverdueRectifications)*1.5+float64(pt.IncidentsCount)*3))*10) / 10
 
@@ -757,6 +750,11 @@ func (s *PGStore) ImportProvisioningBundle(ctx context.Context, bundle *domain.P
 		status := tpl.Status
 		if status != "draft" && status != "approved" && status != "archived" {
 			status = "approved"
+		}
+		if status == "approved" {
+			if err := domain.ValidateChecklistPublication(tpl.Items); err != nil {
+				return importedChecklists, false, err
+			}
 		}
 		itemsJSON, err := json.Marshal(tpl.Items)
 		if err != nil {

@@ -11,7 +11,7 @@ type InspectionRepository interface {
 	CreateInspection(context.Context, *domain.Inspection) error
 	GetInspectionDetail(context.Context, string) (*domain.Inspection, error)
 	UpdateInspectionItem(context.Context, string, string, domain.InspectionItemPatch) error
-	CompleteInspection(context.Context, string, string, string) (float64, int, error)
+	CompleteInspection(context.Context, string, string, string) (domain.InspectionScore, int, error)
 }
 type InspectionService struct {
 	repo    InspectionRepository
@@ -41,7 +41,7 @@ func (s *InspectionService) CreateInspection(ctx context.Context, inspection *do
 func (s *InspectionService) UpdateInspectionItem(ctx context.Context, id, item string, patch domain.InspectionItemPatch) error {
 	return s.repo.UpdateInspectionItem(ctx, id, item, patch)
 }
-func (s *InspectionService) CompleteInspection(ctx context.Context, id, actor, summary string) (float64, int, error) {
+func (s *InspectionService) CompleteInspection(ctx context.Context, id, actor, summary string) (domain.InspectionScore, int, error) {
 	score, autoRects, err := s.repo.CompleteInspection(ctx, id, actor, summary)
 	if err == nil && s.changed != nil {
 		s.changed(actor, "inspection_completed")

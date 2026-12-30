@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"sort"
+	"time"
+)
 
 type Vendor struct {
 	ID           string    `json:"id"`
@@ -15,23 +18,25 @@ type Vendor struct {
 }
 
 type Circuit struct {
-	ID                 string     `json:"id"`
-	LocationID         string     `json:"location_id"`
-	LocationName       string     `json:"location_name,omitempty"`
-	VendorID           *string    `json:"vendor_id,omitempty"`
-	VendorName         string     `json:"vendor_name,omitempty"`
-	Carrier            string     `json:"carrier"`
-	CircuitCode        string     `json:"circuit_code"`
-	Role               string     `json:"role"` // primary | backup | dedicated
-	BandwidthMbps      int        `json:"bandwidth_mbps"`
-	GatewayDeviceID    *string    `json:"gateway_device_id,omitempty"`
-	GatewayDeviceName  string     `json:"gateway_device_name,omitempty"`
-	GatewayInterface   string     `json:"gateway_interface"`
-	ContractExpire     *string    `json:"contract_expire,omitempty"`
-	LastFailoverSec    *float64   `json:"last_failover_sec,omitempty"`
-	LastFailoverTested *time.Time `json:"last_failover_tested,omitempty"`
-	Status             string     `json:"status"`
-	Attrs              JSONMap    `json:"attrs"`
+	ID                     string     `json:"id"`
+	LocationID             string     `json:"location_id"`
+	LocationCode           string     `json:"location_code,omitempty"`
+	LocationName           string     `json:"location_name,omitempty"`
+	VendorID               *string    `json:"vendor_id,omitempty"`
+	VendorName             string     `json:"vendor_name,omitempty"`
+	Carrier                string     `json:"carrier"`
+	CircuitCode            string     `json:"circuit_code"`
+	Role                   string     `json:"role"` // primary | backup | dedicated
+	BandwidthMbps          int        `json:"bandwidth_mbps"`
+	GatewayDeviceID        *string    `json:"gateway_device_id,omitempty"`
+	GatewayDeviceName      string     `json:"gateway_device_name,omitempty"`
+	GatewayInterface       string     `json:"gateway_interface"`
+	ContractExpire         *string    `json:"contract_expire,omitempty"`
+	LastFailoverSec        *float64   `json:"last_failover_sec,omitempty"`
+	LastFailoverTested     *time.Time `json:"last_failover_tested,omitempty"`
+	LastFailoverImportedAt *time.Time `json:"last_failover_imported_at,omitempty"`
+	Status                 string     `json:"status"`
+	Attrs                  JSONMap    `json:"attrs"`
 }
 
 type WorkplaceZone struct {
@@ -48,14 +53,15 @@ type WorkplaceZone struct {
 }
 
 type ChecklistItemSpec struct {
-	Key          string `json:"key"`
-	Category     string `json:"category"`
-	Title        string `json:"title"`
-	Target       string `json:"target"`
-	Method       string `json:"method"`
-	PassCriteria string `json:"pass_criteria"`
-	RequirePhoto bool   `json:"require_photo"`
-	MetricUnit   string `json:"metric_unit,omitempty"`
+	Key             string `json:"key"`
+	Category        string `json:"category"`
+	Title           string `json:"title"`
+	Target          string `json:"target"`
+	Method          string `json:"method"`
+	PassCriteria    string `json:"pass_criteria"`
+	RequirePhoto    bool   `json:"require_photo"`
+	RequireCriteria bool   `json:"require_criteria,omitempty"`
+	MetricUnit      string `json:"metric_unit,omitempty"`
 }
 
 type ChecklistTemplate struct {
@@ -229,6 +235,20 @@ func (f *ScopeFilter) AllowsLocation(locID string) bool {
 		return true
 	}
 	return locID != "" && f.Locations[locID]
+}
+
+// LocationIDs returns a stable authorization set, excluding disabled entries.
+func (f *ScopeFilter) LocationIDs() []string {
+	ids := make([]string, 0)
+	if f != nil {
+		for id, allowed := range f.Locations {
+			if allowed {
+				ids = append(ids, id)
+			}
+		}
+	}
+	sort.Strings(ids)
+	return ids
 }
 
 type RiskWeightsConfig struct {

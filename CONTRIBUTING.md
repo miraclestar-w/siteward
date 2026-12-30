@@ -26,7 +26,7 @@ To keep the codebase lean and maintainable:
 # 1. Start PostgreSQL 16
 make up-pg
 
-# 2. Start Go backend (http://127.0.0.1:8080)
+# 2. Start Go backend (http://127.0.0.1:8081)
 make dev-all
 
 # 3. Start Vite frontend (http://127.0.0.1:5173)

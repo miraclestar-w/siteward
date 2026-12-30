@@ -54,7 +54,7 @@
 ### 2. 轻量机房 DCIM（Lightweight DCIM）
 - **2D 机房平面布局 & 双面 42U 机柜视图**：交互式编辑机房平面（支持机柜、动环/安防/AP 传感器与落地/塔式非机架设备独立拖拽定位），以及**前面 / 背面 / 前后双面对照**机柜视图（全深贯通标注、半深背靠背安装、前后一键翻转及实时功耗/U 位/静态承重进度条）。
 - **端口互联与多跳链路追踪（ODF 穿透）**：支持交互式交换机面板视图、物理端口直连与**端到端多跳链路追踪**（自动识别并穿透无源 ODF/配线架，闭环环路检测并支持沿路径一键跳转）。
-- **设备型号中心（Device Model Hub）**：内置 **89 款覆盖 28 个厂商**的标准硬件 YAML 物模型（涵盖标准机架设备、无源理线/盲板/托盘/配线架，以及塔式、独立落地电池柜、吸顶/壁挂与桌面等非机架形态），全量齐备功耗、电源路数、风道与承重（`weight_kg`）规格；支持在线新增/编辑/克隆/归档/端口可视化设计、NetBox & SiteWard YAML 导入导出、零依赖动态 SVG 面板预览、U 位冲突防护、增量补齐缺失端口与在役设备列表一键下钻。
+- **设备型号中心（Device Model Hub）**：内置 **99 款多厂商**的标准硬件 YAML 物模型（涵盖标准机架设备、无源理线/盲板/托盘/配线架，以及塔式、独立落地电池柜、吸顶/壁挂与桌面等非机架形态），全量齐备功耗、电源路数、风道与承重（`weight_kg`）规格；支持在线新增/编辑/克隆/归档/端口可视化设计、NetBox & SiteWard YAML 导入导出、零依赖动态 SVG 面板预览、U 位冲突防护、增量补齐缺失端口与在役设备列表一键下钻。
 - **机柜容量规划与智能上架推荐**：实时统计 U 位、最大连续空闲块、IT 功率预算（自动排除 UPS/PDU 供电类设备重复计入负载）与机柜静态承重（`max_load_kg`），并单独汇总落地柜/塔式非机架设备承重；按目标高度、功耗、重量与进深一键推荐最优上架机柜与起始 U 位。
 - **台账硬件风险视图 & 供电路线图**：集中暴露过保/临保（EOL）、关键 IT 设备单电源（1×PSU）及落地/塔式非机架设备清单；可视化梳理市电 → UPS → PDU → 设备链路，自动识别 A/B 路误接同一 UPS 的伪双电隐患。
 - **设备全生命周期时间线**：在设备详情抽屉一站式追溯该设备的变更审计、整改记录、故障复盘、配置快照与运维事件。
@@ -68,7 +68,7 @@
 <details>
 <summary><strong>更多界面截图：设备型号中心、机房空间编辑器、整改审计、Wiki 活台账、固化快照与移动端飞检</strong></summary>
 
-**设备型号中心（89 款多厂商硬件库 · 动态 SVG 面板 · 承重与形态建模）**
+**设备型号中心（99 款多厂商硬件库 · 动态 SVG 面板 · 承重与形态建模）**
 
 ![设备型号中心与动态 SVG 面板](docs/showcase/08_device_model_hub.png)
 
@@ -153,7 +153,7 @@ docker compose --env-file .env.demo -f docker-compose.demo.yml up -d
 # 1. 启动 PostgreSQL 16
 make up-pg
 
-# 2. 启动后端（端口 8080）
+# 2. 启动后端（端口 8081）
 make dev-all
 
 # 3. 启动前端开发服务（http://localhost:5173）
@@ -161,6 +161,8 @@ make dev-frontend
 ```
 
 ---
+
+完整文档导航见 [docs/README.md](docs/README.md)。
 
 ## 文档索引
 
@@ -174,7 +176,7 @@ make dev-frontend
 | 五类角色日常操作手册 | [docs/guides/USER_GUIDE.md](docs/guides/USER_GUIDE.md) |
 | 生产部署、加密备份、告警与高可用运维 | [docs/guides/ADMIN_GUIDE.md](docs/guides/ADMIN_GUIDE.md) |
 | 系统总体架构与数据表设计 | [ARCHITECTURE.md](ARCHITECTURE.md) |
-| 89 款标准硬件 YAML 物模型清单 | [DEVICE_CATALOG.md](DEVICE_CATALOG.md) |
+| 99 款标准硬件 YAML 物模型清单 | [DEVICE_CATALOG.md](DEVICE_CATALOG.md) |
 | 可选时序遥测与 64 位 SNMP 采集说明 | [docs/guides/MONITORING.md](docs/guides/MONITORING.md) |
 | 开发者协作与架构红线 | [AGENTS.md](AGENTS.md) |
 

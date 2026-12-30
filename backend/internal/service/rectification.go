@@ -162,7 +162,10 @@ func (s *RectificationService) BatchRectifications(ctx context.Context, actor st
 			if rNote == "" {
 				rNote = "管理员批量催办，请尽快完成现场整改并上传凭证"
 			}
-			_ = s.repo.RecordRectificationReminder(ctx, id, rec.Status, actor, "催办提醒: "+rNote)
+			if err := s.repo.RecordRectificationReminder(ctx, id, rec.Status, actor, "催办提醒: "+rNote); err != nil {
+				results = append(results, domain.BatchRectificationItemResult{ID: id, Code: rec.Code, Status: rec.Status, Error: err.Error()})
+				continue
+			}
 			succeeded++
 			owner := rec.OwnerName
 			if owner == "" {

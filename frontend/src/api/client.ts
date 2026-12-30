@@ -672,7 +672,7 @@ export const api = {
       { method: 'PATCH', body: JSON.stringify(body) },
     ),
   completeInspection: (id: string, summary?: string) =>
-    request<{ status: string; score_pct: number }>(`/api/v1/governance/inspections/${encodeURIComponent(id)}/complete`, {
+    request<{ status: string; score_pct: number | null; applicable_count?: number; score_status?: 'scored' | 'no_sample'; auto_rectifications: number }>(`/api/v1/governance/inspections/${encodeURIComponent(id)}/complete`, {
       method: 'POST',
       body: JSON.stringify({ summary: summary || '' }),
     }),

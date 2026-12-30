@@ -5,7 +5,8 @@ import (
 	"net/http"
 
 	"dcim/internal/domain"
-	"dcim/internal/store"
+	"dcim/internal/service"
+	"errors"
 )
 
 func (s *Server) registerGovernanceRoutes() {
@@ -94,20 +95,18 @@ func (s *Server) reportScopeKey(c *Claims) string {
 func (s *Server) handleGovOverview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	scope := s.resolveGovernanceScope(ctx, ClaimsFromContext(ctx))
-	ov, err := s.pg.BuildGovernanceOverview(ctx, s.telemetryEnabled, scope)
+	ov, err := s.governanceOverview.Get(ctx, s.telemetryEnabled, scope)
 	if err != nil {
 		writeInternalError(w, "governance.overview", err)
 		return
 	}
-	bh := s.pg.GetBackupHealth(ctx)
-	ov.BackupHealth = &bh
 	writeJSON(w, http.StatusOK, ov)
 }
 
 func (s *Server) handleListVendors(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	scope := s.resolveGovernanceScope(ctx, ClaimsFromContext(ctx))
-	items, err := s.pg.ListVendors(ctx, scope)
+	items, err := s.ledger.ListVendors(ctx, scope)
 	if err != nil {
 		writeInternalError(w, "vendors.list", err)
 		return
@@ -121,11 +120,10 @@ func (s *Server) handleCreateVendor(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
 		return
 	}
-	if err := s.pg.CreateVendor(r.Context(), &v); err != nil {
+	if err := s.ledger.CreateVendor(r.Context(), &v, ClaimsFromContext(r.Context()).Username); err != nil {
 		writeInternalError(w, "vendors.create", err)
 		return
 	}
-	s.autoSyncWikiAsync(ClaimsFromContext(r.Context()), "vendor_created")
 	writeJSON(w, http.StatusCreated, v)
 }
 
@@ -138,7 +136,7 @@ func (s *Server) handleListCircuits(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权查看非管辖职场专线"})
 		return
 	}
-	items, err := s.pg.ListCircuits(ctx, locID, scope)
+	items, err := s.ledger.ListCircuits(ctx, locID, scope)
 	if err != nil {
 		writeInternalError(w, "circuits.list", err)
 		return
@@ -158,11 +156,14 @@ func (s *Server) handleCreateCircuit(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权在非管辖职场创建专线"})
 		return
 	}
-	if err := s.pg.CreateCircuit(ctx, &c); err != nil {
+	if err := domain.ValidateFailoverMeasurement(c.LastFailoverSec, c.LastFailoverTested); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := s.ledger.CreateCircuit(ctx, &c, cClaim.Username); err != nil {
 		writeInternalError(w, "circuits.create", err)
 		return
 	}
-	s.autoSyncWikiAsync(cClaim, "circuit_created")
 	writeJSON(w, http.StatusCreated, c)
 }
 
@@ -175,7 +176,7 @@ func (s *Server) handleListZones(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权查看非管辖职场工位区"})
 		return
 	}
-	items, err := s.pg.ListZones(ctx, locID, scope)
+	items, err := s.ledger.ListZones(ctx, locID, scope)
 	if err != nil {
 		writeInternalError(w, "zones.list", err)
 		return
@@ -195,7 +196,7 @@ func (s *Server) handleCreateZone(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权在非管辖职场新增工位保障区"})
 		return
 	}
-	if err := s.pg.CreateZone(ctx, &z); err != nil {
+	if err := s.ledger.CreateZone(ctx, &z); err != nil {
 		writeInternalError(w, "zones.create", err)
 		return
 	}
@@ -212,85 +213,17 @@ func (s *Server) handleImportCircuitsCSV(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
 		return
 	}
-	if _, restricted := s.resolveAllowedRooms(ctx, c); restricted {
-		rowsParsed, _ := store.ParseCircuitsCSV(body.CSVText)
-		for _, row := range rowsParsed {
-			if rid, err := s.pg.ResolveRoomIDByCode(ctx, row.LocationCode); err == nil && !s.canAccessRoom(ctx, c, rid) {
-				writeJSON(w, http.StatusForbidden, map[string]string{"error": "导入数据包含非管辖职场: " + row.LocationCode})
-				return
-			}
-		}
-	}
-	applied, warnings, err := s.pg.ImportCircuitsCSV(ctx, body.CSVText)
+
+	_, restricted := s.resolveAllowedRooms(ctx, c)
+	applied, warnings, err := s.ledger.ImportCSV(ctx, body.CSVText, service.CircuitImportPolicy{Restricted: restricted, Authorize: func(room string) bool { return s.canAccessRoom(ctx, c, room) }})
 	if err != nil {
+		var scopeError *service.LedgerScopeError
+		if errors.As(err, &scopeError) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
+			return
+		}
 		writeInternalError(w, "circuits.import_csv", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"applied": applied, "warnings": warnings})
-}
-
-func (s *Server) handleIngestExternalIncident(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	c := ClaimsFromContext(ctx)
-	var body struct {
-		Source               string `json:"source"`
-		LocationCode         string `json:"location_code"`
-		LocationID           string `json:"location_id"`
-		Title                string `json:"title"`
-		Severity             string `json:"severity"`
-		Category             string `json:"category"`
-		Carrier              string `json:"carrier"`
-		DeviceModel          string `json:"device_model"`
-		AffectedWorkstations int    `json:"affected_workstations"`
-		DowntimeMinutes      int    `json:"downtime_minutes"`
-		RootCause            string `json:"root_cause"`
-		ActionItems          string `json:"action_items"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
-		return
-	}
-	locID := body.LocationID
-	if locID == "" && body.LocationCode != "" {
-		resolved, err := s.pg.ResolveRoomIDByCode(ctx, body.LocationCode)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown location_code"})
-			return
-		}
-		locID = resolved
-	}
-	if !s.canAccessRoom(ctx, c, locID) {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权为非管辖职场推送故障记录"})
-		return
-	}
-	sev := body.Severity
-	if sev != "p1" && sev != "p2" && sev != "p3" && sev != "p4" {
-		sev = "p3"
-	}
-	cat := body.Category
-	if cat == "" {
-		cat = "circuit_outage"
-	}
-	rootCause := body.RootCause
-	if body.Source != "" {
-		rootCause = "[" + body.Source + "] " + rootCause
-	}
-	inc := &domain.Incident{
-		LocationID:           locID,
-		Title:                body.Title,
-		Severity:             sev,
-		Category:             cat,
-		Carrier:              body.Carrier,
-		DeviceModel:          body.DeviceModel,
-		AffectedWorkstations: body.AffectedWorkstations,
-		DowntimeMinutes:      body.DowntimeMinutes,
-		RootCause:            rootCause,
-		ActionItems:          body.ActionItems,
-		CreatedBy:            c.Username,
-	}
-	if err := s.pg.CreateIncident(ctx, inc); err != nil {
-		writeInternalError(w, "governance", err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, inc)
 }

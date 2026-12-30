@@ -361,6 +361,4 @@ flowchart TB
 
 ## 10. 代码依赖与分层边界
 
-当前代码的模块依赖、容量服务与运行态接口、前端业务模块位置、可执行边界检查及后续迁移范围见 [项目依赖与分层解耦](docs/architecture/DEPENDENCIES.md)。容量业务采用 `api → service → repository 接口 → store`，启动入口注入具体运行组件；存量其他业务按独立用例继续迁移。
-
-治理模板、飞检与整改的 19 个核心接口已接入独立服务，持久化状态机与事务保持在存储层，详见 [治理主流程分层解耦](docs/architecture/GOVERNANCE_DECOUPLING.md)。
+治理主流程、总览与台账、故障与月报、附件、飞检计划、门禁比对和 NetBox 导入通过独立 service 编排。报告渲染位于 `internal/report`，附件文件读写位于 `internal/filestore`；数据库事务与锁由 store 管理。具体模块职责、权限约束和自动检查见 [项目依赖与分层](docs/architecture/DEPENDENCIES.md)。

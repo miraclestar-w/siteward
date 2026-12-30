@@ -179,6 +179,9 @@ func (s *PGStore) SetChecklistArchive(ctx context.Context, id string, archived b
 	nextStatus := "archived"
 	if !archived {
 		if existing.ApprovedBy != nil && *existing.ApprovedBy != "" {
+			if err := domain.ValidateChecklistPublication(existing.Items); err != nil {
+				return nil, err
+			}
 			nextStatus = "approved"
 		} else {
 			nextStatus = "draft"
@@ -207,18 +210,34 @@ func (s *PGStore) DeleteChecklistDraft(ctx context.Context, id string) error {
 }
 
 func (s *PGStore) ApproveChecklist(ctx context.Context, id, approver string) error {
-	tag, err := s.Pool.Exec(ctx, `UPDATE checklist_templates SET status = 'approved', approved_by = $2, approved_at = now() WHERE id = $1 AND status = 'draft'`, id, approver)
-	if err != nil || tag.RowsAffected() > 0 {
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
 		return err
 	}
-	var exists bool
-	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM checklist_templates WHERE id = $1)`, id).Scan(&exists); err != nil {
-		return err
-	}
-	if !exists {
+	defer func() { _ = tx.Rollback(ctx) }()
+	var raw []byte
+	var status string
+	err = tx.QueryRow(ctx, `SELECT items, status FROM checklist_templates WHERE id=$1 FOR UPDATE`, id).Scan(&raw, &status)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrChecklistNotFound
 	}
-	return ErrChecklistNotDraft
+	if err != nil {
+		return err
+	}
+	if status != "draft" {
+		return ErrChecklistNotDraft
+	}
+	var items []domain.ChecklistItemSpec
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return err
+	}
+	if err := domain.ValidateChecklistPublication(items); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `UPDATE checklist_templates SET status='approved', approved_by=$2, approved_at=now() WHERE id=$1`, id, approver); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // BuiltinChecklistTemplates returns the 4 curated starter governance checklist templates
@@ -511,6 +530,7 @@ func (s *PGStore) ListInspections(ctx context.Context, locationID string, scope 
 		if !scope.AllowsLocation(ins.LocationID) {
 			continue
 		}
+		ins.ExcludeEmptyScore()
 		out = append(out, ins)
 	}
 	return out, rows.Err()
@@ -555,6 +575,7 @@ func (s *PGStore) GetInspectionDetail(ctx context.Context, id string) (*domain.I
 		}
 		ins.Items = append(ins.Items, it)
 	}
+	ins.ExcludeEmptyScore()
 	return &ins, rows.Err()
 }
 
@@ -704,19 +725,19 @@ func (s *PGStore) UpdateInspectionItem(ctx context.Context, inspectionID, itemID
 
 // CompleteInspection enforces completion preconditions (no pending items; required photos present),
 // calculates score, marks inspection completed, and automatically opens draft rectifications for failed items.
-func (s *PGStore) CompleteInspection(ctx context.Context, id, actor, summary string) (float64, int, error) {
+func (s *PGStore) CompleteInspection(ctx context.Context, id, actor, summary string) (domain.InspectionScore, int, error) {
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
-		return 0, 0, err
+		return domain.InspectionScore{}, 0, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var locID, curStatus, inspCode string
 	if err := tx.QueryRow(ctx, `SELECT location_id::text, status, code FROM inspections WHERE id = $1 FOR UPDATE`, id).Scan(&locID, &curStatus, &inspCode); err != nil {
-		return 0, 0, fmt.Errorf("inspection not found")
+		return domain.InspectionScore{}, 0, fmt.Errorf("inspection not found")
 	}
 	if curStatus == "completed" {
-		return 0, 0, fmt.Errorf("飞检单已完成，不可重复提交")
+		return domain.InspectionScore{}, 0, fmt.Errorf("检查单已归档，不可重复提交")
 	}
 
 	var pendingCnt, missingPhotoCnt, passCnt, totalApplicable int
@@ -727,23 +748,20 @@ func (s *PGStore) CompleteInspection(ctx context.Context, id, actor, summary str
 			count(*) FILTER (WHERE result = 'pass'),
 			count(*) FILTER (WHERE result IN ('pass','fail'))
 		FROM inspection_items WHERE inspection_id = $1`, id).Scan(&pendingCnt, &missingPhotoCnt, &passCnt, &totalApplicable); err != nil {
-		return 0, 0, err
+		return domain.InspectionScore{}, 0, err
 	}
 	if pendingCnt > 0 {
-		return 0, 0, fmt.Errorf("仍有 %d 项处于待检查状态，无法完成归档", pendingCnt)
+		return domain.InspectionScore{}, 0, fmt.Errorf("仍有 %d 项处于待检查状态，无法完成归档", pendingCnt)
 	}
 	if missingPhotoCnt > 0 {
-		return 0, 0, fmt.Errorf("仍有 %d 项必拍核验项尚未上传现场照片证据", missingPhotoCnt)
+		return domain.InspectionScore{}, 0, fmt.Errorf("仍有 %d 项必拍核验项尚未上传现场照片证据", missingPhotoCnt)
 	}
 
-	score := 100.0
-	if totalApplicable > 0 {
-		score = math.Round((float64(passCnt)/float64(totalApplicable))*1000) / 10
-	}
+	score := domain.ScoreInspection(passCnt, totalApplicable-passCnt)
 	if _, err := tx.Exec(ctx, `
 		UPDATE inspections SET status = 'completed', completed_at = now(), score_pct = $2, summary = COALESCE(NULLIF($3,''), summary)
-		WHERE id = $1`, id, score, summary); err != nil {
-		return 0, 0, err
+		WHERE id = $1`, id, score.ScorePct, summary); err != nil {
+		return domain.InspectionScore{}, 0, err
 	}
 
 	// Backend-guaranteed auto creation of draft rectifications for failed inspection items
@@ -753,39 +771,50 @@ func (s *PGStore) CompleteInspection(ctx context.Context, id, actor, summary str
 		WHERE ii.inspection_id = $1 AND ii.result = 'fail'
 		  AND NOT EXISTS (SELECT 1 FROM rectifications r WHERE r.inspection_item_id = ii.id)`, id)
 	if err != nil {
-		return 0, 0, err
+		return domain.InspectionScore{}, 0, err
 	}
 	type failRow struct{ id, title, target, criteria, notes, measured string }
 	var fails []failRow
 	for fRows.Next() {
 		var fr failRow
-		if fRows.Scan(&fr.id, &fr.title, &fr.target, &fr.criteria, &fr.notes, &fr.measured) == nil {
-			fails = append(fails, fr)
+		if err := fRows.Scan(&fr.id, &fr.title, &fr.target, &fr.criteria, &fr.notes, &fr.measured); err != nil {
+			fRows.Close()
+			return domain.InspectionScore{}, 0, err
 		}
+		fails = append(fails, fr)
+	}
+	if err := fRows.Err(); err != nil {
+		return domain.InspectionScore{}, 0, err
 	}
 	fRows.Close()
 
-	dueDate := time.Now().AddDate(0, 0, 7).Format("2006-01-02")
+	today := time.Now().In(ShanghaiLoc)
+	dueDate := today.AddDate(0, 0, 7).Format("2006-01-02")
 	autoRects := 0
 	for _, fr := range fails {
 		var seq int64
-		_ = tx.QueryRow(ctx, `SELECT nextval('seq_rectification_code')`).Scan(&seq)
-		recCode := fmt.Sprintf("REC-%s-%04d", time.Now().Format("20060102"), seq)
+		if err := tx.QueryRow(ctx, `SELECT nextval('seq_rectification_code')`).Scan(&seq); err != nil {
+			return domain.InspectionScore{}, 0, err
+		}
+		recCode := fmt.Sprintf("REC-%s-%04d", today.Format("20060102"), seq)
 		desc := strings.TrimSpace(fmt.Sprintf("[%s] %s · 实测: %s · %s", inspCode, fr.target, fr.measured, fr.notes))
 		var recID string
 		if err := tx.QueryRow(ctx, `
 			INSERT INTO rectifications (code, location_id, inspection_id, inspection_item_id, title, description, impact_scope, risk_level, owner_name, due_date, verify_criteria, status, created_by)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,'high',$8,$9::date,$10,'open',$8) RETURNING id::text`,
-			recCode, locID, id, fr.id, fr.title+"（飞检不合格待整改）", desc, fr.target, actor, dueDate, fr.criteria).Scan(&recID); err == nil {
-			_, _ = tx.Exec(ctx, `
-				INSERT INTO rectification_transitions (rectification_id, from_status, to_status, actor, notes)
-				VALUES ($1,'','open',$2,$3)`, recID, actor, "飞检归档自动生成整改单")
-			autoRects++
+			recCode, locID, id, fr.id, fr.title+"（检查不合格待整改）", desc, fr.target, actor, dueDate, fr.criteria).Scan(&recID); err != nil {
+			return domain.InspectionScore{}, 0, err
 		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO rectification_transitions (rectification_id, from_status, to_status, actor, notes)
+			VALUES ($1,'','open',$2,$3)`, recID, actor, "检查归档自动生成整改单"); err != nil {
+			return domain.InspectionScore{}, 0, err
+		}
+		autoRects++
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return 0, 0, err
+		return domain.InspectionScore{}, 0, err
 	}
 	return score, autoRects, nil
 }

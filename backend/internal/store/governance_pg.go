@@ -3,8 +3,6 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"strings"
 	"time"
 
 	"dcim/internal/domain"
@@ -19,67 +17,8 @@ func CalculateWorkplaceRiskScoreWithWeights(overdueRects, openHighRects, inciden
 	return domain.CalculateWorkplaceRiskScoreWithWeights(overdueRects, openHighRects, incidents90d, daysSinceInspect, hasDualCircuits, isRenovated, w)
 }
 
-// RunAccessAudit compares active door access badge holders (by employee ID or name) against departed staff.
 func RunAccessAudit(badgeLines, departedLines []string) domain.AccessAuditResult {
-	depTokens := make(map[string]bool)
-	depCount := 0
-	for _, raw := range departedLines {
-		line := strings.TrimSpace(raw)
-		if line == "" {
-			continue
-		}
-		depCount++
-		// Support "E1001, 李四" or "E1001 李四" or "李四"
-		for _, part := range strings.FieldsFunc(line, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' }) {
-			tok := strings.ToLower(strings.TrimSpace(part))
-			if tok != "" {
-				depTokens[tok] = true
-			}
-		}
-	}
-	res := domain.AccessAuditResult{TotalDeparted: depCount}
-	for _, raw := range badgeLines {
-		line := strings.TrimSpace(raw)
-		if line == "" {
-			continue
-		}
-		res.TotalBadgeHolders++
-		parts := strings.Split(line, ",")
-		holder := strings.TrimSpace(parts[0])
-		dept := ""
-		if len(parts) > 1 {
-			dept = strings.TrimSpace(parts[1])
-		}
-		empID := ""
-		if len(parts) > 2 {
-			empID = strings.TrimSpace(parts[2])
-		}
-		matched := false
-		// Prefer exact Employee ID match when provided, fallback to name/token match
-		if empID != "" && depTokens[strings.ToLower(empID)] {
-			matched = true
-		} else {
-			for _, tok := range strings.Fields(holder) {
-				if depTokens[strings.ToLower(tok)] {
-					matched = true
-					break
-				}
-			}
-		}
-		if matched {
-			label := holder
-			if empID != "" {
-				label = fmt.Sprintf("%s (%s)", holder, empID)
-			}
-			res.Violations = append(res.Violations, domain.AccessAuditMatch{
-				BadgeHolder: label,
-				Department:  dept,
-				Reason:      "员工已离职但门禁权限未回收",
-			})
-		}
-	}
-	res.ViolationCount = len(res.Violations)
-	return res
+	return domain.RunAccessAudit(badgeLines, departedLines)
 }
 
 func (s *PGStore) GetUserSiteScopes(ctx context.Context, userID string) ([]string, error) {
@@ -98,7 +37,7 @@ func (s *PGStore) GetUserSiteScopes(ctx context.Context, userID string) ([]strin
 	return out, rows.Err()
 }
 
-// ExpandLocationScopes expands site/building/floor IDs downward to include all descendant rooms and enclosing site IDs.
+// ExpandLocationScopes expands site/building/floor IDs downward to include all descendants without granting ancestors.
 func (s *PGStore) ExpandLocationScopes(ctx context.Context, rawIDs []string) (map[string]bool, error) {
 	out := make(map[string]bool)
 	if len(rawIDs) == 0 {
@@ -121,27 +60,10 @@ func (s *PGStore) ExpandLocationScopes(ctx context.Context, rawIDs []string) (ma
 			out[id] = true
 		}
 	}
-	// Also include enclosing site parent if user was directly assigned a child room
-	pRows, err := s.Pool.Query(ctx, `
-		WITH RECURSIVE up AS (
-			SELECT id, parent_id, type FROM locations WHERE id::text = ANY($1)
-			UNION ALL
-			SELECT l.id, l.parent_id, l.type FROM locations l JOIN up u ON l.id = u.parent_id
-		)
-		SELECT id::text FROM up WHERE type = 'site'`, rawIDs)
-	if err == nil {
-		defer pRows.Close()
-		for pRows.Next() {
-			var sid string
-			if pRows.Scan(&sid) == nil && sid != "" {
-				out[sid] = true
-			}
-		}
-	}
 	return out, rows.Err()
 }
 
-// VendorGovernanceLocations returns all room & enclosing site IDs where the vendor has rectifications or circuits.
+// VendorGovernanceLocations returns all descendant location IDs where the vendor has rectifications or circuits.
 func (s *PGStore) VendorGovernanceLocations(ctx context.Context, vendorID string) (map[string]bool, error) {
 	out := make(map[string]bool)
 	if vendorID == "" {
@@ -178,6 +100,9 @@ func (s *PGStore) GetGovernanceRiskWeights(ctx context.Context) domain.RiskWeigh
 }
 
 func (s *PGStore) SaveGovernanceRiskWeights(ctx context.Context, actor string, w domain.RiskWeightsConfig) error {
+	if err := domain.ValidateRiskWeights(w); err != nil {
+		return err
+	}
 	raw, _ := json.Marshal(w)
 	_, err := s.Pool.Exec(ctx, `
 		INSERT INTO governance_settings (id, risk_weights, updated_by, updated_at)
@@ -187,8 +112,14 @@ func (s *PGStore) SaveGovernanceRiskWeights(ctx context.Context, actor string, w
 	return err
 }
 
-func (s *PGStore) LoadGovernanceOverview(ctx context.Context) (*domain.GovernanceOverviewData, error) {
+func (s *PGStore) LoadGovernanceOverview(ctx context.Context, scope *domain.ScopeFilter) (*domain.GovernanceOverviewData, error) {
 	weights := s.GetGovernanceRiskWeights(ctx)
+	restricted := scope != nil && scope.Restricted
+	allowed := scope.LocationIDs()
+	vendor := ""
+	if scope != nil {
+		vendor = scope.VendorID
+	}
 
 	// Aggregate rooms cleanly by enclosing 'site' (职场) when present using single-pass CTEs
 	rows, err := s.Pool.Query(ctx, `
@@ -212,7 +143,7 @@ func (s *PGStore) LoadGovernanceOverview(ctx context.Context) (*domain.Governanc
 				(r.is_recently_renovated OR COALESCE((SELECT bool_or(a.is_recently_renovated) FROM anc a WHERE a.leaf_id = r.id AND a.type = 'site'), false)) AS is_renovated,
 				COALESCE(NULLIF((SELECT a.site_event_type FROM anc a WHERE a.leaf_id = r.id AND a.type = 'site' LIMIT 1), ''), r.site_event_type) AS event_type
 			FROM locations r
-			WHERE r.type = 'room'
+			WHERE r.type = 'room' AND (NOT $1::boolean OR EXISTS (SELECT 1 FROM anc permitted WHERE permitted.leaf_id=r.id AND permitted.id::text=ANY($2::text[])))
 		),
 		site_agg AS (
 			SELECT
@@ -231,7 +162,7 @@ func (s *PGStore) LoadGovernanceOverview(ctx context.Context) (*domain.Governanc
 		),
 		gov_loc_map AS (
 			SELECT DISTINCT gov_id, loc_id FROM (
-				SELECT gov_id, gov_id AS loc_id FROM site_agg
+				SELECT gov_id, gov_id AS loc_id FROM site_agg WHERE (NOT $1::boolean OR gov_id::text=ANY($2::text[]))
 				UNION ALL
 				SELECT gov_id, room_id AS loc_id FROM room_ctx
 			) u
@@ -248,24 +179,26 @@ func (s *PGStore) LoadGovernanceOverview(ctx context.Context) (*domain.Governanc
 				count(*) FILTER (WHERE rt.status <> 'verified' AND rt.due_date < (now() AT TIME ZONE 'Asia/Shanghai')::date) AS overdue_cnt,
 				count(*) FILTER (WHERE rt.status <> 'verified' AND rt.risk_level IN ('high','critical')) AS high_cnt
 			FROM rectifications rt JOIN gov_loc_map m ON m.loc_id = rt.location_id
+ WHERE ($3::text='' OR rt.vendor_id::text=$3)
 			GROUP BY m.gov_id
 		),
 		inc_agg AS (
 			SELECT m.gov_id, count(*) AS cnt
 			FROM incidents inc JOIN gov_loc_map m ON m.loc_id = inc.location_id
-			WHERE inc.started_at > now() - interval '90 days'
+			WHERE inc.started_at > now() - interval '90 days' AND ($3::text='' OR inc.vendor_id::text=$3)
 			GROUP BY m.gov_id
 		),
 		insp_agg AS (
 			SELECT m.gov_id, max(ins.completed_at) AS last_at
 			FROM inspections ins JOIN gov_loc_map m ON m.loc_id = ins.location_id
-			WHERE ins.status = 'completed'
+			WHERE ins.status = 'completed' AND $3::text=''
+                  AND EXISTS (SELECT 1 FROM inspection_items ii WHERE ii.inspection_id = ins.id AND ii.result IN ('pass', 'fail'))
 			GROUP BY m.gov_id
 		),
 		cir_agg AS (
 			SELECT m.gov_id, count(*) >= 2 AS has_dual
 			FROM circuits cir JOIN gov_loc_map m ON m.loc_id = cir.location_id
-			WHERE cir.status = 'active'
+			WHERE cir.status = 'active' AND ($3::text='' OR cir.vendor_id::text=$3)
 			GROUP BY m.gov_id
 		)
 		SELECT
@@ -294,7 +227,7 @@ func (s *PGStore) LoadGovernanceOverview(ctx context.Context) (*domain.Governanc
 		LEFT JOIN inc_agg inc ON inc.gov_id = sa.gov_id
 		LEFT JOIN insp_agg ins ON ins.gov_id = sa.gov_id
 		LEFT JOIN cir_agg cir ON cir.gov_id = sa.gov_id
-		ORDER BY sa.gov_code`)
+		ORDER BY sa.gov_code`, restricted, allowed, vendor)
 	if err != nil {
 		return nil, err
 	}
@@ -316,6 +249,9 @@ func (s *PGStore) LoadGovernanceOverview(ctx context.Context) (*domain.Governanc
 			return nil, err
 		}
 
+		if lastInsp != nil {
+			*lastInsp = lastInsp.In(ShanghaiLoc)
+		}
 		data.Workplaces = append(data.Workplaces, domain.WorkplaceRiskFacts{Summary: ws, OpenHigh: openHigh, LastInspection: lastInsp, ChildRoomIDs: childRoomIDs})
 	}
 	// Pending verification remains a best-effort supplementary query, matching the existing contract.
@@ -334,7 +270,7 @@ func (s *PGStore) LoadGovernanceOverview(ctx context.Context) (*domain.Governanc
 
 // BuildGovernanceOverview keeps reports, plans and Wiki on the same domain projection.
 func (s *PGStore) BuildGovernanceOverview(ctx context.Context, telemetryEnabled bool, scope *domain.ScopeFilter) (*domain.GovernanceOverview, error) {
-	data, err := s.LoadGovernanceOverview(ctx)
+	data, err := s.LoadGovernanceOverview(ctx, scope)
 	if err != nil {
 		return nil, err
 	}

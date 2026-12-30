@@ -167,8 +167,8 @@ func TestLiveFlyInspectionClosedLoopE2E(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CompleteInspection failed: %v", err)
 	}
-	if autoRects < 1 || score >= 100.0 {
-		t.Fatalf("expected >=1 auto rectification and <100 score, got score=%.1f autoRects=%d", score, autoRects)
+	if autoRects < 1 || score.ScorePct == nil || *score.ScorePct >= 100.0 {
+		t.Fatalf("expected >=1 auto rectification and <100 score, got score=%+v autoRects=%d", score, autoRects)
 	}
 
 	// 6. Post-completion lock prevents editing items

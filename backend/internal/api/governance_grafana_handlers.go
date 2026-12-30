@@ -123,7 +123,8 @@ func (s *Server) handleCreateGovernanceSnapshot(w http.ResponseWriter, r *http.R
 	}
 
 	scope := s.resolveGovernanceScope(r.Context(), ClaimsFromContext(r.Context()))
-	ov, err := s.pg.BuildGovernanceOverview(r.Context(), s.telemetryEnabled, scope)
+	req.City = strings.TrimSpace(req.City)
+	ov, err := s.governanceOverview.BuildCity(r.Context(), s.telemetryEnabled, scope, req.City)
 	if err != nil {
 		writeInternalError(w, "governance_grafana", err)
 		return

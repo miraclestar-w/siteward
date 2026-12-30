@@ -23,6 +23,32 @@ type GovernanceOverviewData struct {
 	Pending    []PendingVerification
 }
 
+// ScopeForCity intersects a city with the authorized locations. A room grant
+// never implies access to the site itself or to sibling rooms.
+func (data *GovernanceOverviewData) ScopeForCity(scope *ScopeFilter, city string) *ScopeFilter {
+	if city == "" || city == "all" {
+		return scope
+	}
+	filter := &ScopeFilter{Restricted: true, Locations: make(map[string]bool)}
+	if scope != nil {
+		filter.VendorID = scope.VendorID
+	}
+	for _, site := range data.Workplaces {
+		if site.Summary.CityName != city {
+			continue
+		}
+		if id := site.Summary.LocationID; scope.AllowsLocation(id) {
+			filter.Locations[id] = true
+		}
+		for _, id := range site.ChildRoomIDs {
+			if scope.AllowsLocation(id) {
+				filter.Locations[id] = true
+			}
+		}
+	}
+	return filter
+}
+
 // BuildGovernanceOverview is shared by HTTP services and compatibility report/Wiki callers.
 func BuildGovernanceOverview(data *GovernanceOverviewData, telemetryEnabled bool, scope *ScopeFilter, now time.Time) *GovernanceOverview {
 	ov := &GovernanceOverview{TelemetryEnabled: telemetryEnabled, Workplaces: make([]WorkplaceRiskSummary, 0)}
@@ -78,7 +104,7 @@ func BuildGovernanceOverview(data *GovernanceOverviewData, telemetryEnabled bool
 			if scope.VendorID != "" && vid != scope.VendorID {
 				continue
 			}
-			if !scope.AllowsLocation(lid) && !(scope.VendorID != "" && vid == scope.VendorID) {
+			if !scope.AllowsLocation(lid) {
 				continue
 			}
 		}

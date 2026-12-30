@@ -306,9 +306,9 @@ func (s *PGStore) BuildWikiDocuments(ctx context.Context, role, scopeKey string,
 		sbOverview.WriteString("> 本文档由 SiteWard 台账数据库实时生成，作为可读台账镜像同步至 Wiki。\n\n")
 		sbOverview.WriteString("| 职场 | 编码 | 机房数 | 机柜/设备 | 双专线 | 未闭环整改 | 风险分 |\n| :--- | :--- | ---: | :--- | :---: | ---: | ---: |\n")
 		for _, w := range ov.Workplaces {
-			dual := "单线风险"
+			dual := "启用不足两条"
 			if w.HasDualCircuits {
-				dual = "双线正常"
+				dual = "登记至少两条启用线路"
 			}
 			rc := w.RoomCount
 			if rc == 0 {
@@ -391,11 +391,8 @@ func (s *PGStore) BuildWikiDocuments(ctx context.Context, role, scopeKey string,
 				if ins.CompletedAt != nil {
 					ct = ins.CompletedAt.In(ShanghaiLoc).Format("2006-01-02 15:04")
 				}
-				score := 0.0
-				if ins.ScorePct != nil {
-					score = *ins.ScorePct
-				}
-				fmt.Fprintf(&sbArc, "| `%s` | %s | %s | %.1f%% | %s | %s |\n",
+				score := ins.ScoreLabel()
+				fmt.Fprintf(&sbArc, "| `%s` | %s | %s | %s | %s | %s |\n",
 					ins.Code, ins.InspectionType, ins.LocationName, score, ins.Inspector, ct)
 			}
 		}
@@ -431,7 +428,7 @@ func (s *PGStore) BuildWikiDocuments(ctx context.Context, role, scopeKey string,
 
 	// 05-reports/snapshots
 	if role != "vendor" {
-		snaps, _ := s.ListMonthlyReportSnapshots(ctx, scopeKey)
+		snaps, _ := s.ListMonthlyReportSnapshotsScoped(ctx, scopeKey, scope)
 		var sbRep strings.Builder
 		sbRep.WriteString("# 05. 月度基础设施治理报告归档\n\n")
 		if len(snaps) == 0 {

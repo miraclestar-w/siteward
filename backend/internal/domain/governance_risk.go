@@ -1,6 +1,9 @@
 package domain
 
-import "math"
+import (
+	"fmt"
+	"math"
+)
 
 func DefaultRiskWeights() RiskWeightsConfig {
 	return RiskWeightsConfig{
@@ -14,6 +17,34 @@ func DefaultRiskWeights() RiskWeightsConfig {
 	}
 }
 
+type RiskWeightsValidationError struct{ Field string }
+
+func (e *RiskWeightsValidationError) Error() string {
+	return fmt.Sprintf("风险权重不能为负数: %s", e.Field)
+}
+func ValidateRiskWeights(w RiskWeightsConfig) error {
+	for _, value := range []struct {
+		name   string
+		weight int
+	}{{"overdue", w.Overdue}, {"high_risk", w.HighRisk}, {"incident", w.Incident}, {"stale_90d", w.Stale90d}, {"stale_60d", w.Stale60d}, {"single_circuit", w.SingleCircuit}, {"renovated", w.Renovated}} {
+		if value.weight < 0 {
+			return &RiskWeightsValidationError{Field: value.name}
+		}
+	}
+	return nil
+}
+
+// Saturate each nonnegative contribution before multiplying to avoid integer overflow.
+func riskContribution(count, weight int) int {
+	if count <= 0 || weight <= 0 {
+		return 0
+	}
+	if weight >= 100 || count > 100/weight {
+		return 100
+	}
+	return count * weight
+}
+
 // CalculateWorkplaceRiskScore computes a deterministic 0-100 risk score using default weights.
 func CalculateWorkplaceRiskScore(overdueRects, openHighRects, incidents90d, daysSinceInspect int, hasDualCircuits bool) (int, string, string) {
 	return CalculateWorkplaceRiskScoreWithWeights(overdueRects, openHighRects, incidents90d, daysSinceInspect, hasDualCircuits, false, DefaultRiskWeights())
@@ -25,19 +56,19 @@ func CalculateWorkplaceRiskScoreWithWeights(
 	hasDualCircuits, isRenovated bool,
 	w RiskWeightsConfig,
 ) (int, string, string) {
-	score := overdueRects*w.Overdue + openHighRects*w.HighRisk + incidents90d*w.Incident
+	score := riskContribution(overdueRects, w.Overdue) + riskContribution(openHighRects, w.HighRisk) + riskContribution(incidents90d, w.Incident)
 	if daysSinceInspect >= 90 {
-		score += w.Stale90d
+		score += riskContribution(1, w.Stale90d)
 	} else if daysSinceInspect >= 60 {
-		score += w.Stale60d
+		score += riskContribution(1, w.Stale60d)
 	} else if daysSinceInspect > 30 {
 		score += int(math.Min(15, float64(daysSinceInspect-30)*0.4))
 	}
 	if !hasDualCircuits {
-		score += w.SingleCircuit
+		score += riskContribution(1, w.SingleCircuit)
 	}
 	if isRenovated {
-		score += w.Renovated
+		score += riskContribution(1, w.Renovated)
 	}
 	if score > 100 {
 		score = 100

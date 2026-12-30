@@ -4,17 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math"
-	"math/rand"
-	"strings"
 	"time"
 
 	"dcim/internal/domain"
+	"dcim/internal/report"
 )
 
 // --- Monthly Report Generator (Strict [MonthStart, NextMonthStart) Filtering + Immutable Snapshots) ---
 
-func (s *PGStore) BuildMonthlyReport(ctx context.Context, month string, scope *domain.ScopeFilter) (*domain.MonthlyReport, error) {
+func (s *PGStore) LoadMonthlyReport(ctx context.Context, month string, scope *domain.ScopeFilter) (*domain.MonthlyReport, error) {
 	monthStart, monthEnd, normMonth := ShanghaiMonthBounds(month)
 	ov, err := s.BuildGovernanceOverview(ctx, false, scope)
 	if err != nil {
@@ -98,7 +96,15 @@ func (s *PGStore) BuildMonthlyReport(ctx context.Context, month string, scope *d
 			rep.HQEscalations = append(rep.HQEscalations, fmt.Sprintf("[%s] %s：%s", inc.Code, inc.LocationName, inc.HQCoordinationNote))
 		}
 	}
-	rep.Markdown = RenderMonthlyReportMarkdown(rep)
+	return rep, nil
+}
+
+func (s *PGStore) BuildMonthlyReport(ctx context.Context, month string, scope *domain.ScopeFilter) (*domain.MonthlyReport, error) {
+	rep, err := s.LoadMonthlyReport(ctx, month, scope)
+	if err != nil {
+		return nil, err
+	}
+	rep.Markdown = report.RenderMonthlyReportMarkdown(rep)
 	return rep, nil
 }
 
@@ -107,20 +113,46 @@ func (s *PGStore) ArchiveMonthlyReport(ctx context.Context, month, actor, scopeK
 	if err != nil {
 		return nil, err
 	}
+	return s.SaveMonthlyReportSnapshotScoped(ctx, rep, actor, scopeKey, scope)
+}
+
+// Compatibility entry point creates an unrestricted snapshot.
+func (s *PGStore) SaveMonthlyReportSnapshot(ctx context.Context, rep *domain.MonthlyReport, actor, scopeKey string) (*domain.MonthlyReportSnapshot, error) {
+	return s.SaveMonthlyReportSnapshotScoped(ctx, rep, actor, scopeKey, nil)
+}
+
+func (s *PGStore) SaveMonthlyReportSnapshotScoped(ctx context.Context, rep *domain.MonthlyReport, actor, scopeKey string, scope *domain.ScopeFilter) (*domain.MonthlyReportSnapshot, error) {
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	lockKey, _ := json.Marshal([]string{rep.Month, scopeKey})
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(7042030,hashtext($1))`, string(lockKey)); err != nil {
+		return nil, err
+	}
 	var nextVer int
-	if err := s.Pool.QueryRow(ctx, `
+	if err = tx.QueryRow(ctx, `
 		SELECT COALESCE(MAX(version), 0) + 1 FROM monthly_report_snapshots
 		WHERE month = $1 AND scope_key = $2`, rep.Month, scopeKey).Scan(&nextVer); err != nil {
 		return nil, fmt.Errorf("read next monthly report version: %w", err)
 	}
 
-	statsRaw, _ := json.Marshal(domain.JSONMap{
+	stats := domain.JSONMap{
 		"rolling_coverage_pct": rep.RollingCoveragePct,
 		"completed_count":      len(rep.CompletedInspections),
 		"overdue_count":        len(rep.OverdueRectifications),
 		"incident_count":       len(rep.RecentIncidents),
 		"hq_escalation_count":  len(rep.HQEscalations),
-	})
+	}
+	stats["scope_restricted"] = scope != nil && scope.Restricted
+	stats["scope_location_ids"] = scope.LocationIDs()
+	vendor := ""
+	if scope != nil {
+		vendor = scope.VendorID
+	}
+	stats["scope_vendor_id"] = vendor
+	statsRaw, _ := json.Marshal(stats)
 	var snap domain.MonthlyReportSnapshot
 	snap.Month = rep.Month
 	snap.Version = nextVer
@@ -128,22 +160,43 @@ func (s *PGStore) ArchiveMonthlyReport(ctx context.Context, month, actor, scopeK
 	snap.GeneratedBy = actor
 	snap.Title = fmt.Sprintf("职场基础设施治理月报 %s v%d", rep.Month, nextVer)
 	snap.Markdown = rep.Markdown
-	err = s.Pool.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		INSERT INTO monthly_report_snapshots (month, version, scope_key, generated_by, title, markdown, stats_json)
 		VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id, created_at`,
 		snap.Month, snap.Version, snap.ScopeKey, snap.GeneratedBy, snap.Title, snap.Markdown, statsRaw).Scan(&snap.ID, &snap.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	snap.StatsJSON = stats
 	return &snap, nil
 }
 
-func (s *PGStore) ListMonthlyReportSnapshots(ctx context.Context, scopeKey string) ([]domain.MonthlyReportSnapshot, error) {
+// Compatibility entry point is for trusted unrestricted callers.
+func (s *PGStore) ListMonthlyReportSnapshots(ctx context.Context, key string) ([]domain.MonthlyReportSnapshot, error) {
+	return s.ListMonthlyReportSnapshotsScoped(ctx, key, nil)
+}
+
+func (s *PGStore) ListMonthlyReportSnapshotsScoped(ctx context.Context, scopeKey string, scope *domain.ScopeFilter) ([]domain.MonthlyReportSnapshot, error) {
+	restricted := scope != nil && scope.Restricted
+	locations, _ := json.Marshal(scope.LocationIDs())
+	vendor := ""
+	if scope != nil {
+		vendor = scope.VendorID
+	}
 	rows, err := s.Pool.Query(ctx, `
 		SELECT id, month, version, scope_key, generated_by, title, markdown, stats_json, created_at
 		FROM monthly_report_snapshots
 		WHERE ($1 = '' OR scope_key = $1)
-		ORDER BY month DESC, version DESC LIMIT 30`, scopeKey)
+ AND (NOT $2::boolean OR (
+  stats_json->'scope_restricted'='true'::jsonb
+  AND jsonb_typeof(stats_json->'scope_location_ids')='array'
+  AND $3::jsonb @> (stats_json->'scope_location_ids')
+  AND ($4::text='' OR stats_json->>'scope_vendor_id'=$4)
+ ))
+		ORDER BY month DESC, version DESC LIMIT 30`, scopeKey, restricted, locations, vendor)
 	if err != nil {
 		return nil, err
 	}
@@ -177,65 +230,20 @@ func (s *PGStore) GenerateInspectionPlan(ctx context.Context, month, actor strin
 	}
 	weights := s.GetGovernanceRiskWeights(ctx)
 
-	var mandatory []domain.InspectionPlanItem
-	var candidateSites []domain.WorkplaceRiskSummary
-	candidateNames := make([]string, 0)
-	for _, ws := range ov.Workplaces {
-		reason := ""
-		switch {
-		case ws.OverdueCount > 0 || ws.RiskTier == "critical":
-			reason = "overdue"
-		case ws.IsRecentlyRenovated:
-			reason = "renovated"
-		case ws.Incidents90d > 0:
-			reason = "incident"
-		case !ws.HasDualCircuits:
-			reason = "single_circuit"
-		}
-		if reason != "" {
-			mandatory = append(mandatory, domain.InspectionPlanItem{
-				LocationID:      ws.LocationID,
-				SiteName:        fmt.Sprintf("%s · %s", ws.CityName, ws.Name),
-				SelectionReason: reason,
-				RiskScore:       ws.RiskScore,
-			})
-		} else {
-			candidateSites = append(candidateSites, ws)
-			candidateNames = append(candidateNames, fmt.Sprintf("%s·%s(%d分)", ws.CityName, ws.Name, ws.RiskScore))
-		}
+	plan := domain.BuildInspectionPlan(ov, weights, normMonth, actor, targetCoveragePct, seed)
+	if err := domain.ScopeInspectionPlanTargets(plan, ov, scope); err != nil {
+		return nil, err
 	}
+	return s.SaveInspectionPlan(ctx, plan)
+}
 
-	targetTotal := int(math.Ceil(float64(len(ov.Workplaces)) * targetCoveragePct / 100.0))
-	if targetTotal < len(mandatory) {
-		targetTotal = len(mandatory)
+func (s *PGStore) SaveInspectionPlan(ctx context.Context, plan *domain.InspectionPlan) (*domain.InspectionPlan, error) {
+	if plan.Code == "" {
+		plan.Code = s.nextSeqCode(ctx, "PLN", "seq_plan_code")
 	}
-	rng := rand.New(rand.NewSource(seed))
-	perm := rng.Perm(len(candidateSites))
-	needRandom := targetTotal - len(mandatory)
-	selected := append([]domain.InspectionPlanItem{}, mandatory...)
-	for i := 0; i < len(perm) && i < needRandom; i++ {
-		ws := candidateSites[perm[i]]
-		selected = append(selected, domain.InspectionPlanItem{
-			LocationID:      ws.LocationID,
-			SiteName:        fmt.Sprintf("%s · %s", ws.CityName, ws.Name),
-			SelectionReason: "random_sample",
-			RiskScore:       ws.RiskScore,
-		})
-	}
+	wJSON, _ := json.Marshal(plan.RiskWeights)
+	poolJSON, _ := json.Marshal(plan.CandidatePool)
 
-	code := s.nextSeqCode(ctx, "PLN", "seq_plan_code")
-	wJSON, _ := json.Marshal(weights)
-	poolJSON, _ := json.Marshal(candidateNames)
-	plan := &domain.InspectionPlan{
-		Code:              code,
-		Month:             normMonth,
-		TargetCoveragePct: targetCoveragePct,
-		RandomSeed:        seed,
-		RiskWeights:       weights,
-		CandidatePool:     candidateNames,
-		CreatedBy:         actor,
-		Items:             selected,
-	}
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -263,9 +271,11 @@ func (s *PGStore) GenerateInspectionPlan(ctx context.Context, month, actor strin
 }
 
 func (s *PGStore) ListInspectionPlans(ctx context.Context, scope *domain.ScopeFilter) ([]domain.InspectionPlan, error) {
+	restricted := scope != nil && scope.Restricted
+	allowed := scope.LocationIDs()
 	rows, err := s.Pool.Query(ctx, `
 		SELECT id, code, month, target_coverage_pct, random_seed, risk_weights, candidate_pool, created_by, created_at
-		FROM inspection_plans ORDER BY created_at DESC LIMIT 12`)
+		FROM inspection_plans p WHERE (NOT $1::boolean OR EXISTS(SELECT 1 FROM inspection_plan_items i WHERE i.plan_id=p.id AND i.location_id::text=ANY($2::text[]))) ORDER BY created_at DESC LIMIT 12`, restricted, allowed)
 	if err != nil {
 		return nil, err
 	}
@@ -278,7 +288,11 @@ func (s *PGStore) ListInspectionPlans(ctx context.Context, scope *domain.ScopeFi
 			return nil, err
 		}
 		_ = json.Unmarshal(wRaw, &p.RiskWeights)
-		_ = json.Unmarshal(poolRaw, &p.CandidatePool)
+		if restricted {
+			p.CandidatePool = []string{}
+		} else {
+			_ = json.Unmarshal(poolRaw, &p.CandidatePool)
+		}
 		out = append(out, p)
 	}
 	if err := rows.Err(); err != nil {
@@ -288,7 +302,7 @@ func (s *PGStore) ListInspectionPlans(ctx context.Context, scope *domain.ScopeFi
 	for index := range out {
 		p := &out[index]
 		iRows, err := s.Pool.Query(ctx, `SELECT id, plan_id, location_id::text, site_name, selection_reason, risk_score, inspection_id::text
-            FROM inspection_plan_items WHERE plan_id = $1 ORDER BY risk_score DESC`, p.ID)
+            FROM inspection_plan_items WHERE plan_id = $1 AND (NOT $2::boolean OR location_id::text=ANY($3::text[])) ORDER BY risk_score DESC`, p.ID, restricted, allowed)
 		if err != nil {
 			return nil, err
 		}
@@ -312,53 +326,9 @@ func (s *PGStore) ListInspectionPlans(ctx context.Context, scope *domain.ScopeFi
 }
 
 func RenderMonthlyReportMarkdown(rep *domain.MonthlyReport) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "# 多城市职场基础设施治理月报（%s）\n\n", rep.Month)
-	fmt.Fprintf(&b, "> 生成时间：%s | 90 天滚动飞检覆盖率：**%.1f%%**\n\n", rep.GeneratedAt.Format("2006-01-02 15:04"), rep.RollingCoveragePct)
-
-	b.WriteString("## 一、 飞检与验收执行情况\n\n| 编号 | 职场 | 类型 | 模板 | 状态 | 得分 |\n| :--- | :--- | :--- | :--- | :--- | :--- |\n")
-	for _, i := range rep.CompletedInspections {
-		sc := "-"
-		if i.ScorePct != nil {
-			sc = fmt.Sprintf("%.1f%%", *i.ScorePct)
-		}
-		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s |\n", i.Code, i.LocationName, i.InspectionType, i.TemplateName, i.Status, sc)
-	}
-
-	b.WriteString("\n## 二、 逾期未闭环整改清单\n\n")
-	if len(rep.OverdueRectifications) == 0 {
-		b.WriteString("- 本月无逾期未闭环整改项。\n")
-	} else {
-		b.WriteString("| 整改单 | 职场 | 风险 | 问题描述 | 责任人/供应商 | 截止日期 |\n| :--- | :--- | :--- | :--- | :--- | :--- |\n")
-		for _, r := range rep.OverdueRectifications {
-			resp := r.OwnerName
-			if r.VendorName != "" {
-				resp = fmt.Sprintf("%s / %s", r.OwnerName, r.VendorName)
-			}
-			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s |\n", r.Code, r.LocationName, strings.ToUpper(r.RiskLevel), r.Title, resp, r.DueDate)
-		}
-	}
-
-	b.WriteString("\n## 三、 故障复盘与同类隐患摘要\n\n")
-	for _, inc := range rep.RecentIncidents {
-		fmt.Fprintf(&b, "- **[%s · %s] %s（%s）**：中断 %d 分钟，影响 %d 工位；根因：%s；改进：%s\n",
-			inc.Code, strings.ToUpper(inc.Severity), inc.Title, inc.LocationName, inc.DowntimeMinutes, inc.AffectedWorkstations, inc.RootCause, inc.ActionItems)
-	}
-
-	b.WriteString("\n## 四、 需本部协调推进事项\n\n")
-	if len(rep.HQEscalations) == 0 {
-		b.WriteString("- 暂无需要本部跨部门升级协调事项。\n")
-	} else {
-		for _, item := range rep.HQEscalations {
-			fmt.Fprintf(&b, "- %s\n", item)
-		}
-	}
-	return b.String()
+	return report.RenderMonthlyReportMarkdown(rep)
 }
 
-// ScanAndEscalateOverdueRectifications atomically marks overdue open rectifications as escalated_to_hq=true
-// (using Asia/Shanghai calendar date), records audit entries, and returns both newly escalated items and
-// open items due within the next 48 hours for proactive reminders.
 func (s *PGStore) ScanAndEscalateOverdueRectifications(ctx context.Context) (escalated []domain.Rectification, dueSoon []domain.Rectification, err error) {
 	policy, err := s.GetEscalationPolicy(ctx)
 	if err != nil {

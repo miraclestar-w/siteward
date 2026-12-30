@@ -37,7 +37,7 @@ func TestLayerDependencies(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if filepath.ToSlash(rel) == "api/governance_workflow_handlers.go" {
+		if filepath.ToSlash(rel) == "api/governance_workflow_handlers.go" || filepath.ToSlash(rel) == "api/governance_handlers.go" || filepath.ToSlash(rel) == "api/governance_incident_handlers.go" || filepath.ToSlash(rel) == "api/governance_adapter_handlers.go" || filepath.ToSlash(rel) == "api/governance_report_handlers.go" || filepath.ToSlash(rel) == "api/evidence_bundle_handlers.go" || filepath.ToSlash(rel) == "api/attachment_handlers.go" || filepath.ToSlash(rel) == "api/inspection_plan_handlers.go" || filepath.ToSlash(rel) == "api/governance_operations_handlers.go" {
 			ast.Inspect(file, func(node ast.Node) bool {
 				selector, ok := node.(*ast.SelectorExpr)
 				if !ok {
@@ -60,13 +60,13 @@ func TestLayerDependencies(t *testing.T) {
 			}
 			dependency := strings.Split(strings.TrimPrefix(target, "dcim/internal/"), "/")[0]
 			blocked := forbidden[layer][dependency]
-			if filepath.ToSlash(rel) == "api/governance_workflow_handlers.go" && dependency == "store" {
+			if (filepath.ToSlash(rel) == "api/governance_workflow_handlers.go" || filepath.ToSlash(rel) == "api/governance_handlers.go" || filepath.ToSlash(rel) == "api/governance_incident_handlers.go" || filepath.ToSlash(rel) == "api/governance_adapter_handlers.go" || filepath.ToSlash(rel) == "api/governance_report_handlers.go" || filepath.ToSlash(rel) == "api/evidence_bundle_handlers.go" || filepath.ToSlash(rel) == "api/attachment_handlers.go" || filepath.ToSlash(rel) == "api/inspection_plan_handlers.go" || filepath.ToSlash(rel) == "api/governance_operations_handlers.go") && dependency == "store" {
 				blocked = true
 			}
 			if layer == "domain" || layer == "obs" {
 				blocked = true
 			}
-			if layer == "service" || layer == "profile" {
+			if layer == "service" || layer == "profile" || layer == "report" || layer == "filestore" {
 				blocked = dependency != "domain"
 			}
 			if blocked {

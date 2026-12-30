@@ -1,3 +1,4 @@
+import { routineTemplateId } from '../features/inspection/acceptanceDrafts'
 import { readOfflineAccess } from '../features/inspection/offlineAccess'
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -49,6 +50,27 @@ interface Props {
   onSelectInspection: (id: string, mobile?: boolean) => void
   onBackToList: () => void
   onOpenRectifications: () => void
+}
+
+const taskTypes = ['acceptance', 'spot_check', 'recheck'] as const
+const typeNames: Record<Inspection['inspection_type'], string> = {
+  acceptance: '现场验收',
+  spot_check: '月度飞检',
+  recheck: '整改复验',
+}
+
+function TaskState({ inspection }: { inspection: Inspection }) {
+  if (inspection.status === 'completed') return <StatusBadge status="offline" label="已归档" />
+  if (inspection.status === 'scheduled') return <StatusBadge status="unknown" label="待执行" />
+  return <StatusBadge status="warning" label="进行中" />
+}
+
+function archiveScore(inspection: Inspection) {
+  const total = inspection.total_count ?? inspection.items?.length ?? 0
+  const applicable = (inspection.pass_count ?? 0) + (inspection.fail_count ?? 0)
+  if (!total) return '口径未知'
+  if (!applicable) return '无有效样本'
+  return inspection.score_pct == null ? '口径未知' : '得分 ' + inspection.score_pct.toFixed(1) + '%'
 }
 
 function toBaseSnapshot(it: InspectionItem): OfflineBaseSnapshot {
@@ -185,7 +207,7 @@ export function InspectionsPage({
     return () => window.clearInterval(retry)
   }, [runSync, offlineOnly])
 
-  const { data: listData } = useQuery({ queryKey: ['gov-inspections'], queryFn: () => api.inspections(), enabled: !offlineOnly })
+  const { data: listData, isError: listError } = useQuery({ queryKey: ['gov-inspections'], queryFn: () => api.inspections(), enabled: !offlineOnly })
   const { data: locData } = useQuery({ queryKey: ['locations'], queryFn: api.locationsTree, enabled: !offlineOnly })
   const { data: tplData } = useQuery({ queryKey: ['gov-checklists'], queryFn: api.checklists, enabled: !offlineOnly })
 
@@ -260,9 +282,11 @@ export function InspectionsPage({
   // Create new task form
   const [newLoc, setNewLoc] = useState('')
   const [newTpl, setNewTpl] = useState('')
-  const [newType, setNewType] = useState<'spot_check' | 'acceptance' | 'recheck'>('spot_check')
+  const [newType, setNewType] = useState<Inspection['inspection_type']>('spot_check')
+  const [typeFilter, setTypeFilter] = useState<Inspection['inspection_type'] | 'all'>('all')
   const approvedTemplates = (tplData?.items ?? []).filter((template) => template.status === 'approved')
-  const selectedTemplateId = approvedTemplates.find((template) => template.id === newTpl)?.id ?? approvedTemplates[0]?.id ?? ''
+  const selectedTemplateId = approvedTemplates.find((template) => template.id === newTpl)?.id
+    ?? (newType === 'spot_check' && !newTpl ? routineTemplateId(approvedTemplates) : '')
   const selectedLocationId = newLoc || locData?.rooms[0]?.id || ''
 
   // Built-in Access Control Badge vs Departed Staff Audit Tool
@@ -274,7 +298,7 @@ export function InspectionsPage({
         location_id: selectedLocationId,
         template_id: selectedTemplateId,
         inspection_type: newType,
-        schedule_reason: newType === 'acceptance' ? 'acceptance' : 'risk_priority',
+        schedule_reason: newType === 'acceptance' ? 'acceptance' : newType === 'recheck' ? 'recheck' : 'routine',
       }),
     onSuccess: (created) => {
       void qc.invalidateQueries({ queryKey: ['gov-inspections'] })
@@ -312,6 +336,7 @@ export function InspectionsPage({
       void qc.invalidateQueries({ queryKey: ['gov-inspections'] })
       void qc.invalidateQueries({ queryKey: ['gov-rectifications'] })
       void qc.invalidateQueries({ queryKey: ['gov-overview'] })
+      void qc.invalidateQueries({ queryKey: ['gov-analytics'] })
     },
     onError: (err: Error) => setInspErr(err.message),
   })
@@ -321,7 +346,7 @@ export function InspectionsPage({
       api.createRectification({
         location_id: effectiveDetail!.location_id,
         inspection_id: effectiveDetail!.id,
-        title: `[飞检不合格] ${it.title}`,
+        title: `[检查不合格] ${it.title}`,
         description: `实测结果: ${it.measured_value || '不合格'}；备注: ${it.notes || '现场核验未通过'}`,
         impact_scope: it.target,
         risk_level: 'high',
@@ -567,18 +592,19 @@ export function InspectionsPage({
                 ← 返回列表
               </button>
               <span className="font-mono text-xs" style={{ color: 'var(--text-2)' }}>{effectiveDetail.code}</span>
-              <StatusBadge
-                status={effectiveDetail.status === 'completed' ? 'online' : 'warning'}
-                label={effectiveDetail.status === 'completed' ? '已完成' : '进行中'}
-              />
+              <span className="text-xs">{typeNames[effectiveDetail.inspection_type]}</span>
+              <TaskState inspection={effectiveDetail} />
             </div>
             <h2 className="text-sm font-semibold mt-1.5">
               {effectiveDetail.location_name} · {effectiveDetail.template_name}
             </h2>
             <p className="text-xs font-mono mt-0.5" style={{ color: 'var(--text-3)' }}>
               通过 {passCount} / 不通过 {failCount} / 共 {mergedItems.length} 项
-              {effectiveDetail.score_pct !== undefined ? ` · 得分 ${effectiveDetail.score_pct.toFixed(1)}%` : ''}
+              {effectiveDetail.status === 'completed' && ' · ' + archiveScore(effectiveDetail)}
             </p>
+            {effectiveDetail.status === 'completed' && effectiveDetail.inspection_type === 'acceptance' && (
+              <p className="mt-1 text-xs text-amber-500">本单仅记录检查结果。投产需另行审批。</p>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <div className="inline-flex border p-0.5 text-xs" style={{ background: 'var(--surface)', borderColor: 'var(--border)' }}>
@@ -608,7 +634,7 @@ export function InspectionsPage({
                   hasUnsyncedCurrent
                     ? '请先联网同步本单离线草稿与照片后再归档'
                     : !isOnline
-                      ? '离线状态下无法归档飞检单'
+                      ? '离线状态下无法归档检查单'
                       : undefined
                 }
                 onClick={() => completeMut.mutate()}
@@ -844,6 +870,9 @@ export function InspectionsPage({
 
   const totalPendingCount = offlineDrafts.length + offlinePhotos.length
 
+  const tasks = listData?.items ?? []
+  const filteredTasks = typeFilter === 'all' ? tasks : tasks.filter(task => task.inspection_type === typeFilter)
+
   return (
     <div className="space-y-5">
       {/* Global IndexedDB Offline Queue Summary Banner on List View */}
@@ -883,7 +912,7 @@ export function InspectionsPage({
       {/* Create Inspection Bar + Access Audit Helper Toggle */}
       <div className="dcim-card p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-sm font-semibold">飞检与现场验收</h2>
+          <h2 className="text-sm font-semibold">验收与飞检</h2>
           <button onClick={() => setShowAccessTool(!showAccessTool)} className="sw-btn-ghost">
             {showAccessTool ? '收起门禁核对' : '门禁离职核对'}
           </button>
@@ -892,7 +921,8 @@ export function InspectionsPage({
         {canWrite && (
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs pt-2 border-t" style={{ borderColor: 'var(--border)' }}>
             <select
-              value={newLoc || locData?.rooms[0]?.id || ''}
+              aria-label="检查地点"
+              value={selectedLocationId}
               onChange={(e) => setNewLoc(e.target.value)}
               className="w-full min-w-0 dcim-subcard px-3 py-2"
               style={{ color: 'var(--text)' }}
@@ -904,28 +934,33 @@ export function InspectionsPage({
               ))}
             </select>
             <select
-              value={selectedTemplateId}
-              onChange={(e) => setNewTpl(e.target.value)}
-              disabled={!approvedTemplates.length}
-              className="w-full min-w-0 dcim-subcard px-3 py-2"
-              style={{ color: 'var(--text)' }}
-            >
-              {!approvedTemplates.length && <option value="">暂无已批准的模板</option>}
-              {approvedTemplates.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name} · v{t.version}
-                </option>
-              ))}
-            </select>
-            <select
+              aria-label="新建任务类型"
               value={newType}
-              onChange={(e) => setNewType(e.target.value as 'spot_check' | 'acceptance' | 'recheck')}
+              onChange={(e) => {
+                setNewType(e.target.value as Inspection['inspection_type'])
+                setNewTpl('')
+              }}
               className="w-full min-w-0 dcim-subcard px-3 py-2"
               style={{ color: 'var(--text)' }}
             >
               <option value="spot_check">月度飞检</option>
               <option value="acceptance">新职场现场验收</option>
               <option value="recheck">整改复验</option>
+            </select>
+            <select
+              aria-label="检查模板"
+              value={selectedTemplateId}
+              onChange={(e) => setNewTpl(e.target.value)}
+              disabled={!approvedTemplates.length}
+              className="w-full min-w-0 dcim-subcard px-3 py-2"
+              style={{ color: 'var(--text)' }}
+            >
+              {!selectedTemplateId && <option value="">{approvedTemplates.length ? '请选择检查模板' : '暂无已批准的模板'}</option>}
+              {approvedTemplates.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name} · v{t.version}
+                </option>
+              ))}
             </select>
             <button disabled={createMut.isPending || !isOnline || !selectedTemplateId || !selectedLocationId} onClick={() => createMut.mutate()} className="sw-btn py-2 disabled:opacity-50">
               + 发起任务并进入现场打卡
@@ -948,7 +983,26 @@ export function InspectionsPage({
 
       {/* Inspection Tasks List */}
       <div className="dcim-card p-5 divide-y text-xs" style={{ borderColor: 'var(--border)' }}>
-        {(listData?.items ?? []).map((ins) => {
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3">
+          <div className="flex flex-wrap gap-1" role="group" aria-label="筛选任务类型">
+            {(['all', ...taskTypes] as const).map((type) => (
+              <button
+                key={type}
+                type="button"
+                aria-pressed={typeFilter === type}
+                onClick={() => setTypeFilter(type)}
+                className={`sw-tab px-2.5 py-1.5 ${typeFilter === type ? 'sw-tab-active' : ''}`}
+              >
+                {type === 'all' ? '全部任务' : typeNames[type]}
+                <span className="ml-1.5 tabular-nums">{type === 'all' ? tasks.length : tasks.filter(task => task.inspection_type === type).length}</span>
+              </button>
+            ))}
+          </div>
+          <span style={{ color: 'var(--text-3)' }}>归档保留检查结果，投产需另行审批。</span>
+        </div>
+        {listError && <p role="alert" className="pt-4 text-rose-500">检查单加载失败，请检查连接后重试。</p>}
+        {listData && !filteredTasks.length && <p className="pt-4 text-slate-500">当前范围暂无{typeFilter === 'all' ? '检查' : typeNames[typeFilter]}任务。</p>}
+        {filteredTasks.map((ins) => {
           const insDraftCnt = offlineDrafts.filter((d) => d.inspectionId === ins.id).length
           const insPhotoCnt = offlinePhotos.filter((p) => p.inspectionId === ins.id).length
           return (
@@ -957,8 +1011,13 @@ export function InspectionsPage({
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-mono" style={{ color: 'var(--text-2)' }}>{ins.code}</span>
                   <span className="font-semibold text-sm">{ins.location_name}</span>
-                  <StatusBadge status={ins.status === 'completed' ? 'online' : 'warning'} label={ins.status === 'completed' ? '已完成' : '进行中'} />
-                  {ins.score_pct !== undefined && <span className="font-mono text-emerald-500">{ins.score_pct.toFixed(1)}%</span>}
+                  <span className="text-xs" style={{ color: 'var(--text-2)' }}>{typeNames[ins.inspection_type]}</span>
+                  <TaskState inspection={ins} />
+                  {ins.status === 'completed' && (
+                    <span className="font-mono text-xs" style={{ color: 'var(--text-2)' }}>
+                      {archiveScore(ins)}
+                    </span>
+                  )}
                   {(insDraftCnt > 0 || insPhotoCnt > 0) && (
                     <span className="px-1.5 py-0.5 border border-amber-500/40 bg-amber-500/12 text-amber-400 font-mono text-[10px]">
                       待同步 {insDraftCnt} 草稿 / {insPhotoCnt} 照

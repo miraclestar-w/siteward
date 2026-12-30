@@ -227,6 +227,34 @@ async function runClosureFlow(token) {
     console.log(`  [PASS] Empty-DB one-click builtin checklist pack imported (4 templates, idempotent)`)
   }
 
+  if (process.env.FRESH === 'true') {
+    const base = '/api/v1/governance'
+    const sheet = await apiReq(base + '/inspections', {
+      method: 'POST', body: JSON.stringify({ location_id: roomId, template_id: tplId, inspection_type: 'acceptance' }),
+    }, token)
+    assert(sheet.status === 201 && sheet.json?.id, 'failed to create an all-NA inspection')
+    const path = base + '/inspections/' + sheet.json.id
+    const detail = await apiReq(path, {}, token)
+    assert(detail.json?.items?.length > 0, 'missing checks for the NA inspection')
+    for (const item of detail.json.items) {
+      const update = await apiReq(path + '/items/' + item.id, {
+        method: 'PATCH', body: JSON.stringify({ result: 'na', notes: '测试范围不适用' }),
+      }, token)
+      assert(update.status === 200, 'could not mark inspection item not applicable')
+    }
+    const closed = await apiReq(path + '/complete', { method: 'POST', body: '{}' }, token)
+    assert(closed.status === 200 && closed.json?.score_pct === null && closed.json?.applicable_count === 0 &&
+      closed.json?.score_status === 'no_sample' && closed.json?.auto_rectifications === 0, 'empty sample received a score')
+    const archived = await apiReq(path, {}, token)
+    assert(archived.json?.status === 'completed' && archived.json?.score_pct == null, 'empty sample score returned on readback')
+    const analytics = await apiReq(base + '/analytics?days=7', {}, token)
+    assert(analytics.json?.trend?.length > 0 && analytics.json.trend.every((pt) => pt.sample_count === 0 && pt.compliance_pct === null)
+      && analytics.json.compliance_spark.every((value) => value === null), 'empty compliance buckets are not gaps')
+    const overview = await apiReq(base + '/overview', {}, token)
+    assert(overview.json?.rolling_coverage_pct === 0, 'all-NA sheet must not count toward coverage')
+    console.log('  [PASS] Empty inspection archived without a score, trend value or coverage credit')
+  }
+
   // 1. Create inspection
   const insCreate = await apiReq(
     '/api/v1/governance/inspections',
@@ -806,7 +834,7 @@ async function runClosureFlow(token) {
         category: 'comprehensive',
         description: 'E2E automated checklist draft',
         items: [
-          { key: '01', category: 'comprehensive', title: '机柜接地检测', target: '主配线柜', method: '万用表测阻', pass_criteria: '<1Ω', require_photo: true },
+          { key: '01', category: 'comprehensive', title: '机柜接地检测', target: '主配线柜', method: '万用表测阻', pass_criteria: '【待填 约定阻值】', require_photo: true, require_criteria: true },
           { key: '02', category: 'comprehensive', title: '理线槽标签核验', target: '桥架', method: '目视核对', pass_criteria: '清晰完整', require_photo: false },
         ],
       }),
@@ -814,6 +842,10 @@ async function runClosureFlow(token) {
     token,
   )
   assert(customTpl.status === 201 && customTpl.json?.id && customTpl.json?.items?.length === 2, `create checklist draft failed: ${customTpl.status} ${customTpl.text}`)
+
+  const blocked = await apiReq(`/api/v1/governance/checklists/${customTpl.json.id}/approve`, { method: 'POST' }, token)
+  assert(blocked.status === 409 && customTpl.json.items[0].require_criteria, 'unfinished draft must not be published')
+  console.log('  [PASS] Publication blocked while test criteria are unresolved (HTTP 409)')
 
   const updTpl = await apiReq(
     `/api/v1/governance/checklists/${customTpl.json.id}`,
@@ -825,7 +857,7 @@ async function runClosureFlow(token) {
         category: 'comprehensive',
         description: 'Updated draft',
         items: [
-          { key: '01', category: 'comprehensive', title: '机柜接地检测', target: '主配线柜', method: '万用表测阻', pass_criteria: '<1Ω', require_photo: true },
+          { key: '01', category: 'comprehensive', title: '机柜接地检测', target: '主配线柜', method: '万用表测阻', pass_criteria: '<1Ω', require_photo: true, require_criteria: true },
           { key: '02', category: 'comprehensive', title: '理线槽标签核验', target: '桥架', method: '目视核对', pass_criteria: '清晰完整', require_photo: false },
           { key: '03', category: 'comprehensive', title: '空调回风温度', target: '精密空调', method: '温湿度计', pass_criteria: '20-25℃', require_photo: true, metric_unit: '℃' },
         ],
@@ -1079,9 +1111,43 @@ async function runBrowserE2E(shareToken, offlineInspectionId) {
       }
       return await evalJS('document.querySelectorAll("canvas").length')
     }
+    await waitForText('启用线路登记')
+    await waitForText('验收与飞检')
     const canvasCount = await waitForCanvases(2)
     assert(canvasCount >= 2, `expected ECharts canvases on GovernanceOverview, got ${canvasCount}`)
     console.log(`  [PASS] Login succeeded -> GovernanceOverview rendered (${canvasCount} ECharts canvases, pure-governance mode verified)`)
+
+    if (process.env.FRESH === 'true') {
+      const clickButton = async (label) => {
+        const clicked = await evalJS(`(() => {
+          const button = Array.from(document.querySelectorAll('button')).find((b) =>
+            b.offsetWidth && !b.disabled && b.textContent.trim().startsWith(${JSON.stringify(label)}))
+          if (!button) return false
+          button.click()
+          return true
+        })()`)
+        assert(clicked, 'missing active button: ' + label)
+      }
+      const checklistIds = () => evalJS(`fetch('/api/v1/governance/checklists').then(r => r.json()).then(data => data.items.map(item => item.id).sort().join(','))`)
+      const before = await checklistIds()
+      await clickButton('验收标准')
+      await waitForText('从专项样表新建')
+      await waitForText('STD-E2E-MULTI')
+      await clickButton('双专线切换')
+      await waitForText('可先保存草稿')
+      assert(await evalJS(`document.querySelectorAll('textarea[aria-label*="通过条件"]').length === 5`), 'missing network criteria')
+      await clickButton('取消')
+      assert(before && before === await checklistIds(), 'cancelled specialist draft created a record')
+      await clickButton('验收与飞检')
+      await waitForText('投产需另行审批')
+      await waitForText('无有效样本')
+      await clickButton('现场验收')
+      await waitForText('无有效样本')
+      await clickButton('整改复验')
+      await waitForText('当前范围暂无整改复验任务')
+      assert(!await evalJS('document.body.innerText.includes("无有效样本")'), 'acceptance row remained after type filter')
+      console.log('  [PASS] Specialist preview cancelled without writes, archive status and task type filters verified')
+    }
 
     // 3. Open Cmd+K Command Palette & jump to Settings via keyboard
     await evalJS(`(() => {

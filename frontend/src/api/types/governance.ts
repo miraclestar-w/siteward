@@ -14,6 +14,7 @@ export interface Vendor {
 export interface Circuit {
   id: string
   location_id: string
+  location_code?: string
   location_name?: string
   vendor_id?: string
   vendor_name?: string
@@ -26,6 +27,8 @@ export interface Circuit {
   gateway_interface: string
   contract_expire?: string
   last_failover_sec?: number
+  last_failover_tested?: string
+  last_failover_imported_at?: string
   status: string
 }
 
@@ -49,6 +52,7 @@ export interface ChecklistItemSpec {
   method: string
   pass_criteria: string
   require_photo: boolean
+  require_criteria?: boolean
   metric_unit?: string
 }
 
@@ -103,7 +107,7 @@ export interface Inspection {
   inspector: string
   scheduled_date: string
   completed_at?: string
-  score_pct?: number
+  score_pct?: number | null
   summary: string
   pass_count?: number
   fail_count?: number
@@ -287,7 +291,8 @@ export interface MonthlyDurationStat {
 
 export interface GovernanceTrendPoint {
   date: string
-  compliance_pct: number
+  compliance_pct: number | null
+  sample_count?: number
   avg_risk_score: number
   open_rectifications: number
   overdue_count: number
@@ -323,7 +328,7 @@ export interface GovernanceAnalyticsResponse {
   city: string
   trend: GovernanceTrendPoint[]
   annotations: GovernanceAnnotation[]
-  compliance_spark: number[]
+  compliance_spark: (number | null)[]
   overdue_spark: number[]
   incidents_spark: number[]
   risk_score_spark: number[]

@@ -164,7 +164,7 @@ export function WelcomePortalPage({ isAuthenticated, overview, onEnterConsole }:
                     SZ
                   </span>
                 </div>
-                <span>覆盖多城市弱电间 · 20 款标准硬件模型</span>
+                <span>{overview ? '当前授权范围内的职场概况' : '下方为演示数据，登录后查看授权范围内的职场'}</span>
               </div>
 
               <div className="mt-9 pt-7 border-t grid grid-cols-2 sm:grid-cols-4 gap-5" style={{ borderColor: '#222325' }}>
@@ -470,7 +470,7 @@ export function WelcomePortalPage({ isAuthenticated, overview, onEnterConsole }:
                     <div className="p-3 border font-mono text-[11px] leading-relaxed" style={{ background: '#121315', borderColor: '#222325', color: '#cbd5e1' }}>
                       # 多城市职场基础设施治理月报（2026-12）
                       <br />
-                      90天滚动飞检覆盖：{coveragePct.toFixed(1)}% · 外部同步：Zabbix 成功
+                      示例月报 · 90 天飞检覆盖 {coveragePct.toFixed(1)}%
                     </div>
                   </div>
                 </div>
@@ -611,7 +611,7 @@ export function WelcomePortalPage({ isAuthenticated, overview, onEnterConsole }:
                   <ul className="mt-6 space-y-3 text-sm" style={{ color: '#e5e5e4' }}>
                     <li>✓ 包含极简治理模式全部功能</li>
                     <li>✓ CSV 批量导入专线状态与主备切换耗时</li>
-                    <li>✓ 对接 Zabbix / HA / dcim-v3（带水位线保护）</li>
+                    <li>✓ 通过适配接口导入外部系统数据</li>
                     <li>✓ 专线 95 消峰核对与秒级异常留存</li>
                     <li>✓ 个人手机维护与钉钉 @责任人推送</li>
                   </ul>
@@ -637,7 +637,7 @@ export function WelcomePortalPage({ isAuthenticated, overview, onEnterConsole }:
                   <ul className="mt-6 space-y-3 text-sm" style={{ color: '#e5e5e4' }}>
                     <li>✓ 单 PostgreSQL 默认启动，分钟级落地职场治理与 DCIM</li>
                     <li>✓ 内置 89 款 28 厂商硬件型号库 + NetBox YAML 导入</li>
-                    <li>✓ 兼容 Prometheus / Zabbix / Webhook 外部告警接入</li>
+                    <li>✓ 接收 Prometheus 指标及外部故障记录</li>
                     <li>✓ 按需开启 VictoriaMetrics + NATS 实时采集与消警</li>
                     <li>✓ 双机 PG 租约防脑裂 + 加密异地备份与演练校验</li>
                   </ul>

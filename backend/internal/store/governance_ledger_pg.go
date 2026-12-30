@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"dcim/internal/domain"
 )
@@ -72,7 +73,7 @@ func (s *PGStore) CreateVendor(ctx context.Context, v *domain.Vendor) error {
 
 func (s *PGStore) ListCircuits(ctx context.Context, locationID string, scope *domain.ScopeFilter) ([]domain.Circuit, error) {
 	rows, err := s.Pool.Query(ctx, `
-		SELECT c.id, c.location_id, l.name, c.vendor_id, COALESCE(v.name,''), c.carrier, c.circuit_code, c.role,
+		SELECT c.id, c.location_id, l.code, l.name, c.vendor_id, COALESCE(v.name,''), c.carrier, c.circuit_code, c.role,
 		       c.bandwidth_mbps, c.gateway_device_id, COALESCE(d.name,''), c.gateway_interface,
 		       to_char(c.contract_expire, 'YYYY-MM-DD'), c.last_failover_sec, c.last_failover_tested, c.status, c.attrs
 		FROM circuits c
@@ -89,7 +90,7 @@ func (s *PGStore) ListCircuits(ctx context.Context, locationID string, scope *do
 	for rows.Next() {
 		var c domain.Circuit
 		var raw []byte
-		if err := rows.Scan(&c.ID, &c.LocationID, &c.LocationName, &c.VendorID, &c.VendorName, &c.Carrier, &c.CircuitCode, &c.Role,
+		if err := rows.Scan(&c.ID, &c.LocationID, &c.LocationCode, &c.LocationName, &c.VendorID, &c.VendorName, &c.Carrier, &c.CircuitCode, &c.Role,
 			&c.BandwidthMbps, &c.GatewayDeviceID, &c.GatewayDeviceName, &c.GatewayInterface,
 			&c.ContractExpire, &c.LastFailoverSec, &c.LastFailoverTested, &c.Status, &raw); err != nil {
 			return nil, err
@@ -104,18 +105,29 @@ func (s *PGStore) ListCircuits(ctx context.Context, locationID string, scope *do
 			}
 		}
 		_ = json.Unmarshal(raw, &c.Attrs)
+		if value, ok := c.Attrs["last_failover_imported_at"].(string); ok {
+			if importedAt, err := time.Parse(time.RFC3339Nano, value); err == nil {
+				c.LastFailoverImportedAt = &importedAt
+			}
+		}
 		out = append(out, c)
 	}
 	return out, rows.Err()
 }
 
 func (s *PGStore) CreateCircuit(ctx context.Context, c *domain.Circuit) error {
+	if c.Attrs == nil {
+		c.Attrs = domain.JSONMap{}
+	}
+	// Import provenance is set only by the batch importer.
+	delete(c.Attrs, "last_failover_imported_at")
+	c.LastFailoverImportedAt = nil
 	raw, _ := json.Marshal(c.Attrs)
 	return s.Pool.QueryRow(ctx, `
-		INSERT INTO circuits (location_id, vendor_id, carrier, circuit_code, role, bandwidth_mbps, gateway_device_id, gateway_interface, contract_expire, status, attrs)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9,'')::date,COALESCE(NULLIF($10,''),'active'),COALESCE($11,'{}'::jsonb)) RETURNING id`,
+		INSERT INTO circuits (location_id, vendor_id, carrier, circuit_code, role, bandwidth_mbps, gateway_device_id, gateway_interface, contract_expire, status, attrs, last_failover_sec, last_failover_tested)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9,'')::date,COALESCE(NULLIF($10,''),'active'),$11,$12,$13) RETURNING id`,
 		c.LocationID, c.VendorID, c.Carrier, c.CircuitCode, c.Role, c.BandwidthMbps, c.GatewayDeviceID, c.GatewayInterface,
-		derefStr(c.ContractExpire), c.Status, raw).Scan(&c.ID)
+		derefStr(c.ContractExpire), c.Status, raw, c.LastFailoverSec, c.LastFailoverTested).Scan(&c.ID)
 }
 
 // --- Workplace Zones (UPS Coverage) ---
@@ -190,17 +202,22 @@ func (s *PGStore) ImportCircuitRows(ctx context.Context, parsed []CircuitImportR
 			errs = append(errs, fmt.Sprintf("未找到职场编码 %q（专线 %s 已跳过）", row.LocationCode, row.CircuitCode))
 			continue
 		}
+		// An omitted measurement leaves the previous pair untouched. A new measurement
+		// replaces both values, including an unknown date. Never date it from the upload.
 		_, err := s.Pool.Exec(ctx, `
-			INSERT INTO circuits (location_id, carrier, circuit_code, role, bandwidth_mbps, status, last_failover_sec, last_failover_tested)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,CASE WHEN $7::double precision IS NOT NULL THEN now() ELSE NULL END)
+			INSERT INTO circuits (location_id, carrier, circuit_code, role, bandwidth_mbps, status, last_failover_sec, last_failover_tested, attrs)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,CASE WHEN $7::double precision IS NULL THEN '{}'::jsonb
+				ELSE jsonb_build_object('last_failover_imported_at', CURRENT_TIMESTAMP) END)
 			ON CONFLICT (location_id, circuit_code) DO UPDATE SET
 				carrier = EXCLUDED.carrier,
 				role = EXCLUDED.role,
 				bandwidth_mbps = EXCLUDED.bandwidth_mbps,
 				status = EXCLUDED.status,
 				last_failover_sec = COALESCE(EXCLUDED.last_failover_sec, circuits.last_failover_sec),
-				last_failover_tested = CASE WHEN EXCLUDED.last_failover_sec IS NOT NULL THEN now() ELSE circuits.last_failover_tested END`,
-			locID, row.Carrier, row.CircuitCode, row.Role, row.BandwidthMbps, row.Status, row.LastFailoverSec)
+				last_failover_tested = CASE WHEN EXCLUDED.last_failover_sec IS NOT NULL THEN EXCLUDED.last_failover_tested ELSE circuits.last_failover_tested END,
+				attrs = CASE WHEN EXCLUDED.last_failover_sec IS NULL THEN circuits.attrs
+					ELSE COALESCE(NULLIF(circuits.attrs, 'null'::jsonb), '{}'::jsonb) || EXCLUDED.attrs END`,
+			locID, row.Carrier, row.CircuitCode, row.Role, row.BandwidthMbps, row.Status, row.LastFailoverSec, row.LastFailoverTested)
 		if err != nil {
 			errs = append(errs, fmt.Sprintf("专线 %s 写入失败: %v", row.CircuitCode, err))
 			continue

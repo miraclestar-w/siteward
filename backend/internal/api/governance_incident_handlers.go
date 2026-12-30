@@ -15,7 +15,7 @@ func (s *Server) handleListIncidents(w http.ResponseWriter, r *http.Request) {
 	if c.Role == "vendor" {
 		vendorQ = c.VendorID
 	}
-	items, err := s.pg.ListIncidents(ctx, q.Get("category"), q.Get("carrier"), q.Get("device_model"), vendorQ, q.Get("profile_id"), scope)
+	items, err := s.incidents.List(ctx, q.Get("category"), q.Get("carrier"), q.Get("device_model"), vendorQ, q.Get("profile_id"), scope)
 	if err != nil {
 		writeInternalError(w, "incidents.list", err)
 		return
@@ -35,11 +35,9 @@ func (s *Server) handleCreateIncident(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "无权在非管辖职场登记故障复盘"})
 		return
 	}
-	inc.CreatedBy = c.Username
-	if err := s.pg.CreateIncident(ctx, &inc); err != nil {
+	if err := s.incidents.Create(ctx, &inc, c.Username); err != nil {
 		writeInternalError(w, "incidents.create", err)
 		return
 	}
-	s.autoSyncWikiAsync(c, "incident_created")
 	writeJSON(w, http.StatusCreated, inc)
 }
