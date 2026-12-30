@@ -72,7 +72,7 @@ Prerequisites: Go 1.25+, Node.js 22+, PostgreSQL 16 (or Docker).
 
 ```sh
 make up-pg          # Start PostgreSQL 16
-make dev-all        # Run Go backend on :8080
+make dev-all        # Run Go backend on :8081
 make dev-frontend   # Run React + Vite dev server on :5173
 ```
 
